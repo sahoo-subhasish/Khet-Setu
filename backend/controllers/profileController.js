@@ -3,6 +3,7 @@ const Fpo = require('../models/Fpo');
 const IndustrialBuyer = require('../models/IndustrialBuyer');
 const IndividualBuyer = require('../models/IndividualBuyer');
 const DeliveryAgent = require('../models/DeliveryAgent');
+const Hub = require('../models/Hub');
 const User = require('../models/User');
 
 // Helper to sanitize Address GeoJSON location
@@ -226,6 +227,63 @@ const createDeliveryAgentProfile = async (req, res, next) => {
   }
 };
 
+// @desc    Create/Update Hub Profile
+// @route   POST /api/profile/hub
+// @access  Private
+const createHubProfile = async (req, res, next) => {
+  try {
+    const {
+      hubName,
+      hubCode,
+      address,
+      contactPhone,
+      storageCapacity,
+      facilitiesAvailable,
+      servedPincodes,
+      status,
+    } = req.body;
+
+    if (!hubName || !hubName.trim()) {
+      res.status(400);
+      throw new Error('Please provide Hub Name');
+    }
+
+    // Auto-generate hubCode if not provided
+    let finalHubCode = hubCode ? hubCode.trim().toUpperCase() : '';
+    if (!finalHubCode) {
+      const randomSuffix = Math.floor(100000 + Math.random() * 900000);
+      finalHubCode = `HUB-${randomSuffix}`;
+    }
+
+    const profileData = {
+      managerId: req.user._id,
+      userId: req.user._id,
+      hubName: hubName.trim(),
+      hubCode: finalHubCode,
+      address: sanitizeAddress(address),
+      contactPhone: contactPhone || req.user.phone,
+      storageCapacity: storageCapacity || {},
+      facilitiesAvailable: facilitiesAvailable || [],
+      servedPincodes: servedPincodes || [],
+      status: status || 'active',
+    };
+
+    const hub = await Hub.findOneAndUpdate(
+      { $or: [{ managerId: req.user._id }, { userId: req.user._id }] },
+      profileData,
+      { new: true, upsert: true, runValidators: true }
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Hub profile saved successfully',
+      data: hub,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Get Current User's Full Profile (User + Role Profile Document)
 // @route   GET /api/profile/me
 // @access  Private
@@ -235,12 +293,13 @@ const getMyFullProfile = async (req, res, next) => {
     let roleProfile = null;
 
     // Fetch all existing role documents for this user
-    const [farmer, fpo, indBuyer, indvBuyer, delAgent] = await Promise.all([
+    const [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
       Farmer.findOne({ userId: user._id }),
       Fpo.findOne({ userId: user._id }),
       IndustrialBuyer.findOne({ userId: user._id }),
       IndividualBuyer.findOne({ userId: user._id }),
       DeliveryAgent.findOne({ userId: user._id }),
+      Hub.findOne({ $or: [{ managerId: user._id }, { userId: user._id }] }),
     ]);
 
     if (user.role === 'farmer') roleProfile = farmer;
@@ -248,6 +307,7 @@ const getMyFullProfile = async (req, res, next) => {
     else if (user.role === 'industrial_buyer') roleProfile = indBuyer;
     else if (user.role === 'individual_buyer') roleProfile = indvBuyer;
     else if (user.role === 'delivery_agent') roleProfile = delAgent;
+    else if (user.role === 'hub') roleProfile = hub;
 
     // Collect any previously saved common fields across roles
     const savedFields = {
@@ -266,6 +326,7 @@ const getMyFullProfile = async (req, res, next) => {
         indBuyer?.address ||
         indvBuyer?.address ||
         delAgent?.address ||
+        hub?.address ||
         {},
     };
 
@@ -291,6 +352,7 @@ const updateUserRole = async (req, res, next) => {
       'individual_buyer',
       'industrial_buyer',
       'delivery_agent',
+      'hub',
     ];
 
     if (!role || !validRoles.includes(role)) {
@@ -320,6 +382,7 @@ module.exports = {
   createIndustrialBuyerProfile,
   createIndividualBuyerProfile,
   createDeliveryAgentProfile,
+  createHubProfile,
   getMyFullProfile,
   updateUserRole,
 };

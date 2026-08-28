@@ -22,6 +22,11 @@ const hubSchema = new mongoose.Schema(
       ref: 'User',
       required: false,
     },
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: false,
+    },
     contactPhone: {
       type: String,
       trim: true,

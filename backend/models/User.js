@@ -35,6 +35,7 @@ const userSchema = new mongoose.Schema(
         'individual_buyer',
         'industrial_buyer',
         'delivery_agent',
+        'hub',
         'admin',
       ],
       default: 'farmer',

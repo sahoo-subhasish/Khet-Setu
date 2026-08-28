@@ -5,6 +5,7 @@ const Fpo = require('../models/Fpo');
 const IndustrialBuyer = require('../models/IndustrialBuyer');
 const IndividualBuyer = require('../models/IndividualBuyer');
 const DeliveryAgent = require('../models/DeliveryAgent');
+const Hub = require('../models/Hub');
 const Otp = require('../models/Otp');
 
 // Helper to generate JWT token
@@ -43,6 +44,7 @@ const registerUser = async (req, res, next) => {
       'individual_buyer',
       'industrial_buyer',
       'delivery_agent',
+      'hub',
       'admin',
     ];
     if (role && !validRoles.includes(role)) {
@@ -144,6 +146,7 @@ const loginUser = async (req, res, next) => {
       else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
       else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
       else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
+      else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
       else if (user.role === 'admin') isProfileComplete = true;
 
       const token = generateToken(user._id);
@@ -271,6 +274,7 @@ const verifyOtp = async (req, res, next) => {
       else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
       else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
       else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
+      else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
       else if (user.role === 'admin') isProfileComplete = true;
 
       token = generateToken(user._id);
