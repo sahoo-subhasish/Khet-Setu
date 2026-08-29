@@ -177,6 +177,9 @@ class MandiDataValidator:
         canonical_market = MandiCanonicalizer.canonicalize_market(market)
         canonical_commodity = MandiCanonicalizer.canonicalize_commodity(commodity)
         canonical_variety = MandiCanonicalizer.canonicalize_variety(variety)
+        # Grade is canonicalized too (FAQ/Local spellings collapse to a single
+        # canonical form) so 'FAQ' never becomes 'Faq' in stored data.
+        canonical_grade = MandiCanonicalizer.canonicalize_grade(grade)
 
         # Parse prices
         p_min = cls.parse_float(
@@ -242,14 +245,18 @@ class MandiDataValidator:
             market=canonical_market,
             commodity=canonical_commodity,
             variety=canonical_variety,
-            grade=grade,
+            grade=canonical_grade,
             min_price=p_min,
             modal_price=p_modal,
             max_price=p_max,
             modal_price_type=modal_price_type,
             arrival_quantity=qty,
             price_unit="Rs/Quintal",
-            quantity_unit="Tonnes",
+            # The unit is only asserted when an arrival quantity was actually
+            # parsed. The CEDA /quantities response carries no unit field
+            # (verified 2026-08); "Tonnes" is the Agmarknet convention CEDA
+            # publishes in, so it is only claimed for a real quantity.
+            quantity_unit="Tonnes" if qty is not None else None,
             source=source,
             raw_state=cls._raw_str(raw_state_val),
             raw_district=cls._raw_str(raw_district_val),

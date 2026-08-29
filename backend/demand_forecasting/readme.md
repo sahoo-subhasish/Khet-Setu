@@ -2,17 +2,76 @@
 
 A high-performance Python data collection system for retrieving daily minimum, modal, and maximum wholesale prices and arrival quantities for agricultural crops across Indian markets (mandis).
 
-## Data Sources
+## Data Sources (verified 2026-08-29 by live probing)
 
-1. **Data.gov.in (OGD Platform India)**
-   - Live daily market prices & arrivals from APMC mandis across India.
-   - Resource ID: `9ef84268-d588-465a-a308-a864a43d0070`
-   - Authentication: API Key via the `DATA_GOV_API_KEY` environment variable (or `--api-key` style export). See `.env.example`.
-   - **The API key that was previously hardcoded in `config.py` is compromised — revoke it** and use a freshly generated one.
+### 1. Data.gov.in (OGD Platform India) — PRIMARY / CURRENT source
 
-2. **Ashoka CEDA Agmarknet Archive (`agmarknet.ceda.ashoka.edu.in`)**
-   - Deep historical daily wholesale prices (`p_min`, `p_modal`, `p_max`) and arrivals (`qty`) from 2000 to present.
-   - Handles automatic rate limiting (`429` with `retry-after` header and backoff).
+- **Resources used** (`api.data.gov.in/resource/{id}`):
+  - `35985678-0d79-46b4-9ed6-6f13308a1d24` — **historical archive** (the one used for date-range
+    and latest-day queries in `client_datagov.py`; ~81.4M rows).
+  - `9ef84268-d588-465a-a308-a864a43d0070` — legacy "live today" feed (used as a supplement).
+- **Authentication:** API key via the `DATA_GOV_API_KEY` environment variable (see `.env.example`).
+  **The key previously hardcoded in `config.py` is compromised — revoke it**.
+- **Verified coverage in our database:** `2026-01-01 → 2026-08-29` (17,589 records). The resource
+  is still being updated (2026 dates seen on every collection run).
+- **Actual response fields (documented OGD keys the parser accepts):** `Arrival_Date`, `State`,
+  `District`, `Market`, `Commodity`, `Variety`, `Grade`, `Min_Price`, `Modal_Price`, `Max_Price`
+  (lowercase variants also accepted). Unit is **Rs/Quintal** (Agmarknet wholesale convention).
+- **Arrival quantity:** **NOT present** in the price resources we use — all 17,589 stored
+  data.gov.in rows have `arrival_quantity = NULL`. The parser *would* capture an `Arrivals` /
+  `arrival_quantity` field if a resource provided one, but no current data.gov.in price resource
+  does. See *"Arrival quantity"* below.
+- **Pagination/filters:** `limit`/`offset` pagination (1,000/page) with `filters[State]`,
+  `filters[District]`, `filters[Market]`, `filters[Commodity]`, `filters[Arrival_Date]`
+  (verified working against the historical resource). Filter values must match the source
+  spelling exactly.
+
+### 2. Ashoka CEDA Agmarknet Archive (`agmarknet.ceda.ashoka.edu.in/api`) — SECONDARY / HISTORICAL / arrivals source
+
+- **Endpoints used** (`POST`, no auth):
+  - `/states`, `/commodities` — catalog lookups (`census_state_id`, `commodity_id`).
+  - `/prices` — daily wholesale prices.
+  - `/quantities` — daily arrival quantities (separate endpoint).
+- **Actual response fields (verified):**
+  - `/prices`: `t` (date), `cmdty`, `market_id`, `market_name`, `state_id`, `state_name`,
+    `district_id`, `district_name`, `variety`, `p_min`, `p_modal`, `p_max`. **No `grade`.**
+    `data_type` is ignored by the server (min/max return identical full rows).
+  - `/quantities`: `t`, `cmdty`, `state_id`, `state`/`state_name`, `market_id`,
+    `market_name`, `district_id`, `district_name`, `qty`. **No `variety`, no `grade`, no unit.**
+- **Coverage (verified):** data exists **at least 2020-12-11 → 2025-10-30**. The archive
+  **stops around 30 October 2025** — Nov/Dec 2025 and all of 2026 return empty payloads.
+- **Rate limiting:** aggressive (persistent `429`s with multi-minute dwell times). The client
+  honors `Retry-After` and backs off; plan large backfills with pacing.
+
+### Recommended source strategy (with evidence)
+
+- **Data.gov.in = primary/current** — still updated in 2026; reliable pagination; grade/variety
+  detail; no arrivals.
+- **CEDA = secondary/historical + the only arrival-quantity source** — covers 2020→Oct-2025,
+  carries `qty` arrivals, but is frozen at Oct-2025 and lacks grade.
+- Records from the two sources are **never auto-merged**: the primary key keeps `source`, so the
+  same market/day from both sources coexist with full provenance (`source`, `retrieved_at`,
+  `modal_price_type`, `raw_*` original spellings).
+
+### Arrival quantity (why the CLI shows NULL for data.gov.in rows)
+
+`arrival_quantity` is populated **only** by the CEDA `/quantities` endpoint (unit Tonnes). The
+data.gov.in price resources do not publish arrivals, so every data.gov.in row legitimately has a
+NULL quantity **and** a NULL `quantity_unit` (the unit is only asserted when a real quantity was
+parsed — it is never fabricated next to a missing value).
+
+```
+CEDA /quantities (qty, Tonnes) ──┐
+                                 ├─> join on (date, state, district, market, commodity)
+CEDA /prices (p_min/p_modal/p_max)─┘  -> arrival_quantity + quantity_unit set (Tonnes)
+Data.gov.in price resource (no arrivals) -> arrival_quantity stays NULL, quantity_unit NULL
+```
+
+**Official AGMARKNET (`api.agmarknet.gov.in/v1`)** also exists and exposes 605 commodities /
+37 states / 4,179 markets plus a `/daily-price-arrival/report` endpoint with a real "Arrival"
+report type — but that endpoint is **captcha-protected** (`TOKEN_OR_CAPTCHA_REQUIRED`), so it is
+not usable programmatically without the site's captcha flow. The CEDA `/quantities` endpoint is
+the practical programmatic way to obtain arrival quantities.
 
 ## Storage & Provenance
 
@@ -73,11 +132,27 @@ python -m backend.demand_forecasting.data_collector.cli stats
 
 ### 4. Query Stored Prices from DuckDB
 ```bash
+# Filter by crop / state / district / market / variety / grade / source / dates
 python -m backend.demand_forecasting.data_collector.cli query --commodity "Onion" --limit 20
-python -m backend.demand_forecasting.data_collector.cli query --state "Maharashtra" --start-date 2023-01-01 --end-date 2023-01-05
+python -m backend.demand_forecasting.data_collector.cli query --state "Maharashtra" --market "Lasalgaon" \
+  --start-date 2023-01-01 --end-date 2023-01-05 --source ceda
+python -m backend.demand_forecasting.data_collector.cli query --commodity "Onion" --grade "FAQ" --source datagov
 ```
+The query table always shows `arrival_date, commodity, state, district, market, variety, grade,
+min_price, modal_price, max_price, arrival_quantity, quantity_unit, modal_price_type, source`.
+`--source` accepts the friendly aliases `datagov` (data.gov.in) and `ceda` (Agmarknet-CEDA);
+text filters are case-insensitive substrings.
 
-### 5. Diagnostics & Cleaning
+### 5. Per-Series Data Coverage Diagnostics
+```bash
+# Dates observed, missing days, arrival-quantity availability, modal-price
+# provenance, variety/grade counts and the sources present, per crop/market.
+python -m backend.demand_forecasting.data_collector.cli coverage --commodity "Onion" --state "Maharashtra"
+python -m backend.demand_forecasting.data_collector.cli coverage --commodity "Tomato" --source datagov --min-obs 30
+```
+Use this before deciding which crop/market series are suitable for forecasting.
+
+### 6. Diagnostics & Cleaning
 ```bash
 # Time-series suitability diagnostics (exploratory)
 python -m backend.demand_forecasting.data_collector.cli diagnose --commodity "Onion"

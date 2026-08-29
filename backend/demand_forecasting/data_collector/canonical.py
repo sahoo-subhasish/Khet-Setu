@@ -146,6 +146,23 @@ class MandiCanonicalizer:
         return s.title()
 
     @staticmethod
+    def canonicalize_grade(grade_name: Optional[str]) -> str:
+        """
+        Standardizes grade spellings so 'FAQ' stays 'FAQ' (instead of being
+        title-cased to 'Faq') and 'Local'/'Desi' collapse to 'Local'.
+        """
+        if not grade_name:
+            return "FAQ"
+        s = str(grade_name).strip()
+        if s.upper() in ["FAQ", "COMMERCIAL"]:
+            return "FAQ"
+        if s.upper() in ["LOCAL", "DESI"]:
+            return "Local"
+        if s.upper() in ["NA", "N/A", "NULL", "NONE", "-", "OTHER", "OTHERS"]:
+            return "FAQ"
+        return s.title()
+
+    @staticmethod
     def detect_price_outliers(
         df_series: pd.Series,
         threshold_z: float = 3.5,
@@ -244,6 +261,8 @@ class MandiCanonicalizer:
         df_clean["state"] = df_clean["state"].apply(cls.canonicalize_state)
         df_clean["market"] = df_clean["market"].apply(cls.canonicalize_market)
         df_clean["variety"] = df_clean["variety"].apply(cls.canonicalize_variety)
+        if "grade" in df_clean.columns:
+            df_clean["grade"] = df_clean["grade"].apply(cls.canonicalize_grade)
         if "district" in df_clean.columns:
             df_clean["district"] = df_clean["district"].astype(str).str.strip().str.title()
 

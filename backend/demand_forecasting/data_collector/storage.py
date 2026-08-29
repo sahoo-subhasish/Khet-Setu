@@ -510,24 +510,69 @@ class StorageEngine:
         finally:
             con.close()
 
+    @staticmethod
+    def _source_match_patterns(value: str) -> List[str]:
+        """
+        Expands user-friendly source aliases to the stored source strings.
+
+        'datagov'/'data.gov.in' -> matches only data.gov.in rows;
+        'ceda'/'agmarknet'      -> matches only Agmarknet-CEDA rows;
+        anything else          -> plain substring match as typed.
+        """
+        v = value.lower().replace(" ", "")
+        if v in ("datagov", "data.gov.in", "datagovin"):
+            return ["%data.gov.in%"]
+        if v in ("ceda", "agmarknet", "agmarknetceda"):
+            return ["%Agmarknet-CEDA%"]
+        return [f"%{value}%"]
+
     def query_prices(
         self,
         commodity: Optional[str] = None,
         state: Optional[str] = None,
+        district: Optional[str] = None,
+        market: Optional[str] = None,
+        variety: Optional[str] = None,
+        grade: Optional[str] = None,
+        source: Optional[str] = None,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         limit: int = 100,
     ) -> pd.DataFrame:
-        """Queries stored mandi prices with optional filters."""
-        query = "SELECT * FROM daily_mandi_prices WHERE 1=1"
-        params = []
+        """
+        Queries stored mandi prices with optional filters.
 
-        if commodity:
-            query += " AND LOWER(commodity) LIKE LOWER(?)"
-            params.append(f"%{commodity}%")
-        if state:
-            query += " AND LOWER(state) LIKE LOWER(?)"
-            params.append(f"%{state}%")
+        Text filters (commodity/state/district/market/variety/grade/source)
+        match case-insensitively as substring (LIKE %..%), so 'onion' matches
+        'Onion' and 'ceda' matches 'Agmarknet-CEDA'. Date filters compare
+        against `arrival_date` (YYYY-MM-DD).
+        """
+        query = "SELECT * FROM daily_mandi_prices WHERE 1=1"
+        params: list = []
+
+        for col, value in (
+            ("commodity", commodity),
+            ("state", state),
+            ("district", district),
+            ("market", market),
+            ("variety", variety),
+            ("grade", grade),
+            ("source", source),
+        ):
+            if value:
+                if col == "source":
+                    patterns = self._source_match_patterns(value)
+                    if len(patterns) == 1:
+                        query += " AND LOWER(source) LIKE LOWER(?)"
+                        params.append(patterns[0])
+                    else:
+                        query += " AND (" + " OR ".join(
+                            ["LOWER(source) LIKE LOWER(?)"] * len(patterns)
+                        ) + ")"
+                        params.extend(patterns)
+                else:
+                    query += f" AND LOWER({col}) LIKE LOWER(?)"
+                    params.append(f"%{value}%")
         if start_date:
             query += " AND arrival_date >= ?"
             params.append(start_date)
@@ -543,4 +588,106 @@ class StorageEngine:
             return con.execute(query, params).df()
         finally:
             con.close()
+
+    def get_coverage_stats(
+        self,
+        commodity: Optional[str] = None,
+        state: Optional[str] = None,
+        district: Optional[str] = None,
+        market: Optional[str] = None,
+        source: Optional[str] = None,
+        min_observations: int = 1,
+        limit: int = 50,
+    ) -> pd.DataFrame:
+        """
+        Per-series data-coverage diagnostics (series = commodity+state+district+
+        market as stored canonically), to judge forecasting suitability:
+
+        - first_date / last_date : observed date span
+        - span_days              : inclusive calendar days between first and last
+        - obs_days               : distinct arrival_dates having observations
+        - days_missing           : span_days - obs_days
+        - pct_days_with_data     : obs_days / span_days
+        - n_obs                  : number of stored records (varieties/grades
+                                   make this >= obs_days)
+        - obs_with_qty / pct_with_qty : records carrying arrival_quantity
+        - modal_reported / modal_missing / modal_imputed : modal price provenance
+        - n_varieties / n_grades : distinct values per series
+        - sources                : comma-joined source list for the series
+
+        Text filters behave like `query_prices` (case-insensitive substring).
+        Series with fewer than `min_observations` records are excluded.
+        """
+        where = "WHERE 1=1"
+        params: list = []
+        for col, value in (
+            ("commodity", commodity),
+            ("state", state),
+            ("district", district),
+            ("market", market),
+            ("source", source),
+        ):
+            if value:
+                if col == "source":
+                    patterns = self._source_match_patterns(value)
+                    if len(patterns) == 1:
+                        where += " AND LOWER(source) LIKE LOWER(?)"
+                        params.append(patterns[0])
+                    else:
+                        where += " AND (" + " OR ".join(
+                            ["LOWER(source) LIKE LOWER(?)"] * len(patterns)
+                        ) + ")"
+                        params.extend(patterns)
+                else:
+                    where += f" AND LOWER({col}) LIKE LOWER(?)"
+                    params.append(f"%{value}%")
+
+        query = f"""
+            SELECT
+                commodity, state, district, market,
+                CAST(MIN(arrival_date) AS VARCHAR)         AS first_date,
+                CAST(MAX(arrival_date) AS VARCHAR)         AS last_date,
+                DATE_DIFF('day', MIN(arrival_date), MAX(arrival_date)) + 1 AS span_days,
+                COUNT(DISTINCT arrival_date)               AS obs_days,
+                COUNT(*)                                   AS n_obs,
+                COUNT(arrival_quantity)                    AS obs_with_qty,
+                SUM(CASE WHEN modal_price_type = 'reported' OR
+                          (modal_price_type IS NULL AND modal_price IS NOT NULL)
+                     THEN 1 ELSE 0 END)                    AS modal_reported,
+                SUM(CASE WHEN modal_price_type = 'missing' THEN 1 ELSE 0 END)
+                                                           AS modal_missing,
+                SUM(CASE WHEN modal_price_type = 'imputed' THEN 1 ELSE 0 END)
+                                                           AS modal_imputed,
+                COUNT(DISTINCT variety)                    AS n_varieties,
+                COUNT(DISTINCT grade)                      AS n_grades,
+                CAST(GROUP_CONCAT(DISTINCT source) AS VARCHAR) AS sources
+            FROM daily_mandi_prices
+            {where}
+            GROUP BY commodity, state, district, market
+            HAVING COUNT(*) >= ?
+        """
+        params.append(min_observations)
+
+        con = self._get_connection()
+        try:
+            df = con.execute(query, params).df()
+        finally:
+            con.close()
+
+        if df.empty:
+            return df
+
+        df["days_missing"] = df["span_days"] - df["obs_days"]
+        df["pct_days_with_data"] = (
+            100.0 * df["obs_days"] / df["span_days"]
+        ).round(1)
+        df["pct_with_qty"] = (
+            100.0 * df["obs_with_qty"] / df["n_obs"]
+        ).round(1)
+
+        df = df.sort_values(
+            ["pct_days_with_data", "n_obs"], ascending=[False, False]
+        ).reset_index(drop=True)
+        return df.head(limit)
+
 

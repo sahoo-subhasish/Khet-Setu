@@ -38,7 +38,11 @@ class MandiRecord:
     max_price: Optional[float] = None       # Rs per Quintal
     arrival_quantity: Optional[float] = None # in Tonnes or Quintals
     price_unit: str = "Rs/Quintal"
-    quantity_unit: str = "Tonnes"
+    # Claimed only when a real arrival value is attached (the production
+    # validator sets it to None when the source carried no quantity; directly
+    # constructed records default the same way so an empty unit is never
+    # fabricated alongside a missing quantity).
+    quantity_unit: Optional[str] = None
     source: str = "Agmarknet"
     modal_price_type: str = "reported"      # "reported" | "missing" | "imputed"
     retrieved_at: str = field(

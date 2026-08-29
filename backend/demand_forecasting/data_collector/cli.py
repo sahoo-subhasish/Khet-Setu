@@ -119,12 +119,30 @@ def cmd_stats(args):
     print(f"=======================================================\n")
 
 
+QUERY_DISPLAY_COLS = [
+    "arrival_date", "commodity", "state", "district", "market", "variety",
+    "grade", "min_price", "modal_price", "max_price",
+    "arrival_quantity", "quantity_unit", "modal_price_type", "source",
+]
+
+
+def format_query_table(df: pd.DataFrame, columns=None) -> str:
+    """Renders a stored-record DataFrame as a readable CLI table."""
+    cols = [c for c in (columns or QUERY_DISPLAY_COLS) if c in df.columns]
+    return df[cols].to_string(index=False)
+
+
 def cmd_query(args):
     """Queries stored data directly from DuckDB."""
     storage = StorageEngine()
     df = storage.query_prices(
         commodity=args.commodity,
         state=args.state,
+        district=args.district,
+        market=args.market,
+        variety=args.variety,
+        grade=args.grade,
+        source=args.source,
         start_date=args.start_date,
         end_date=args.end_date,
         limit=args.limit or 50,
@@ -132,10 +150,55 @@ def cmd_query(args):
 
     print(f"\nQuery returned {len(df)} records:\n")
     if not df.empty:
-        cols = [c for c in ["arrival_date", "state", "district", "market", "commodity", "variety", "min_price", "modal_price", "max_price", "arrival_quantity", "source"] if c in df.columns]
-        print(df[cols].to_string(index=False))
+        print(format_query_table(df))
     else:
         print("No matching records found in database.")
+
+
+def cmd_coverage(args):
+    """
+    Reports per-series data coverage diagnostics (commodity+state+district+
+    market): observed span, missing days, arrival-quantity availability, modal
+    price provenance, variety/grade cardinality and the sources represented.
+    """
+    storage = StorageEngine()
+    df = storage.get_coverage_stats(
+        commodity=args.commodity,
+        state=args.state,
+        district=args.district,
+        market=args.market,
+        source=args.source,
+        min_observations=args.min_obs,
+        limit=args.limit,
+    )
+
+    print(f"\n=======================================================")
+    print(f" Data Coverage Diagnostics (per commodity/market series)")
+    print(f" Filters: commodity={args.commodity or 'All'}, state={args.state or 'All'}, "
+          f"district={args.district or 'All'}, market={args.market or 'All'}, "
+          f"source={args.source or 'All'}")
+    print(f"=======================================================")
+    if df.empty:
+        print("No series matched the given filters.")
+        return
+
+    show_cols = [
+        "commodity", "state", "market", "first_date", "last_date",
+        "span_days", "obs_days", "days_missing", "pct_days_with_data",
+        "n_obs", "obs_with_qty", "pct_with_qty",
+        "modal_reported", "modal_missing", "modal_imputed",
+        "n_varieties", "n_grades", "sources",
+    ]
+    show_cols = [c for c in show_cols if c in df.columns]
+    print(f"\nShowing {len(df)} series (sorted by % of days with data):\n")
+    print(df[show_cols].to_string(index=False))
+    print(
+        "\nNotes: n_obs counts records (multiple varieties/grades per day are\n"
+        "separate records); obs_days counts distinct days. pct_with_qty is the\n"
+        "share of records with a non-null arrival_quantity (Agmarknet-CEDA only;\n"
+        "the Data.gov.in price resources do not publish arrivals)."
+    )
+
 
 
 def cmd_diagnose(args):
@@ -224,9 +287,27 @@ def main():
     p_query = subparsers.add_parser("query", help="Query stored prices from DuckDB")
     p_query.add_argument("--commodity", "-c", type=str, help="Commodity filter")
     p_query.add_argument("--state", "-s", type=str, help="State filter")
+    p_query.add_argument("--district", "-d", type=str, help="District filter")
+    p_query.add_argument("--market", "-m", type=str, help="Market/Mandi filter")
+    p_query.add_argument("--variety", type=str, help="Variety filter")
+    p_query.add_argument("--grade", "-g", type=str, help="Grade filter")
+    p_query.add_argument("--source", type=str, help="Source filter (e.g. datagov, ceda)")
     p_query.add_argument("--start-date", type=str, help="Start date (YYYY-MM-DD)")
     p_query.add_argument("--end-date", type=str, help="End date (YYYY-MM-DD)")
     p_query.add_argument("--limit", "-l", type=int, default=50, help="Display limit")
+
+    # coverage command
+    p_cov = subparsers.add_parser(
+        "coverage",
+        help="Per-series data coverage diagnostics (dates, gaps, arrivals, modal provenance)",
+    )
+    p_cov.add_argument("--commodity", "-c", type=str, help="Commodity filter")
+    p_cov.add_argument("--state", "-s", type=str, help="State filter")
+    p_cov.add_argument("--district", "-d", type=str, help="District filter")
+    p_cov.add_argument("--market", "-m", type=str, help="Market/Mandi filter")
+    p_cov.add_argument("--source", type=str, help="Source filter (e.g. datagov, ceda)")
+    p_cov.add_argument("--min-obs", type=int, default=1, help="Minimum records per series")
+    p_cov.add_argument("--limit", "-l", type=int, default=30, help="Max series rows to show")
 
     # diagnose command
     p_diag = subparsers.add_parser("diagnose", help="Run Time Series Suitability Diagnostics")
@@ -249,6 +330,8 @@ def main():
         cmd_stats(args)
     elif args.command == "query":
         cmd_query(args)
+    elif args.command == "coverage":
+        cmd_coverage(args)
     elif args.command == "diagnose":
         cmd_diagnose(args)
     elif args.command == "clean":
