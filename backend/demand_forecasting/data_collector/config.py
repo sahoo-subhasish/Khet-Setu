@@ -1,19 +1,22 @@
 """
 Configuration settings for the Mandi Data Collector.
+
+SECURITY: Credentials (e.g. the Data.gov.in API key) are read exclusively from
+the environment. Never hardcode secrets in this file -- the previously
+hardcoded key was exposed in source control and MUST be treated as
+compromised and revoked. See `.env.example` for the expected variables.
 """
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 
 @dataclass
 class Config:
-    # API Keys & URLs
-    DATA_GOV_API_KEY: str = os.getenv(
-        "DATA_GOV_API_KEY",
-        "579b464db66ec23bdd0000019406fe359ee7466977f5dd31ac86e797",
-    )
+    # API Keys & URLs -- the credential comes ONLY from the environment.
+    # Obtain a key at https://data.gov.in (Register -> My Account -> API key).
+    DATA_GOV_API_KEY: str = os.getenv("DATA_GOV_API_KEY", "")
     DATA_GOV_BASE_URL: str = "https://api.data.gov.in/resource"
     # Live today feed
     DATA_GOV_RESOURCE_LIVE: str = "9ef84268-d588-465a-a308-a864a43d0070"

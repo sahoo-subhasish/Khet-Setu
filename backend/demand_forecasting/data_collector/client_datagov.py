@@ -4,6 +4,7 @@ Retrieves official daily variety-wise mandi prices and arrivals across Indian AP
 for both live streaming today feeds and historical multi-day date ranges.
 """
 
+import re
 import time
 import logging
 from datetime import datetime, timedelta
@@ -28,12 +29,23 @@ class DataGovClient:
             "Accept": "application/json",
         })
 
+    @staticmethod
+    def _redact(message: str) -> str:
+        """Removes API key query parameters from any text before logging."""
+        return re.sub(r"(api-key=)[^&\s\"']+", r"\1***", str(message))
+
     def _execute_request(
         self,
         resource_id: str,
         params: Dict[str, Any],
     ) -> Dict[str, Any]:
         """Executes HTTP request with exponential backoff and retry handling."""
+        if not self.config.DATA_GOV_API_KEY:
+            raise RuntimeError(
+                "DATA_GOV_API_KEY is not set. Export the environment variable "
+                "(see backend/demand_forecasting/.env.example). Obtain a key at "
+                "https://data.gov.in."
+            )
         url = f"{self.config.DATA_GOV_BASE_URL}/{resource_id}"
         req_params = dict(params)
         req_params["api-key"] = self.config.DATA_GOV_API_KEY
@@ -47,21 +59,48 @@ class DataGovClient:
                     params=req_params,
                     timeout=self.config.REQUEST_TIMEOUT,
                 )
-                
+
                 if response.status_code == 200:
-                    return response.json()
+                    try:
+                        return response.json()
+                    except ValueError:
+                        # 200 with a malformed/non-JSON body -> retry.
+                        logger.warning(
+                            "Data.gov.in returned malformed JSON. Attempt "
+                            f"{attempt}/{self.config.MAX_RETRIES}."
+                        )
 
                 if response.status_code == 429:
-                    logger.warning(
-                        f"Data.gov.in rate limited (429). Attempt {attempt}/{self.config.MAX_RETRIES}. Sleeping {delay:.1f}s..."
+                    # Honor the server-provided Retry-After when present.
+                    sleep_for = min(
+                        self._parse_retry_after(response, default=delay),
+                        self.config.MAX_RETRY_DELAY,
                     )
-                else:
                     logger.warning(
-                        f"Data.gov.in returned HTTP {response.status_code}. Attempt {attempt}/{self.config.MAX_RETRIES}. Response: {response.text[:150]}"
+                        f"Data.gov.in rate limited (429). Attempt {attempt}/"
+                        f"{self.config.MAX_RETRIES}. Sleeping {sleep_for:.1f}s..."
+                    )
+                    if attempt < self.config.MAX_RETRIES:
+                        time.sleep(sleep_for)
+                        delay = min(delay * self.config.BACKOFF_FACTOR, self.config.MAX_RETRY_DELAY)
+                    continue
+                else:
+                    # Response bodies never contain the key, but redact defensively.
+                    logger.warning(
+                        self._redact(
+                            f"Data.gov.in returned HTTP {response.status_code}. Attempt "
+                            f"{attempt}/{self.config.MAX_RETRIES}. "
+                            f"Response: {response.text[:150]}"
+                        )
                     )
             except (requests.RequestException, requests.Timeout) as ex:
+                # requests exceptions embed the full URL (which contains the
+                # api-key query param) -> always redact before logging.
                 logger.warning(
-                    f"Data.gov.in connection error ({ex}). Attempt {attempt}/{self.config.MAX_RETRIES}."
+                    self._redact(
+                        f"Data.gov.in connection error ({ex}). Attempt "
+                        f"{attempt}/{self.config.MAX_RETRIES}."
+                    )
                 )
 
             if attempt < self.config.MAX_RETRIES:
@@ -71,6 +110,37 @@ class DataGovClient:
         raise RuntimeError(
             f"Failed to fetch data from data.gov.in after {self.config.MAX_RETRIES} attempts."
         )
+
+    @staticmethod
+    def _parse_retry_after(response, default: float) -> float:
+        """Parses the Retry-After header (seconds); falls back to `default`."""
+        raw = response.headers.get("Retry-After")
+        if raw is None:
+            return default
+        try:
+            return max(0.0, float(raw))
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _coerce_records(data: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], int]:
+        """
+        Safely extracts (records, total) from an API payload, tolerating
+        malformed shapes (records as dict/None, non-dict payloads,
+        non-numeric total).
+        """
+        if not isinstance(data, dict):
+            return [], 0
+        raw_records = data.get("records", [])
+        if isinstance(raw_records, dict):
+            raw_records = [raw_records]
+        if not isinstance(raw_records, list):
+            raw_records = []
+        try:
+            total = int(data.get("total", 0))
+        except (TypeError, ValueError):
+            total = 0
+        return raw_records, total
 
     def _fetch_single_query(
         self,
@@ -93,13 +163,15 @@ class DataGovClient:
             try:
                 data = self._execute_request(resource_id, params)
             except Exception as e:
-                logger.error(f"Error fetching data at offset {offset}: {e}")
+                logger.error(self._redact(f"Error fetching data at offset {offset}: {e}"))
                 break
 
+            records_batch, total = self._coerce_records(data)
             if total_available is None:
-                total_available = int(data.get("total", 0))
+                # A zero/invalid total is treated as "unknown": keep paginating
+                # until the API returns an empty batch instead of stopping early.
+                total_available = total if total > 0 else None
 
-            records_batch = data.get("records", [])
             if not records_batch:
                 break
 
@@ -118,7 +190,7 @@ class DataGovClient:
                 collected = collected[:max_records]
                 break
 
-            if offset >= total_available:
+            if total_available is not None and offset >= total_available:
                 break
 
             time.sleep(self.config.REQUEST_PACING_DELAY)

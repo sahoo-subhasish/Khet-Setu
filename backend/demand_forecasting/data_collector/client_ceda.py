@@ -113,7 +113,18 @@ class CedaAgmarknetClient:
                 )
                 
                 if response.status_code == 200:
-                    return response.json().get("data", [])
+                    try:
+                        body = response.json()
+                    except ValueError:
+                        # 200 with malformed/non-JSON body -> treat as retryable.
+                        logger.warning(
+                            f"CEDA returned malformed JSON from {endpoint}. Attempt "
+                            f"{attempt}/{self.config.MAX_RETRIES}."
+                        )
+                    else:
+                        if isinstance(body, dict):
+                            return body.get("data", []) or []
+                        return []
 
                 if response.status_code == 429:
                     retry_after_sec = 10

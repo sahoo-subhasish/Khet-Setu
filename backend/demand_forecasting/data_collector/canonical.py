@@ -153,6 +153,12 @@ class MandiCanonicalizer:
         """
         Detects statistical price anomalies using Modified Z-Score (Median Absolute Deviation).
         Robust against extreme price spikes and data entry typos.
+
+        EXPLORATORY-ONLY: the median/MAD reference is computed over the ENTIRE
+        series, i.e. it uses future observations relative to every historical
+        point. This is acceptable for one-off exploratory reports over fully
+        observed history, but it must NOT be used to build/evaluate
+        forecasting features -- use `detect_price_outliers_causal` for that.
         """
         median = df_series.median()
         mad = (df_series - median).abs().median()
@@ -164,17 +170,69 @@ class MandiCanonicalizer:
         modified_z_scores = 0.6745 * (df_series - median).abs() / mad
         return modified_z_scores > threshold_z
 
+    @staticmethod
+    def detect_price_outliers_causal(
+        df_series: pd.Series,
+        threshold_z: float = 3.5,
+        min_history: int = 10,
+        max_window: int = 90,
+    ) -> pd.Series:
+        """
+        LEAKAGE-FREE (causal) outlier detection for forecasting datasets.
+
+        For each observation at position i, the median/MAD reference is
+        computed ONLY from observations up to and including i (bounded by the
+        last `max_window` observations). A point can therefore be flagged by
+        how much it deviates from *prior* history, but never by future data.
+        Complexity is O(n * max_window), which is cheap for the series sizes
+        handled here.
+
+        Points before `min_history` observations have accumulated are never
+        flagged (not enough reference history to judge them).
+        """
+        values = pd.to_numeric(df_series, errors="coerce")
+        arr = values.to_numpy(dtype=float)
+        n = len(arr)
+        flags = np.zeros(n, dtype=bool)
+
+        for i in range(n):
+            lo = max(0, i + 1 - max_window)
+            history = arr[lo:i + 1]
+            history = history[~np.isnan(history)]
+            if len(history) < min_history:
+                continue
+            if np.isnan(arr[i]):
+                continue
+
+            median = np.median(history)
+            mad = np.median(np.abs(history - median))
+            if mad == 0 or np.isnan(mad):
+                # Fall back to plain z-score on the same causal window.
+                std = history.std() if len(history) > 1 else 0.0
+                if std == 0 or np.isnan(std):
+                    continue
+                score = abs(arr[i] - history.mean()) / std
+            else:
+                score = 0.6745 * abs(arr[i] - median) / mad
+            flags[i] = score > threshold_z
+
+        return pd.Series(flags, index=df_series.index)
+
     @classmethod
     def clean_and_standardize_dataframe(
         cls,
         df: pd.DataFrame,
     ) -> pd.DataFrame:
         """
-        Standardizes all columns in a mandi dataframe:
+        Produces the canonical forecasting-ready dataframe from stored records:
         - Canonical names (commodity, state, district, market, variety)
         - Price consistency checks
-        - Outlier flagging
+        - Explicitly-labelled modal price imputation (`modal_price_type`)
+        - LEAKAGE-FREE (causal) outlier flagging
         - Deduplication
+
+        Any `state_raw` / `market_raw` / ... provenance columns present in the
+        input are preserved untouched so original source values survive.
         """
         if df.empty:
             return df
@@ -206,11 +264,37 @@ class MandiCanonicalizer:
             if col in df_clean.columns:
                 df_clean.loc[df_clean[col] <= 0, col] = np.nan
 
-        # 4. Outlier Flagging per (Commodity, State) group
+        # 3b. Modal price provenance + explicit imputation.
+        # Missing modal prices are NEVER silently turned into source-reported
+        # values. When min & max are available we may ESTIMATE the modal price
+        # as their midpoint, but only in this canonical layer and only while
+        # labelling it "imputed" so forecasting code can exclude/flag it.
+        if "modal_price_type" not in df_clean.columns:
+            df_clean["modal_price_type"] = np.where(
+                df_clean["modal_price"].notna(), "reported", "missing"
+            )
+        else:
+            df_clean["modal_price_type"] = np.where(
+                df_clean["modal_price"].notna(), "reported", df_clean["modal_price_type"]
+            )
+        imputable = (
+            df_clean["modal_price"].isna()
+            & df_clean["min_price"].notna()
+            & df_clean["max_price"].notna()
+        )
+        if imputable.any():
+            df_clean.loc[imputable, "modal_price"] = (
+                (df_clean.loc[imputable, "min_price"] + df_clean.loc[imputable, "max_price"]) / 2.0
+            ).round(2)
+            df_clean.loc[imputable, "modal_price_type"] = "imputed"
+
+        # 4. Outlier Flagging per (Commodity, State) group -- CAUSAL so that no
+        # future observation influences the flag of a historical point
+        # (temporal-leakage protection for forecasting use).
         df_clean["is_price_outlier"] = False
         for (comm, st), group in df_clean.groupby(["commodity", "state"]):
             if len(group) >= 10 and group["modal_price"].notna().sum() >= 5:
-                outlier_mask = cls.detect_price_outliers(group["modal_price"].dropna())
+                outlier_mask = cls.detect_price_outliers_causal(group["modal_price"].dropna())
                 df_clean.loc[outlier_mask.index[outlier_mask], "is_price_outlier"] = True
 
         # 5. Deduplication

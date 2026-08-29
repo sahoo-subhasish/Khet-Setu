@@ -1,7 +1,22 @@
 """
 Unified Agricultural Mandi Data Collector Orchestrator.
-Coordinates data retrieval from verified sources (CEDA Agmarknet, Data.gov.in),
-performs normalization/validation, and persists to DuckDB and Parquet.
+
+Coordinates data retrieval from verified sources (CEDA Agmarknet, Data.gov.in)
+and persists to DuckDB (canonical) and Parquet (derived export).
+
+Ingestion pipeline (each stage implemented as follows):
+
+    RAW SOURCE   -> raw dicts returned by the source clients
+    PARSE        -> MandiDataValidator.validate_and_clean_record (dates,
+                    prices, quantities)
+    NORMALIZE/   -> canonical state/district/market/commodity/variety names
+    CANONICALIZE    (original spellings preserved on the record's raw_* fields)
+    VALIDATE     -> price consistency (min <= modal <= max), anomaly flags,
+                    missing modal prices stay None (modal_price_type="missing")
+    DEDUPLICATE  -> StorageEngine.save_records collapses records sharing the
+                    canonical identity, keeping the most recent retrieval
+    STORE        -> DuckDB (canonical, authoritative) + Parquet (derived
+                    analytical export, rebuildable from DuckDB)
 """
 
 import time

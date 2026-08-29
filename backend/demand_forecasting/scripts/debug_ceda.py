@@ -63,6 +63,6 @@ try:
 except Exception as e:
     log(f"EXCEPTION: {type(e).__name__}: {e}")
 
-with open("backend/tests/debug_ceda_output.txt", "w", encoding="utf-8") as f:
+with open("backend/demand_forecasting/scripts/debug_ceda_output.txt", "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 print("DONE")

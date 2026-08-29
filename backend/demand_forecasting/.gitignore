@@ -1,0 +1,14 @@
+# --- Secrets ---
+.env
+
+# --- Local data stores (DuckDB is the canonical local DB; Parquet is a
+#     rebuildable analytical export -- both are local artifacts) ---
+data/
+
+# --- Python caches ---
+__pycache__/
+*.py[cod]
+
+# --- Generated debug / live-check output files ---
+scripts/*_output.txt
+scripts/probe_err.txt

@@ -1,0 +1,8 @@
+# Runtime dependencies for the Khet-Setu demand-forecasting data pipeline.
+# Install with:  pip install -r requirements.txt
+# Only packages actually imported by the pipeline are listed.
+duckdb>=0.9
+pandas>=2.0
+numpy>=1.26
+pyarrow>=14.0
+requests>=2.31
