@@ -114,15 +114,25 @@ class MandiDataCollector:
         commodity: Optional[str] = None,
         state: Optional[str] = None,
         limit: int = 1000,
+        days_back: int = 3,
     ) -> CollectionResult:
         """
-        Retrieves the most recent live mandi prices and arrivals across India.
+        Retrieves the most recent mandi prices across India.
+        Uses the historical 81.4M resource (full all-India APMC coverage) going back
+        `days_back` days to ensure we always have data regardless of the 1-day publishing lag.
         """
+        from datetime import date, timedelta
+        today = datetime.now().date()
+        start = (today - timedelta(days=days_back - 1)).strftime("%Y-%m-%d")
+        end = today.strftime("%Y-%m-%d")
+
         filters = CollectionFilter(
             commodity=commodity,
             state=state,
             source="datagov",
             limit=limit,
+            start_date=start,
+            end_date=end,
         )
         return self.collect(filters)
 

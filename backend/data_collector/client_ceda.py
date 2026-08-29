@@ -57,22 +57,41 @@ class CedaAgmarknetClient:
         return []
 
     def find_state_id(self, state_name: str) -> Optional[int]:
-        """Finds state ID by fuzzy or exact name match."""
+        """Finds state ID by exact then partial name match."""
         states = self.get_states()
         state_clean = state_name.strip().lower()
+        # 1. Exact match
         for s in states:
-            name = s.get("census_state_name", "").lower()
-            if state_clean == name or state_clean in name:
+            if s.get("census_state_name", "").lower() == state_clean:
+                return s.get("census_state_id")
+        # 2. Starts-with match
+        for s in states:
+            if s.get("census_state_name", "").lower().startswith(state_clean):
+                return s.get("census_state_id")
+        # 3. Contains match
+        for s in states:
+            if state_clean in s.get("census_state_name", "").lower():
                 return s.get("census_state_id")
         return None
 
     def find_commodity_id(self, commodity_name: str) -> Optional[int]:
-        """Finds commodity ID by fuzzy or exact name match."""
+        """Finds commodity ID by exact then prefix then partial name match."""
         commodities = self.get_commodities()
         comm_clean = commodity_name.strip().lower()
+        # 1. Exact match
+        for c in commodities:
+            if c.get("commodity_disp_name", "").lower() == comm_clean:
+                return c.get("commodity_id")
+        # 2. Starts-with match (e.g. "potato" matches "Potato" but not "Sweet Potato")
         for c in commodities:
             name = c.get("commodity_disp_name", "").lower()
-            if comm_clean == name or comm_clean in name:
+            if name.startswith(comm_clean) and not name.startswith("sweet " + comm_clean):
+                return c.get("commodity_id")
+        # 3. Word-boundary contains match
+        import re
+        for c in commodities:
+            name = c.get("commodity_disp_name", "").lower()
+            if re.search(r'\b' + re.escape(comm_clean) + r'\b', name):
                 return c.get("commodity_id")
         return None
 

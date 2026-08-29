@@ -133,72 +133,113 @@ class DataGovClient:
     ) -> Tuple[List[MandiRecord], int]:
         """
         Fetches records for single dates or complete date ranges automatically.
+        Uses the historical 81.4M resource for all-India coverage (1-day lag),
+        falling back through recent days until data is found.
         """
         filters = filters or CollectionFilter()
         collected_records: List[MandiRecord] = []
         total_anomalies = 0
 
-        # Build base filter parameters
-        base_params: Dict[str, Any] = {}
-        if filters.commodity:
-            base_params["filters[commodity]"] = filters.commodity
-        if filters.state:
-            base_params["filters[state]"] = filters.state
-        if filters.district:
-            base_params["filters[district]"] = filters.district
-        if filters.market:
-            base_params["filters[market]"] = filters.market
+        today = datetime.now().date()
+        yesterday = today - timedelta(days=1)
 
-        # Case 1: No date filter provided -> Fetch live today feed
+        def _hist_params(commodity, state, district, market):
+            """Build parameter dict for the capitalized historical 81.4M resource."""
+            p = {}
+            if commodity:
+                p["filters[Commodity]"] = commodity  # Pass as-is; exact name required by API
+            if state:
+                p["filters[State]"] = state
+            if district:
+                p["filters[District]"] = district
+            if market:
+                p["filters[Market]"] = market
+            return p
+
+        def _live_params(commodity, state, district, market):
+            """Build parameter dict for the lowercase live streaming resource."""
+            p = {}
+            if commodity:
+                p["filters[commodity]"] = commodity
+            if state:
+                p["filters[state]"] = state
+            if district:
+                p["filters[district]"] = district
+            if market:
+                p["filters[market]"] = market
+            return p
+
+        # Case 1: No date filter -> Fetch "latest" data.
+        # data.gov.in publishes the previous day's data with a ~1 day lag.
+        # We walk back through the last 3 days until we find data.
         if not filters.start_date and not filters.end_date:
-            logger.info("Fetching latest live daily feed from Data.gov.in...")
-            recs, anoms = self._fetch_single_query(
-                self.config.DATA_GOV_RESOURCE_LIVE,
-                base_params,
-                max_records=max_records,
-                page_size=page_size,
-            )
-            return recs, anoms
+            logger.info("Fetching latest data from Data.gov.in (walking back up to 3 days for full state coverage)...")
+            for days_back in range(0, 3):
+                check_date = today - timedelta(days=days_back)
+                date_str = check_date.strftime("%d/%m/%Y")
+                hparams = _hist_params(filters.commodity, filters.state, filters.district, filters.market)
+                hparams["filters[Arrival_Date]"] = date_str
+                recs, anoms = self._fetch_single_query(
+                    self.config.DATA_GOV_RESOURCE_HISTORICAL,
+                    hparams,
+                    max_records=max_records,
+                    page_size=page_size,
+                )
+                if recs:
+                    logger.info(f"  Found {len(recs)} records for {date_str} (days_back={days_back})")
+                    collected_records.extend(recs)
+                    total_anomalies += anoms
+                    break
+                logger.info(f"  No data for {date_str}, trying day before...")
 
-        # Case 2: Date range provided -> iterate across dates in the range
+            # Also supplement with the live resource (same-day partial data)
+            lparams = _live_params(filters.commodity, filters.state, filters.district, filters.market)
+            try:
+                live_recs, live_anoms = self._fetch_single_query(
+                    self.config.DATA_GOV_RESOURCE_LIVE,
+                    lparams,
+                    max_records=max_records,
+                    page_size=page_size,
+                )
+                if live_recs:
+                    logger.info(f"  Live resource supplemented {len(live_recs)} additional records.")
+                    collected_records.extend(live_recs)
+                    total_anomalies += live_anoms
+            except Exception:
+                pass
+
+            return collected_records, total_anomalies
+
+        # Case 2: Date range provided -> iterate across dates using historical 81.4M resource
         s_date_str = filters.start_date or filters.end_date
         e_date_str = filters.end_date or filters.start_date
         s_dt = datetime.strptime(s_date_str, "%Y-%m-%d")
         e_dt = datetime.strptime(e_date_str, "%Y-%m-%d")
-        today_str = datetime.now().strftime("%Y-%m-%d")
 
         curr = s_dt
         while curr <= e_dt:
             day_str_iso = curr.strftime("%Y-%m-%d")
             day_str_gov = curr.strftime("%d/%m/%Y")
-            day_params = dict(base_params)
-
-            # Choose resource: if today, use LIVE resource; otherwise use HISTORICAL 81.4M resource
-            if day_str_iso == today_str:
-                res_id = self.config.DATA_GOV_RESOURCE_LIVE
-                day_params["filters[arrival_date]"] = day_str_gov
-            else:
-                res_id = self.config.DATA_GOV_RESOURCE_HISTORICAL
-                # Historical resource uses capitalized filter keys
-                hist_params: Dict[str, Any] = {}
-                if filters.commodity:
-                    hist_params["filters[Commodity]"] = filters.commodity
-                if filters.state:
-                    hist_params["filters[State]"] = filters.state
-                if filters.district:
-                    hist_params["filters[District]"] = filters.district
-                if filters.market:
-                    hist_params["filters[Market]"] = filters.market
-                hist_params["filters[Arrival_Date]"] = day_str_gov
-                day_params = hist_params
-
+            day_params = _hist_params(filters.commodity, filters.state, filters.district, filters.market)
+            day_params["filters[Arrival_Date]"] = day_str_gov
             logger.info(f"Querying Data.gov.in for date: {day_str_gov} ({day_str_iso})...")
+
             day_recs, day_anoms = self._fetch_single_query(
-                res_id,
+                self.config.DATA_GOV_RESOURCE_HISTORICAL,
                 day_params,
                 max_records=max_records,
                 page_size=page_size,
             )
+
+            # If today's data isn't available yet, fall back to yesterday
+            if not day_recs and curr.date() == today:
+                yest_str = yesterday.strftime("%d/%m/%Y")
+                logger.info(f"  Today ({day_str_gov}) has no data yet, falling back to yesterday ({yest_str})...")
+                day_params["filters[Arrival_Date]"] = yest_str
+                day_recs, day_anoms = self._fetch_single_query(
+                    self.config.DATA_GOV_RESOURCE_HISTORICAL, day_params,
+                    max_records=max_records, page_size=page_size,
+                )
 
             collected_records.extend(day_recs)
             total_anomalies += day_anoms

@@ -6,11 +6,14 @@ import sys
 import argparse
 import logging
 import pandas as pd
+import duckdb
 
 from .config import Config, default_config
 from .models import CollectionFilter
 from .collector import MandiDataCollector
 from .storage import StorageEngine
+from .canonical import MandiCanonicalizer
+from .diagnostics import TimeSeriesSuitabilityAnalyzer
 
 
 def setup_logging(verbose: bool = False):
@@ -20,16 +23,6 @@ def setup_logging(verbose: bool = False):
         format="[%(asctime)s] %(levelname)s [%(name)s]: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-
-
-def format_table(df: pd.DataFrame) -> str:
-    """Formats DataFrame for console output."""
-    if df.empty:
-        return "No records found."
-    try:
-        return df.to_string(index=False)
-    except Exception:
-        return str(df)
 
 
 def cmd_fetch(args):
@@ -145,9 +138,63 @@ def cmd_query(args):
         print("No matching records found in database.")
 
 
+def cmd_diagnose(args):
+    """Runs Time Series Forecasting Suitability Diagnostics across stored data."""
+    setup_logging(args.verbose)
+    storage = StorageEngine()
+
+    query = "SELECT * FROM daily_mandi_prices WHERE 1=1"
+    params = []
+    if args.commodity:
+        query += " AND LOWER(commodity) LIKE LOWER(?)"
+        params.append(f"%{args.commodity}%")
+    if args.state:
+        query += " AND LOWER(state) LIKE LOWER(?)"
+        params.append(f"%{args.state}%")
+
+    con = duckdb.connect(str(storage.db_path))
+    try:
+        df = con.execute(query, params).df()
+    finally:
+        con.close()
+
+    if df.empty:
+        print("No matching records found in database to diagnose.")
+        return
+
+    print(f"\nRunning Time Series Diagnostics on {len(df)} records...")
+    reports = TimeSeriesSuitabilityAnalyzer.analyze_dataset(df, min_observations=args.min_obs)
+    
+    md_report = TimeSeriesSuitabilityAnalyzer.generate_markdown_report(reports)
+    print("\n" + md_report + "\n")
+
+
+def cmd_clean(args):
+    """Runs canonicalization & outlier detection, creating daily_mandi_prices_clean table."""
+    setup_logging(args.verbose)
+    storage = StorageEngine()
+    con = duckdb.connect(str(storage.db_path))
+    try:
+        df = con.execute("SELECT * FROM daily_mandi_prices").df()
+        if df.empty:
+            print("No records found in daily_mandi_prices to clean.")
+            return
+
+        print(f"Cleaning & standardizing {len(df)} records...")
+        df_clean = MandiCanonicalizer.clean_and_standardize_dataframe(df)
+
+        con.register("df_clean_temp", df_clean)
+        con.execute("CREATE OR REPLACE TABLE daily_mandi_prices_clean AS SELECT * FROM df_clean_temp;")
+        count_clean = con.execute("SELECT COUNT(*) FROM daily_mandi_prices_clean").fetchone()[0]
+        outliers_count = con.execute("SELECT COUNT(*) FROM daily_mandi_prices_clean WHERE is_price_outlier = TRUE").fetchone()[0]
+        print(f"Created table 'daily_mandi_prices_clean' with {count_clean} standardized records ({outliers_count} flagged outliers).")
+    finally:
+        con.close()
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Khet-Setu Indian Agricultural Mandi Data Collector"
+        description="Khet-Setu Indian Agricultural Mandi Data Collector & Diagnostic System"
     )
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
@@ -181,6 +228,17 @@ def main():
     p_query.add_argument("--end-date", type=str, help="End date (YYYY-MM-DD)")
     p_query.add_argument("--limit", "-l", type=int, default=50, help="Display limit")
 
+    # diagnose command
+    p_diag = subparsers.add_parser("diagnose", help="Run Time Series Suitability Diagnostics")
+    p_diag.add_argument("--commodity", "-c", type=str, help="Commodity filter")
+    p_diag.add_argument("--state", "-s", type=str, help="State filter")
+    p_diag.add_argument("--min-obs", type=int, default=5, help="Minimum observations per market")
+    p_diag.add_argument("--verbose", "-v", action="store_true", help="Verbose debug logging")
+
+    # clean command
+    p_clean = subparsers.add_parser("clean", help="Standardize and clean stored records in DuckDB")
+    p_clean.add_argument("--verbose", "-v", action="store_true", help="Verbose debug logging")
+
     args = parser.parse_args()
 
     if args.command == "fetch":
@@ -191,10 +249,13 @@ def main():
         cmd_stats(args)
     elif args.command == "query":
         cmd_query(args)
+    elif args.command == "diagnose":
+        cmd_diagnose(args)
+    elif args.command == "clean":
+        cmd_clean(args)
     else:
         parser.print_help()
 
 
 if __name__ == "__main__":
     main()
-
