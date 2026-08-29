@@ -1,0 +1,656 @@
+import React, { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { 
+  Check, 
+  ArrowRight, 
+  ArrowLeft,
+  Sprout, 
+  Users, 
+  Store, 
+  Truck, 
+  Warehouse,
+  Sparkles,
+  ShieldCheck,
+  CheckCircle2,
+  Send,
+  Loader2
+} from 'lucide-react';
+import LanguageSelect from '../../components/LanguageSelect';
+import FarmerForm from '../../components/forms/FarmerForm';
+import FpoForm from '../../components/forms/FpoForm';
+import BuyerForm from '../../components/forms/BuyerForm';
+import TransporterForm from '../../components/forms/TransporterForm';
+import HubManagerForm from '../../components/forms/HubManagerForm';
+import { translations } from '../../utils/translations';
+
+export default function ProfileCompletion({ 
+  onProfileSubmit,
+  accountName = 'KhetSetu'
+}) {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Retrieve data passed from Login page via React Router
+  const routerState = location.state || {};
+  const userPhone = routerState.phoneNumber || '9876543210';
+  const initialLang = routerState.language || 'en';
+
+  // Navigation steps: 1 = 'role_selection', 2 = 'role_form', 3 = 'completed'
+  const [currentStep, setCurrentStep] = useState(1);
+  const [selectedRole, setSelectedRole] = useState('farmer');
+  const [lang, setLang] = useState(initialLang);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [submittedPayload, setSubmittedPayload] = useState(null);
+
+  // Unified form state with 100% field coverage across all backend Mongoose schemas
+  const [formData, setFormData] = useState({
+    // Standard Address (applied across all schemas)
+    address: {
+      addressLine: '',
+      village: '',
+      taluka: '',
+      district: '',
+      state: '',
+      pincode: '',
+      location: {
+        type: 'Point',
+        coordinates: [78.9629, 20.5937]
+      }
+    },
+    // Farmer specific (farmerSchema)
+    fullName: '',
+    farmSize: '',
+    farmSizeUnit: 'acre',
+    aadhaarNumber: '',
+    assignedHub: 'hub_auto',
+
+    // FPO specific (fpoSchema)
+    fpoName: '',
+    registrationNumber: '',
+    totalFarmersCount: 50,
+    contactPerson: {
+      name: '',
+      designation: 'Managing Director',
+      phone: userPhone,
+      aadhaarNumber: ''
+    },
+    gstin: '',
+
+    // Dealer / Buyer specific (individualBuyerSchema + industrialBuyerSchema)
+    dealerType: 'individual', // 'individual' | 'industrial'
+    deliveryInstructions: '',
+    companyName: '',
+    businessType: 'food_processing',
+    monthlyRequirementQuintals: '',
+
+    // Delivery Agent / Transporter specific (deliveryAgentSchema)
+    drivingLicenseNumber: '',
+    vehicleDetails: {
+      vehicleType: 'pickup_van',
+      vehicleNumber: '',
+      payloadCapacityKg: 1500
+    },
+    currentStatus: 'available',
+
+    // Hub specific (hubSchema)
+    hubName: '',
+    hubCode: '',
+    contactPhone: userPhone,
+    storageCapacity: {
+      coldStorageCapacityKg: 50000,
+      dryStorageCapacityKg: 100000,
+      availableColdStorageKg: 35000,
+      availableDryStorageKg: 80000
+    },
+    facilitiesAvailable: ['cold_storage', 'quality_grading', 'weighbridge', 'dry_warehouse'],
+    servedPincodes: ['132001'],
+    status: 'active',
+
+    // Standard Verification Doc
+    verification: {
+      docType: 'aadhaar_card',
+      docUrl: '',
+      docName: '',
+      status: 'pending'
+    }
+  });
+
+  const t = translations[lang] || translations.hi;
+  const roleT = t.roleSelection || translations.hi.roleSelection;
+  const rolesData = roleT.roles || {};
+
+  // 5 Roles definition
+  const roleList = [
+    {
+      id: 'farmer',
+      icon: Sprout,
+      title: rolesData.farmer?.title || 'Farmer (किसान)',
+      desc: rolesData.farmer?.desc || 'फसल उत्पादन, सीधी बिक्री व कृषि सेवाएं',
+      badge: rolesData.farmer?.badge || 'उत्पादक'
+    },
+    {
+      id: 'fpo',
+      icon: Users,
+      title: rolesData.fpo?.title || 'FPO (किसान उत्पादक संगठन)',
+      desc: rolesData.fpo?.desc || 'किसान समूह, सामूहिक व्यापार व इनपुट वितरण',
+      badge: rolesData.fpo?.badge || 'संगठन'
+    },
+    {
+      id: 'dealer',
+      icon: Store,
+      title: rolesData.dealer?.title || 'Dealer / Buyer (डीलर व खरीदार)',
+      desc: rolesData.dealer?.desc || 'व्यक्तिगत या औद्योगिक कृषि उपज खरीद',
+      badge: rolesData.dealer?.badge || 'खरीदार'
+    },
+    {
+      id: 'transporter',
+      icon: Truck,
+      title: rolesData.transporter?.title || 'Transporter (ट्रांसपोर्टर)',
+      desc: rolesData.transporter?.desc || 'कृषि वाहन, माल ढुलाई व लॉजिस्टिक्स सेवा',
+      badge: rolesData.transporter?.badge || 'लॉजिस्टिक्स'
+    },
+    {
+      id: 'hubManager',
+      icon: Warehouse,
+      title: rolesData.hubManager?.title || 'Hub Manager (हब प्रबंधक)',
+      desc: rolesData.hubManager?.desc || 'वेयरहाउस, कलेक्शन सेंटर व मंडी हब संचालन',
+      badge: rolesData.hubManager?.badge || 'प्रबंधन'
+    }
+  ];
+
+  // Helper to ensure KhetSetu is highlighted in green across all languages
+  const renderCongratsTitle = () => {
+    const rawTitle = roleT.congratsTitle || `Congrats! Your ${accountName} account is created`;
+    const target = accountName || 'KhetSetu';
+
+    if (rawTitle.includes('KhetSetu')) {
+      const parts = rawTitle.split('KhetSetu');
+      return (
+        <>
+          {parts[0]}
+          <span className="text-[#2e7d32]">{target}</span>
+          {parts.slice(1).join('KhetSetu')}
+        </>
+      );
+    } else if (rawTitle.includes(target)) {
+      const parts = rawTitle.split(target);
+      return (
+        <>
+          {parts[0]}
+          <span className="text-[#2e7d32]">{target}</span>
+          {parts.slice(1).join(target)}
+        </>
+      );
+    }
+    return rawTitle;
+  };
+
+  // Validate fields based on role before submitting
+  const validateForm = () => {
+    const errs = {};
+    const cleanAadhaar = (formData.aadhaarNumber || '').replace(/\s/g, '');
+
+    // Common Mandatory Address Validation
+    if (!formData.address?.addressLine?.trim()) {
+      errs.addressLine = lang === 'hi' ? 'पता दर्ज करना आवश्यक है' : 'Address line is required';
+    }
+    if (!formData.address?.village?.trim()) {
+      errs.village = lang === 'hi' ? 'गाँव / क्षेत्र दर्ज करना आवश्यक है' : 'Village / Locality is required';
+    }
+    if (!formData.address?.district?.trim()) {
+      errs.district = lang === 'hi' ? 'जिला दर्ज करना आवश्यक है' : 'District is required';
+    }
+    if (!formData.address?.state?.trim()) {
+      errs.state = lang === 'hi' ? 'राज्य दर्ज करना आवश्यक है' : 'State is required';
+    }
+    const cleanPin = (formData.address?.pincode || '').replace(/\D/g, '');
+    if (cleanPin.length !== 6) {
+      errs.pincode = lang === 'hi' ? '6-अंकीय मान्य पिन कोड दर्ज करें' : 'Valid 6-digit Pincode is required';
+    }
+
+    // Role-specific validations & Mandatory Document Upload
+    if (selectedRole === 'farmer') {
+      if (!formData.fullName?.trim()) errs.fullName = lang === 'hi' ? 'किसान का नाम आवश्यक है' : 'Farmer name is required';
+      if (!formData.farmSize) errs.farmSize = lang === 'hi' ? 'खेत का आकार भरें' : 'Farm size is required';
+      if (cleanAadhaar.length !== 12) errs.aadhaarNumber = lang === 'hi' ? '12-अंकों का मान्य आधार दर्ज करें' : '12-digit Aadhaar required';
+      if (!formData.verification?.docUrl) {
+        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
+      }
+    }
+
+    if (selectedRole === 'fpo') {
+      if (!formData.fpoName?.trim()) errs.fpoName = lang === 'hi' ? 'FPO नाम आवश्यक है' : 'FPO name required';
+      if (!formData.registrationNumber?.trim()) errs.registrationNumber = lang === 'hi' ? 'पंजीकरण संख्या आवश्यक है' : 'Registration number required';
+      if (!formData.contactPerson?.name?.trim()) errs.contactName = lang === 'hi' ? 'संपर्क व्यक्ति नाम आवश्यक है' : 'Contact name required';
+      if (!formData.verification?.docUrl) {
+        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
+      }
+    }
+
+    if (selectedRole === 'dealer') {
+      if (formData.dealerType === 'individual') {
+        if (!formData.fullName?.trim()) errs.fullName = lang === 'hi' ? 'खरीदार का नाम आवश्यक है' : 'Buyer name is required';
+      } else {
+        if (!formData.companyName?.trim()) errs.companyName = lang === 'hi' ? 'कंपनी का नाम आवश्यक है' : 'Company name is required';
+        if (!formData.gstin || formData.gstin.length !== 15) errs.gstin = lang === 'hi' ? '15-अक्षरों का मान्य GSTIN दर्ज करें' : 'Valid 15-char GSTIN required';
+        if (!formData.verification?.docUrl) {
+          errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
+        }
+      }
+    }
+
+    if (selectedRole === 'transporter') {
+      if (!formData.drivingLicenseNumber?.trim()) errs.drivingLicenseNumber = lang === 'hi' ? 'ड्राइविंग लाइसेंस दर्ज करें' : 'Driving license required';
+      if (!formData.vehicleDetails?.vehicleNumber?.trim()) errs.vehicleNumber = lang === 'hi' ? 'वाहन नंबर आवश्यक है' : 'Vehicle number required';
+      if (!formData.verification?.docUrl) {
+        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
+      }
+    }
+
+    if (selectedRole === 'hubManager') {
+      if (!formData.hubName?.trim()) errs.hubName = lang === 'hi' ? 'हब नाम आवश्यक है' : 'Hub name required';
+      if (!formData.hubCode?.trim()) errs.hubCode = lang === 'hi' ? 'हब कोड आवश्यक है' : 'Hub code required';
+    }
+
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  // Submit complete profile payload
+  const handleFinalSubmit = (e) => {
+    e?.preventDefault();
+    if (!validateForm()) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    // Format specific payload strictly based on mongoose schemas
+    let roleSpecificData = {};
+
+    const cleanAadhaar = (formData.aadhaarNumber || '').replace(/\s/g, '');
+    const cleanGstin = (formData.gstin || '').replace(/[\s\-]/g, '').toUpperCase();
+
+    if (selectedRole === 'farmer') {
+      roleSpecificData = {
+        fullName: formData.fullName,
+        farmSize: Number(formData.farmSize),
+        farmSizeUnit: formData.farmSizeUnit || 'acre',
+        aadhaarNumber: cleanAadhaar,
+        assignedHub: formData.assignedHub || undefined,
+        address: formData.address,
+        verification: formData.verification
+      };
+    } else if (selectedRole === 'fpo') {
+      roleSpecificData = {
+        fpoName: formData.fpoName,
+        registrationNumber: formData.registrationNumber,
+        totalFarmersCount: Number(formData.totalFarmersCount) || 0,
+        contactPerson: {
+          name: formData.contactPerson?.name,
+          designation: formData.contactPerson?.designation,
+          phone: formData.contactPerson?.phone,
+          aadhaarNumber: (formData.contactPerson?.aadhaarNumber || '').replace(/\s/g, '')
+        },
+        aadhaarNumber: cleanAadhaar,
+        gstin: cleanGstin || undefined,
+        assignedHub: formData.assignedHub || undefined,
+        address: formData.address,
+        verification: formData.verification
+      };
+    } else if (selectedRole === 'dealer') {
+      if (formData.dealerType === 'individual') {
+        // Strictly matching individualBuyerSchema
+        roleSpecificData = {
+          buyerType: 'individual',
+          fullName: formData.fullName,
+          address: formData.address
+        };
+      } else {
+        // Strictly matching industrialBuyerSchema
+        roleSpecificData = {
+          buyerType: 'industrial',
+          companyName: formData.companyName,
+          registrationNumber: formData.registrationNumber || undefined,
+          gstin: cleanGstin,
+          businessType: formData.businessType || 'food_processing',
+          monthlyRequirementQuintals: Number(formData.monthlyRequirementQuintals) || 0,
+          address: formData.address,
+          verification: formData.verification
+        };
+      }
+    } else if (selectedRole === 'transporter') {
+      roleSpecificData = {
+        drivingLicenseNumber: formData.drivingLicenseNumber,
+        aadhaarNumber: cleanAadhaar,
+        vehicleDetails: {
+          vehicleType: formData.vehicleDetails?.vehicleType || 'pickup_van',
+          vehicleNumber: formData.vehicleDetails?.vehicleNumber?.toUpperCase(),
+          payloadCapacityKg: Number(formData.vehicleDetails?.payloadCapacityKg) || 0
+        },
+        currentStatus: formData.currentStatus || 'available',
+        assignedHub: formData.assignedHub || undefined,
+        currentLocation: formData.address?.location || { type: 'Point', coordinates: [78.9629, 20.5937] },
+        address: formData.address,
+        verification: formData.verification
+      };
+    } else if (selectedRole === 'hubManager') {
+      // Strictly matching hubSchema
+      roleSpecificData = {
+        hubName: formData.hubName,
+        hubCode: (formData.hubCode || '').toUpperCase().trim(),
+        contactPhone: formData.contactPhone || undefined,
+        address: formData.address,
+        storageCapacity: {
+          coldStorageCapacityKg: Number(formData.storageCapacity?.coldStorageCapacityKg) || 0,
+          dryStorageCapacityKg: Number(formData.storageCapacity?.dryStorageCapacityKg) || 0,
+          availableColdStorageKg: Number(formData.storageCapacity?.availableColdStorageKg) || 0,
+          availableDryStorageKg: Number(formData.storageCapacity?.availableDryStorageKg) || 0
+        },
+        facilitiesAvailable: formData.facilitiesAvailable || [],
+        servedPincodes: formData.servedPincodes || [],
+        status: formData.status || 'active'
+      };
+    }
+
+    // Consolidated payload formatted for backend API
+    const finalPayload = {
+      phone: userPhone,
+      role: selectedRole,
+      preferredLanguage: lang,
+      profileCompleted: true,
+      profileData: roleSpecificData,
+      submittedAt: new Date().toISOString()
+    };
+
+    console.log('🚀 Complete Backend Payload for /api/profile/complete:', finalPayload);
+
+    // Save to LocalStorage
+    try {
+      localStorage.setItem('khetsetu_user_profile', JSON.stringify(finalPayload));
+    } catch (err) {
+      console.warn('Storage warning:', err);
+    }
+
+    setTimeout(() => {
+      setIsSubmitting(false);
+      setSubmittedPayload(finalPayload);
+      setCurrentStep(3); // Go to Completion screen
+      if (onProfileSubmit) {
+        onProfileSubmit(finalPayload);
+      }
+    }, 800);
+  };
+
+  const selectedRoleItem = roleList.find((r) => r.id === selectedRole) || roleList[0];
+
+  return (
+    <div className="w-full min-h-screen bg-white text-slate-900 font-['Outfit',_'Noto_Sans_Devanagari',_sans-serif] flex flex-col justify-between items-center selection:bg-emerald-600 selection:text-white">
+      
+      {/* Top Header Bar: Clean Portal Navigation */}
+      <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 flex items-center justify-between z-20 shrink-0">
+        {/* Step & Role Indicator */}
+        <div className="flex items-center gap-2.5">
+          {currentStep === 2 && (
+            <button
+              type="button"
+              onClick={() => setCurrentStep(1)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-emerald-500 text-slate-700 hover:text-emerald-800 text-xs font-bold transition-all cursor-pointer shadow-2xs"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{lang === 'hi' ? 'भूमिका बदलें' : 'Change Role'}</span>
+            </button>
+          )}
+
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
+            <span>Step {currentStep} of 2</span>
+            <span>•</span>
+            <span className="text-[#2e7d32] font-extrabold">
+              {currentStep === 1
+                ? (lang === 'hi' ? 'भूमिका चयन' : 'Role Selection')
+                : `${selectedRoleItem.title}`}
+            </span>
+          </div>
+        </div>
+
+        {/* Custom Language Dropdown */}
+        <LanguageSelect
+          currentLang={lang}
+          onSelectLanguage={(newLang) => setLang(newLang)}
+        />
+      </header>
+
+      {/* STEP 1: ROLE SELECTION SCREEN */}
+      {currentStep === 1 && (
+        <main className="w-full max-w-2xl mx-auto my-auto px-4 py-4 sm:py-6 flex flex-col justify-center animate-in fade-in zoom-in-95 duration-200">
+          {/* Heading & Subtitle */}
+          <div className="text-center mb-3 sm:mb-4">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+              {renderCongratsTitle()}
+            </h1>
+
+            <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1 leading-relaxed">
+              {roleT.subtitle}
+            </p>
+          </div>
+
+          {/* Section Question */}
+          <div className="mb-2.5 text-center sm:text-left">
+            <h2 className="text-xs sm:text-sm font-bold text-slate-800">
+              <span>{roleT.question}</span>
+            </h2>
+          </div>
+
+          {/* 5 Roles Selection Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 mb-4 sm:mb-5">
+            {roleList.map((role) => {
+              const isSelected = selectedRole === role.id;
+              const RoleIcon = role.icon;
+
+              return (
+                <div
+                  key={role.id}
+                  onClick={() => setSelectedRole(role.id)}
+                  className={`relative flex items-center gap-3 p-3 sm:p-3.5 rounded-xl border-2 cursor-pointer transition-all duration-150 select-none ${
+                    isSelected
+                      ? 'bg-emerald-50/90 border-[#2e7d32] shadow-xs ring-2 ring-emerald-600/15'
+                      : 'bg-white border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/20'
+                  }`}
+                >
+                  {/* Check Circle */}
+                  <div
+                    className={`w-5 h-5 rounded-full shrink-0 flex items-center justify-center transition-all duration-150 ${
+                      isSelected
+                        ? 'bg-[#2e7d32] text-white shadow-xs'
+                        : 'border-2 border-slate-300 bg-white'
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  </div>
+
+                  {/* Role Content */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-2 truncate">
+                        <div className={`p-1 rounded-lg shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-emerald-100 text-emerald-800'}`}>
+                          <RoleIcon className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="text-sm sm:text-base font-bold text-slate-900 truncate leading-tight">
+                          {role.title}
+                        </span>
+                      </div>
+
+                      {role.badge && (
+                        <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0 ${
+                          isSelected 
+                            ? 'bg-emerald-200 text-emerald-900' 
+                            : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {role.badge}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate pl-6">
+                      {role.desc}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Continue Button */}
+          <button
+            type="button"
+            onClick={() => setCurrentStep(2)}
+            className="w-full py-3.5 px-6 rounded-xl bg-[#2e7d32] hover:bg-[#256628] active:scale-[0.99] text-white font-bold text-sm sm:text-base shadow-md shadow-emerald-900/15 hover:shadow-emerald-900/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>{lang === 'hi' ? 'फॉर्म भरें (Fill Profile Details)' : 'Continue to Profile Form'}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </main>
+      )}
+
+      {/* STEP 2: EXPANSIVE FULL-WIDTH PORTAL FORM */}
+      {currentStep === 2 && (
+        <main className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 animate-in fade-in slide-in-from-right-4 duration-300">
+          
+          <form onSubmit={handleFinalSubmit} className="w-full space-y-8">
+            {/* Dynamic Specific Form Component */}
+            {selectedRole === 'farmer' && (
+              <FarmerForm
+                formData={formData}
+                onChange={setFormData}
+                errors={errors}
+                lang={lang}
+              />
+            )}
+
+            {selectedRole === 'fpo' && (
+              <FpoForm
+                formData={formData}
+                onChange={setFormData}
+                errors={errors}
+                lang={lang}
+              />
+            )}
+
+            {selectedRole === 'dealer' && (
+              <BuyerForm
+                formData={formData}
+                onChange={setFormData}
+                errors={errors}
+                lang={lang}
+              />
+            )}
+
+            {selectedRole === 'transporter' && (
+              <TransporterForm
+                formData={formData}
+                onChange={setFormData}
+                errors={errors}
+                lang={lang}
+              />
+            )}
+
+            {selectedRole === 'hubManager' && (
+              <HubManagerForm
+                formData={formData}
+                onChange={setFormData}
+                errors={errors}
+                lang={lang}
+              />
+            )}
+
+            {/* Bottom Form Submission Bar on Default Background */}
+            <div className="pt-6 border-t border-slate-300/80 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{lang === 'hi' ? 'सभी विवरण भारतीय कृषि डिजिटल सुरक्षा मानकों के अनुसार सुरक्षित हैं।' : 'All information is encrypted and secured under AgriStack standards.'}</span>
+              </div>
+
+              <div className="flex items-center gap-3 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(1)}
+                  className="w-full sm:w-auto py-2.5 px-5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs border border-slate-200 transition-all flex items-center justify-center cursor-pointer shadow-2xs"
+                >
+                  {lang === 'hi' ? 'भूमिका बदलें' : 'Change Role'}
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto py-3 px-8 rounded-xl bg-[#2e7d32] hover:bg-[#256628] active:scale-[0.99] disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-sm shadow-md shadow-emerald-900/20 hover:shadow-emerald-900/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{lang === 'hi' ? 'सहेजा जा रहा है...' : 'Saving...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-4 h-4" />
+                      <span>{lang === 'hi' ? 'प्रोफाइल पूर्ण करें' : 'Submit & Complete Profile'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+        </main>
+      )}
+
+      {/* STEP 3: SUBMISSION SUCCESS & PAYLOAD CONFIRMATION */}
+      {currentStep === 3 && (
+        <main className="w-full max-w-2xl mx-auto my-auto px-4 py-8 text-center animate-in zoom-in-95 duration-300">
+          <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-5 shadow-inner">
+            <CheckCircle2 className="w-12 h-12" />
+          </div>
+
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mb-2">
+            {lang === 'hi' ? 'प्रोफाइल सफलतापूर्वक पूर्ण हुआ!' : 'Profile Completed Successfully!'}
+          </h2>
+
+          <p className="text-sm text-slate-600 mb-6 max-w-md mx-auto leading-relaxed">
+            {lang === 'hi'
+              ? `आपका ${selectedRoleItem.title} खाता सफलतापूर्वक सेटअप हो गया है। KhetSetu प्लेटफॉर्म पर आपका स्वागत है।`
+              : `Your ${selectedRoleItem.title} account has been verified and configured. Welcome to KhetSetu.`}
+          </p>
+
+          {/* Payload Summary Box */}
+          <div className="bg-slate-900 text-slate-200 rounded-2xl p-4 text-left mb-6 text-xs font-mono overflow-x-auto custom-scrollbar border border-slate-800 shadow-xl max-h-56">
+            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 text-emerald-400 font-sans font-bold">
+              <span>Backend Payload Object (JSON):</span>
+              <span className="text-[10px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">
+                POST /api/profile/complete
+              </span>
+            </div>
+            <pre className="text-emerald-300 leading-relaxed">
+              {JSON.stringify(submittedPayload, null, 2)}
+            </pre>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCurrentStep(1);
+              navigate('/');
+            }}
+            className="w-full py-3.5 px-6 rounded-xl bg-[#2e7d32] hover:bg-[#256628] text-white font-bold text-base shadow-lg shadow-emerald-900/20 transition-all cursor-pointer"
+          >
+            {lang === 'hi' ? 'डैशबोर्ड पर जाएं / Go to Dashboard' : 'Proceed to Dashboard'}
+          </button>
+        </main>
+      )}
+
+      {/* Global Footer */}
+      <footer className="w-full max-w-7xl mx-auto text-center text-[11px] text-slate-400 py-3 px-4 shrink-0">
+        <span>© {new Date().getFullYear()} {accountName} Technologies Pvt. Ltd. All rights reserved.</span>
+      </footer>
+    </div>
+  );
+}
