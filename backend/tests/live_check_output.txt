@@ -1,0 +1,45 @@
+======================================================================
+TEST 1: data.gov.in - Onion / Maharashtra / 2026-08-20 to 2026-08-22
+======================================================================
+valid_records=197 anomalies=0 sources=['data.gov.in'] err=None
+  2026-08-20 | Maharashtra | Nashik | Yeola Apmc | Onion | min=600.0 modal=3200.0 max=3651.0 qty=None
+  2026-08-20 | Maharashtra | Jalgaon | Bhusaval Apmc | Onion | min=3000.0 modal=3000.0 max=3000.0 qty=None
+  2026-08-20 | Maharashtra | Nashik | Umrane Apmc | Onion | min=1000.0 modal=3400.0 max=4300.0 qty=None
+  2026-08-20 | Maharashtra | Satara | Lonand Apmc | Onion | min=1200.0 modal=2900.0 max=3950.0 qty=None
+  2026-08-20 | Maharashtra | Mumbai | Mumbai-Onion & Potato Market Apmc | Onion | min=2500.0 modal=3350.0 max=4200.0 qty=None
+
+======================================================================
+TEST 2: data.gov.in - fetch-latest (all India, limit 300)
+======================================================================
+valid_records=300 sources=['data.gov.in'] err=None
+states covered (19): ['Andhra Pradesh', 'Chandigarh', 'Chattisgarh', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu And Kashmir', 'Karnataka', 'Keralam', 'Madhya Pradesh', 'Maharashtra', 'Nct Of Delhi', 'Punjab', 'Rajasthan', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'West Bengal']
+  2026-08-27 | Madhya Pradesh | Mandsaur Apmc | Mustard | min=5301.0 modal=7471.0 max=7471.0
+  2026-08-27 | Madhya Pradesh | Begamganj Apmc | Green Gram(Moong)(Whole) | min=3880.0 modal=6455.0 max=6455.0
+  2026-08-27 | Uttar Pradesh | Maigalganj Apmc | Gur(Jaggery) | min=4400.0 modal=4400.0 max=4400.0
+  2026-08-27 | Madhya Pradesh | Neemuch Apmc | Coriander(Leaves) | min=13900.0 modal=13900.0 max=15050.0
+  2026-08-27 | Madhya Pradesh | Mandsaur Apmc | Methi Seeds | min=4780.0 modal=6666.0 max=6666.0
+
+======================================================================
+TEST 3: CEDA catalog - states & commodities
+======================================================================
+states fetched: 36; commodities fetched: 453
+sample states: ['Jammu & Kashmir', 'Himachal Pradesh', 'Punjab', 'Chandigarh', 'Uttarakhand', 'Haryana', 'NCT of Delhi', 'Rajasthan', 'Uttar Pradesh', 'Bihar']
+sample commodities: ['Wheat', 'Paddy(Dhan)(Common)', 'Rice', 'Maize', 'Jowar (Sorghum)', 'Bengal Gram (Gram)(Whole)', 'Red Gram', 'Black Gram (Urad Beans)(Whole)', 'Green Gram (Moong)(Whole)', 'Groundnut']
+find_state_id('Maharashtra')=27; find_commodity_id('Onion')=23
+
+======================================================================
+TEST 4: CEDA - Onion / Maharashtra / 2026-08-10 to 2026-08-17
+======================================================================
+valid_records=0 anomalies=0 sources=[] err=None
+
+======================================================================
+TEST 5: DuckDB query by time period
+======================================================================
+query rows: 10
+arrival_date       state                market commodity  min_price  modal_price  max_price
+  2026-08-28 Maharashtra            Akluj Apmc     Onion      600.0       3300.0     5000.0
+  2026-08-28 Maharashtra        Dharashiv Apmc     Onion     1700.0       3350.0     5000.0
+  2026-08-28 Maharashtra Junnar(Alephata) Apmc     Onion     1500.0       3400.0     4400.0
+  2026-08-28 Maharashtra           Karjat Apmc     Onion      700.0       2000.0     3300.0
+  2026-08-28 Maharashtra             Khed Apmc     Onion     1500.0       2800.0     3800.0
+stats: {'total_records': 5417, 'unique_commodities': 75, 'unique_states': 28, 'unique_markets': 1278, 'min_date': '2023-01-01', 'max_date': '2026-08-28', 'sources': ['data.gov.in', 'Agmarknet-CEDA'], 'duckdb_file': 'C:\\Users\\User\\Khet-Setu\\backend\\data\\mandi_data.duckdb', 'parquet_dir': 'C:\\Users\\User\\Khet-Setu\\backend\\data\\parquet'}

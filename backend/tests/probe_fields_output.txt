@@ -1,0 +1,15 @@
+total=79
+RAW FIELD NAMES: ["Arrival_Date", "Commodity", "Commodity_Code", "District", "Grade", "Market", "Max_Price", "Min_Price", "Modal_Price", "State", "Variety"]
+RAW SAMPLE: {
+ "Arrival_Date": "20/08/2026",
+ "Commodity": "Onion",
+ "Commodity_Code": 23,
+ "District": "Nashik",
+ "Grade": "Local",
+ "Market": "Yeola APMC",
+ "Max_Price": 3651,
+ "Min_Price": 600,
+ "Modal_Price": 3200,
+ "State": "Maharashtra",
+ "Variety": "Unhali"
+}
