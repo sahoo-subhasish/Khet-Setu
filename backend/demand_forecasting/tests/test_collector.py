@@ -10,13 +10,13 @@ from pathlib import Path
 import pandas as pd
 import duckdb
 
-from backend.data_collector.config import Config
-from backend.data_collector.models import MandiRecord, CollectionFilter, CollectionResult
-from backend.data_collector.validator import MandiDataValidator
-from backend.data_collector.storage import StorageEngine
-from backend.data_collector.client_datagov import DataGovClient
-from backend.data_collector.client_ceda import CedaAgmarknetClient
-from backend.data_collector.collector import MandiDataCollector
+from backend.demand_forecasting.data_collector.config import Config
+from backend.demand_forecasting.data_collector.models import MandiRecord, CollectionFilter, CollectionResult
+from backend.demand_forecasting.data_collector.validator import MandiDataValidator
+from backend.demand_forecasting.data_collector.storage import StorageEngine
+from backend.demand_forecasting.data_collector.client_datagov import DataGovClient
+from backend.demand_forecasting.data_collector.client_ceda import CedaAgmarknetClient
+from backend.demand_forecasting.data_collector.collector import MandiDataCollector
 
 
 class TestMandiDataValidator(unittest.TestCase):

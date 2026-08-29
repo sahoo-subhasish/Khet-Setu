@@ -11,8 +11,8 @@ out = []
 def log(msg):
     out.append(str(msg))
 
-from backend.data_collector.config import default_config
-from backend.data_collector.client_ceda import CedaAgmarknetClient
+from backend.demand_forecasting.data_collector.config import default_config
+from backend.demand_forecasting.data_collector.client_ceda import CedaAgmarknetClient
 import duckdb
 
 # 1. Check DB coverage per source

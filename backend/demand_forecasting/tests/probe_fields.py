@@ -9,8 +9,8 @@ out = []
 def log(msg):
     out.append(str(msg))
 
-from backend.data_collector.config import default_config
-from backend.data_collector.client_datagov import DataGovClient
+from backend.demand_forecasting.data_collector.config import default_config
+from backend.demand_forecasting.data_collector.client_datagov import DataGovClient
 
 client = DataGovClient()
 params = {

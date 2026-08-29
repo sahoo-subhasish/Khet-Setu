@@ -9,8 +9,8 @@ import logging
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 logging.basicConfig(level=logging.WARNING)
 
-from backend.data_collector.collector import MandiDataCollector
-from backend.data_collector.client_ceda import CedaAgmarknetClient
+from backend.demand_forecasting.data_collector.collector import MandiDataCollector
+from backend.demand_forecasting.data_collector.client_ceda import CedaAgmarknetClient
 
 out = []
 
@@ -95,7 +95,7 @@ log("=" * 70)
 log("TEST 5: DuckDB query by time period")
 log("=" * 70)
 try:
-    from backend.data_collector.storage import StorageEngine
+    from backend.demand_forecasting.data_collector.storage import StorageEngine
     st = StorageEngine()
     df = st.query_prices(commodity="Onion", state="Maharashtra", start_date="2026-08-01", end_date="2026-08-31", limit=10)
     log(f"query rows: {len(df)}")
