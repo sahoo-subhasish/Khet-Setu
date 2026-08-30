@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const addressSchema = require('./Address');
+const addressSchema = require('../Address');
 
 const hubSchema = new mongoose.Schema(
   {
@@ -18,6 +18,11 @@ const hubSchema = new mongoose.Schema(
     // Standardized address property across all schemas
     address: addressSchema,
     managerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: false,
+    },
+    userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: false,

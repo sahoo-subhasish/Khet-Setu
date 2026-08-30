@@ -1,10 +1,11 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const Farmer = require('../models/Farmer');
-const Fpo = require('../models/Fpo');
-const IndustrialBuyer = require('../models/IndustrialBuyer');
-const IndividualBuyer = require('../models/IndividualBuyer');
-const DeliveryAgent = require('../models/DeliveryAgent');
+const Farmer = require('../models/roles/Farmer');
+const Fpo = require('../models/roles/Fpo');
+const IndustrialBuyer = require('../models/roles/IndustrialBuyer');
+const IndividualBuyer = require('../models/roles/IndividualBuyer');
+const DeliveryAgent = require('../models/roles/DeliveryAgent');
+const Hub = require('../models/roles/Hub');
 const Otp = require('../models/Otp');
 
 // Helper to generate JWT token
@@ -43,6 +44,7 @@ const registerUser = async (req, res, next) => {
       'individual_buyer',
       'industrial_buyer',
       'delivery_agent',
+      'hub',
       'admin',
     ];
     if (role && !validRoles.includes(role)) {
@@ -144,6 +146,7 @@ const loginUser = async (req, res, next) => {
       else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
       else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
       else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
+      else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
       else if (user.role === 'admin') isProfileComplete = true;
 
       const token = generateToken(user._id);
@@ -200,10 +203,11 @@ const getMe = async (req, res, next) => {
 const sendOtp = async (req, res, next) => {
   try {
     const { phone } = req.body;
+    const cleanPhone = (phone || '').replace(/\D/g, '');
 
-    if (!phone) {
+    if (!cleanPhone || cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       res.status(400);
-      throw new Error('Please provide a phone number');
+      throw new Error('Please provide a valid 10-digit mobile number starting with 6, 7, 8, or 9');
     }
 
     // Generate 6-digit random OTP
@@ -233,12 +237,12 @@ const sendOtp = async (req, res, next) => {
   }
 };
 
-// @desc    Verify OTP for Phone Number
+// @desc    Verify OTP for Phone Number & Auto-Login/Register User
 // @route   POST /api/auth/verify-otp
 // @access  Public
 const verifyOtp = async (req, res, next) => {
   try {
-    const { phone, otp } = req.body;
+    const { phone, otp, name, role } = req.body;
 
     if (!phone || !otp) {
       res.status(400);
@@ -256,13 +260,25 @@ const verifyOtp = async (req, res, next) => {
     // OTP is valid - delete it so it cannot be reused
     await Otp.deleteOne({ _id: otpRecord._id });
 
-    // If user already exists, update verified status & issue login token
-    const user = await User.findOne({ phone });
-    let token = null;
+    // Find or Auto-Create user
+    let user = await User.findOne({ phone });
     let isProfileComplete = false;
 
-    if (user) {
+    if (!user) {
+      // Auto-create new user upon OTP verification if user does not exist yet
+      user = await User.create({
+        name: name || `User ${phone.slice(-4)}`,
+        phone,
+        role: role || 'farmer',
+        isVerified: true,
+        accountStatus: 'active',
+      });
+      isProfileComplete = false;
+    } else {
       user.isVerified = true;
+      if (role && user.role !== role) {
+        user.role = role;
+      }
       await user.save();
 
       // Check role-specific profile completion
@@ -271,21 +287,23 @@ const verifyOtp = async (req, res, next) => {
       else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
       else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
       else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
+      else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
       else if (user.role === 'admin') isProfileComplete = true;
-
-      token = generateToken(user._id);
-      sendTokenCookie(res, token); // Set HTTP-Only Cookie
     }
+
+    // Generate JWT token & set HTTP-Only Cookie
+    const token = generateToken(user._id);
+    sendTokenCookie(res, token); // Set HTTP-Only Cookie
 
     res.status(200).json({
       success: true,
-      message: user ? 'Phone verified and logged in successfully!' : 'Phone number verified successfully!',
-      phone,
-      isVerified: true,
+      message: 'Phone verified and logged in successfully!',
+      phone: user.phone,
+      isVerified: user.isVerified,
       isProfileComplete,
-      _id: user ? user._id : undefined,
-      name: user ? user.name : undefined,
-      role: user ? user.role : undefined,
+      _id: user._id,
+      name: user.name,
+      role: user.role,
       token,
     });
   } catch (error) {

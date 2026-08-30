@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const addressSchema = require('./Address');
+const addressSchema = require('../Address');
 
 const deliveryAgentSchema = new mongoose.Schema(
   {
@@ -9,18 +9,19 @@ const deliveryAgentSchema = new mongoose.Schema(
       required: [true, 'Please provide user ID'],
       unique: true,
     },
+    fullName: {
+      type: String,
+      trim: true,
+    },
     drivingLicenseNumber: {
       type: String,
       required: [true, 'Please provide driving license number'],
-      unique: true,
       trim: true,
     },
     aadhaarNumber: {
       type: String,
-      required: [true, 'Please provide 12-digit Aadhaar number'],
       trim: true,
-      set: (v) => (typeof v === 'string' ? v.replace(/[\s\-]/g, '') : v),
-      match: [/^[0-9]{12}$/, 'Please provide a valid 12-digit Aadhaar number'],
+      set: (v) => (typeof v === 'string' && v.trim() ? v.replace(/[\s\-]/g, '') : undefined),
     },
     vehicleDetails: {
       vehicleType: {

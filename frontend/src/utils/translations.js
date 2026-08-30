@@ -58,10 +58,10 @@ export const translations = {
       cancelBtn: 'रद्द करें',
       helpPrompt: 'समस्या हो रही है?',
       helpAction: 'सहायता प्राप्त करें',
-      demoOtpHint: 'डेमो परीक्षण के लिए OTP: 1234',
+      demoOtpHint: 'डेमो परीक्षण के लिए OTP:',
       errors: {
         invalidPhone: 'कृपया मान्य 10-अंकीय मोबाइल नंबर दर्ज करें',
-        incompleteOtp: 'कृपया 4-अंकों का पूरा OTP दर्ज करें',
+        incompleteOtp: 'कृपया 6-अंकों का पूरा OTP दर्ज करें',
         incorrectOtp: 'अमान्य OTP! कृपया पुनः प्रयास करें'
       },
       toasts: {
@@ -164,10 +164,10 @@ export const translations = {
       cancelBtn: 'Cancel',
       helpPrompt: 'Having trouble?',
       helpAction: 'Get Help',
-      demoOtpHint: 'Demo OTP: 1234',
+      demoOtpHint: 'Demo Testing OTP:',
       errors: {
         invalidPhone: 'Please enter a valid 10-digit mobile number',
-        incompleteOtp: 'Please enter the complete 4-digit OTP',
+        incompleteOtp: 'Please enter the complete 6-digit OTP',
         incorrectOtp: 'Invalid OTP! Please try again'
       },
       toasts: {
