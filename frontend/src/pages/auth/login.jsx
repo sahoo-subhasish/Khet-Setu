@@ -67,9 +67,9 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: cleanPhone }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || 'Failed to send OTP');
+        throw new Error(data.message || `Server responded with status ${res.status}`);
       }
 
       setStep('otp');
@@ -144,7 +144,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: phoneNumber }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (data.otp || data.devOtp) {
         setDemoOtp(data.otp || data.devOtp);
       }
@@ -176,10 +176,10 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         body: JSON.stringify({ phone: phoneNumber, otp: fullOtp }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.message || authT.errors.incorrectOtp);
+        throw new Error(data.message || authT.errors.incorrectOtp || `Error: ${res.status}`);
       }
 
       showToast(authT.toasts.loginSuccess, 'success');

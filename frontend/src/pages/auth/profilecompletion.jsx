@@ -429,9 +429,9 @@ export default function ProfileCompletion({
         credentials: 'include',
         body: JSON.stringify({ role: backendRole }),
       });
-      const roleData = await roleRes.json();
+      const roleData = await roleRes.json().catch(() => ({}));
       if (!roleRes.ok) {
-        throw new Error(roleData.message || 'Failed to update user role');
+        throw new Error(roleData.message || `Failed to update user role (${roleRes.status})`);
       }
 
       // 2. Save complete role document in MongoDB Atlas
@@ -442,9 +442,9 @@ export default function ProfileCompletion({
         body: JSON.stringify(roleSpecificData),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || 'Failed to save profile details to database');
+        throw new Error(data.message || `Failed to save profile details to database (${res.status})`);
       }
 
       // Save to LocalStorage on clean DB save
