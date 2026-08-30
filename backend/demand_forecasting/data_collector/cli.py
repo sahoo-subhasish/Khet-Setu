@@ -320,6 +320,14 @@ def main():
     p_clean = subparsers.add_parser("clean", help="Standardize and clean stored records in DuckDB")
     p_clean.add_argument("--verbose", "-v", action="store_true", help="Verbose debug logging")
 
+    # forecasting subcommands (defined in forecasting/cli_forecast.py)
+    from forecasting.cli_forecast import register_forecast_commands
+    register_forecast_commands(subparsers)
+
+    # backfill subcommands (defined in data_collector/backfill.py)
+    from data_collector.backfill import register_backfill_commands
+    register_backfill_commands(subparsers)
+
     args = parser.parse_args()
 
     if args.command == "fetch":
@@ -336,6 +344,19 @@ def main():
         cmd_diagnose(args)
     elif args.command == "clean":
         cmd_clean(args)
+    elif args.command and args.command.startswith("backfill"):
+        from data_collector.backfill import handle_backfill_command
+        handle_backfill_command(args)
+    elif args.command and args.command.startswith("forecast-"):
+        from forecasting import cli_forecast as fc
+        handler = {
+            "forecast-build": fc.cmd_forecast_build,
+            "forecast-inspect": fc.cmd_forecast_inspect,
+            "forecast-baseline": fc.cmd_forecast_baseline,
+            "forecast-benchmarks": fc.cmd_forecast_benchmarks,
+            "forecast-sparsity": fc.cmd_forecast_sparsity,
+        }[args.command]
+        handler(args)
     else:
         parser.print_help()
 

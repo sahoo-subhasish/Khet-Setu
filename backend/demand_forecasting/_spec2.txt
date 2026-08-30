@@ -1,0 +1,10 @@
+GET /agmarknet/commodities params: []
+   body: 
+GET /agmarknet/geographies params: []
+   body: 
+POST /agmarknet/markets params: []
+   body: {"type": "object", "properties": {"commodity_id": {"type": "integer", "description": "Commodity ID (required). List can be obtained from /commodities endpoint."}, "state_id": {"type": "integer", "description": "State ID (required). List can be obtained from /geographies endpoint."}, "district_id": {"type": "integer", "description": "District ID (required). List can be obtained from /geographies en
+POST /agmarknet/prices params: []
+   body: {"type": "object", "properties": {"commodity_id": {"type": "integer", "description": "Commodity ID (required)"}, "state_id": {"type": "integer", "description": "State ID (required). Use 0 for all India level data or state level integer value obtained from /geographies"}, "district_id": {"type": "array", "items": {"type": "integer"}, "description": "Optional district IDs. If not provided, will fetc
+POST /agmarknet/quantities params: []
+   body: {"type": "object", "properties": {"commodity_id": {"type": "integer", "description": "Commodity ID (required)"}, "state_id": {"type": "integer", "description": "State ID (required). Use 0 for all India level data or state level integer value obtained from /geographies"}, "district_id": {"type": "array", "items": {"type": "integer"}, "description": "Optional district IDs. If not provided, will fetc

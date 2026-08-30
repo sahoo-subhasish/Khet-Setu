@@ -167,7 +167,7 @@ class CedaAgmarknetClient:
         return []
 
     def _generate_date_chunks(
-        self, start_date: str, end_date: str, chunk_days: int = 30
+        self, start_date: str, end_date: str, chunk_days: int = 10
     ) -> List[Tuple[str, str]]:
         """Splits a date range into smaller monthly chunks to avoid request size limits."""
         s_dt = datetime.strptime(start_date, "%Y-%m-%d")
@@ -200,7 +200,7 @@ class CedaAgmarknetClient:
         end_d = filters.end_date or datetime.now().strftime("%Y-%m-%d")
         start_d = filters.start_date or (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
 
-        date_chunks = self._generate_date_chunks(start_d, end_d, chunk_days=30)
+        date_chunks = self._generate_date_chunks(start_d, end_d, chunk_days=10)
         chart_type = "map" if use_district_aggregation else "datadownload"
 
         all_records: List[MandiRecord] = []
