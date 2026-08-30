@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Upload, FileText, CheckCircle, X, ShieldCheck, AlertCircle } from 'lucide-react';
+import { Upload, FileText, CheckCircle, X, ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
 
 export default function FileUploadSection({
   docTypeOptions = [],
@@ -8,6 +8,8 @@ export default function FileUploadSection({
   errors = {},
   lang = 'en'
 }) {
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [fileName, setFileName] = useState('');
 
@@ -18,18 +20,47 @@ export default function FileUploadSection({
     });
   };
 
-  const handleFile = (file) => {
+  const handleFile = async (file) => {
     if (!file) return;
     setFileName(file.name);
-    
-    // Create preview / mock URL for the backend docUrl
-    const fakeUrl = URL.createObjectURL(file);
-    onChange({
-      ...verification,
-      docUrl: fakeUrl,
-      docName: file.name,
-      status: 'pending'
-    });
+    setIsUploading(true);
+    setUploadError('');
+
+    try {
+      const formData = new FormData();
+      formData.append('document', file);
+
+      const response = await fetch('/api/upload/document', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'File upload failed');
+      }
+
+      onChange({
+        ...verification,
+        docUrl: data.docUrl,
+        docName: file.name,
+        status: 'pending'
+      });
+    } catch (err) {
+      console.error('Document Upload Error:', err);
+      // Create local fallback preview URL if backend / Cloudinary is offline in local dev
+      const fallbackUrl = URL.createObjectURL(file);
+      onChange({
+        ...verification,
+        docUrl: fallbackUrl,
+        docName: file.name,
+        status: 'pending'
+      });
+      setUploadError(err.message || 'Upload failed');
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handleDrop = (e) => {
@@ -62,10 +93,10 @@ export default function FileUploadSection({
           </div>
           <div>
             <h3 className="text-sm font-extrabold text-slate-900 leading-tight">
-              {lang === 'hi' ? 'दस्तावेज़ सत्यापन (अनिवार्य)' : 'Document Verification (Mandatory)'} *
+              {lang === 'hi' ? 'दस्तावेज़ सत्यापन (ऐच्छिक)' : 'Document Verification (Optional)'}
             </h3>
             <p className="text-[11px] text-slate-500">
-              {lang === 'hi' ? 'पहचान व व्यापार प्रमाण अपलोड करें' : 'Upload official identity or business verification document'}
+              {lang === 'hi' ? 'पहचान व व्यापार प्रमाण अपलोड करें (यदि उपलब्ध हो)' : 'Upload official identity or business verification document (if available)'}
             </p>
           </div>
         </div>
@@ -75,7 +106,7 @@ export default function FileUploadSection({
         {/* Document Type Dropdown */}
         <div className="sm:col-span-1">
           <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-            {lang === 'hi' ? 'दस्तावेज़ प्रकार (Document Type)' : 'Document Type'} *
+            {lang === 'hi' ? 'दस्तावेज़ प्रकार (Document Type)' : 'Document Type'}
           </label>
           <select
             value={verification.docType || (docTypeOptions[0]?.value || '')}
@@ -93,7 +124,7 @@ export default function FileUploadSection({
         {/* Upload Dropzone */}
         <div className="sm:col-span-2">
           <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-            {lang === 'hi' ? 'दस्तावेज़ फ़ाइल (PDF, JPG, PNG)' : 'Upload File (PDF, JPG, PNG)'} *
+            {lang === 'hi' ? 'दस्तावेज़ फ़ाइल (PDF, JPG, PNG)' : 'Upload File (PDF, JPG, PNG)'}
           </label>
 
           <div

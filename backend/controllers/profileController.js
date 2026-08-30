@@ -1,8 +1,9 @@
-const Farmer = require('../models/Farmer');
-const Fpo = require('../models/Fpo');
-const IndustrialBuyer = require('../models/IndustrialBuyer');
-const IndividualBuyer = require('../models/IndividualBuyer');
-const DeliveryAgent = require('../models/DeliveryAgent');
+const Farmer = require('../models/roles/Farmer');
+const Fpo = require('../models/roles/Fpo');
+const IndustrialBuyer = require('../models/roles/IndustrialBuyer');
+const IndividualBuyer = require('../models/roles/IndividualBuyer');
+const DeliveryAgent = require('../models/roles/DeliveryAgent');
+const Hub = require('../models/roles/Hub');
 const User = require('../models/User');
 
 // Helper to sanitize Address GeoJSON location
@@ -41,20 +42,33 @@ const validateAddressRequired = (addr) => {
   return null;
 };
 
+// Helper to sanitize ObjectId strings (e.g. 'hub_auto' -> undefined)
+const sanitizeObjectId = (id) => {
+  if (!id || typeof id !== 'string' || !/^[0-9a-fA-F]{24}$/.test(id)) {
+    return undefined;
+  }
+  return id;
+};
+
 // @desc    Create/Update Farmer Profile
 // @route   POST /api/profile/farmer
 // @access  Private
 const createFarmerProfile = async (req, res, next) => {
   try {
-    const { address, farmSize, farmSizeUnit, aadhaarNumber, verification, assignedHub } = req.body;
+    const { fullName, address, farmSize, farmSizeUnit, aadhaarNumber, verification, assignedHub } = req.body;
+
+    if (fullName) {
+      await User.findByIdAndUpdate(req.user._id, { name: fullName });
+    }
 
     const profileData = {
       userId: req.user._id,
+      fullName: fullName || req.user.name,
       address: sanitizeAddress(address),
-      farmSize,
+      farmSize: Number(farmSize) || 0,
       farmSizeUnit: farmSizeUnit || 'acre',
-      aadhaarNumber,
-      assignedHub: assignedHub || undefined,
+      aadhaarNumber: aadhaarNumber || undefined,
+      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (verification) {
@@ -67,12 +81,15 @@ const createFarmerProfile = async (req, res, next) => {
       { new: true, upsert: true, runValidators: true }
     );
 
+    console.log('✅ Farmer Document Saved Successfully in MongoDB Atlas:', farmer._id);
+
     res.status(200).json({
       success: true,
       message: 'Farmer profile saved successfully',
       data: farmer,
     });
   } catch (error) {
+    console.error('❌ Farmer Profile Save Error:', error.message);
     next(error);
   }
 };
@@ -84,18 +101,28 @@ const createFpoProfile = async (req, res, next) => {
   try {
     const { fpoName, registrationNumber, address, totalFarmersCount, gstin, contactPerson, aadhaarNumber, verification, assignedHub } = req.body;
 
+    const displayName = fpoName || (contactPerson && contactPerson.name);
+    if (displayName) {
+      await User.findByIdAndUpdate(req.user._id, { name: displayName });
+    }
+
     const profileData = {
       userId: req.user._id,
       fpoName,
       registrationNumber,
       address: sanitizeAddress(address),
       totalFarmersCount: totalFarmersCount || 0,
-      gstin,
-      assignedHub: assignedHub || undefined,
+      gstin: gstin || undefined,
+      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (contactPerson) {
-      profileData.contactPerson = contactPerson;
+      profileData.contactPerson = {
+        name: contactPerson.name,
+        designation: contactPerson.designation || undefined,
+        phone: contactPerson.phone || undefined,
+        aadhaarNumber: contactPerson.aadhaarNumber || undefined,
+      };
       if (contactPerson.aadhaarNumber) {
         profileData.aadhaarNumber = contactPerson.aadhaarNumber;
       }
@@ -113,12 +140,15 @@ const createFpoProfile = async (req, res, next) => {
       { new: true, upsert: true, runValidators: true }
     );
 
+    console.log('✅ FPO Document Saved Successfully in MongoDB Atlas:', fpo._id);
+
     res.status(200).json({
       success: true,
       message: 'FPO profile saved successfully',
       data: fpo,
     });
   } catch (error) {
+    console.error('❌ FPO Profile Save Error:', error.message);
     next(error);
   }
 };
@@ -130,15 +160,19 @@ const createIndustrialBuyerProfile = async (req, res, next) => {
   try {
     const { companyName, registrationNumber, gstin, businessType, address, monthlyRequirementQuintals, verification, assignedHub } = req.body;
 
+    if (companyName) {
+      await User.findByIdAndUpdate(req.user._id, { name: companyName });
+    }
+
     const profileData = {
       userId: req.user._id,
       companyName,
       registrationNumber,
-      gstin,
+      gstin: gstin || undefined,
       businessType: businessType || 'food_processing',
       address: sanitizeAddress(address),
       monthlyRequirementQuintals,
-      assignedHub: assignedHub || undefined,
+      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (verification) {
@@ -151,12 +185,15 @@ const createIndustrialBuyerProfile = async (req, res, next) => {
       { new: true, upsert: true, runValidators: true }
     );
 
+    console.log('✅ Industrial Buyer Saved Successfully in MongoDB Atlas:', industrialBuyer._id);
+
     res.status(200).json({
       success: true,
       message: 'Industrial Buyer profile saved successfully',
       data: industrialBuyer,
     });
   } catch (error) {
+    console.error('❌ Industrial Buyer Save Error:', error.message);
     next(error);
   }
 };
@@ -166,7 +203,11 @@ const createIndustrialBuyerProfile = async (req, res, next) => {
 // @access  Private
 const createIndividualBuyerProfile = async (req, res, next) => {
   try {
-    const { address, deliveryInstructions } = req.body;
+    const { fullName, address, deliveryInstructions } = req.body;
+
+    if (fullName) {
+      await User.findByIdAndUpdate(req.user._id, { name: fullName });
+    }
 
     const profileData = {
       userId: req.user._id,
@@ -180,12 +221,15 @@ const createIndividualBuyerProfile = async (req, res, next) => {
       { new: true, upsert: true, runValidators: true }
     );
 
+    console.log('✅ Individual Buyer Saved Successfully in MongoDB Atlas:', individualBuyer._id);
+
     res.status(200).json({
       success: true,
       message: 'Individual Buyer profile saved successfully',
       data: individualBuyer,
     });
   } catch (error) {
+    console.error('❌ Individual Buyer Save Error:', error.message);
     next(error);
   }
 };
@@ -195,15 +239,31 @@ const createIndividualBuyerProfile = async (req, res, next) => {
 // @access  Private
 const createDeliveryAgentProfile = async (req, res, next) => {
   try {
-    const { drivingLicenseNumber, aadhaarNumber, vehicleDetails, address, verification, assignedHub } = req.body;
+    const { fullName, drivingLicenseNumber, aadhaarNumber, vehicleDetails, address, currentLocation, verification, assignedHub } = req.body;
+
+    if (fullName) {
+      await User.findByIdAndUpdate(req.user._id, { name: fullName });
+    }
+
+    const cleanAddress = sanitizeAddress(address);
+    const coords = currentLocation?.coordinates || cleanAddress?.location?.coordinates || [78.9629, 20.5937];
 
     const profileData = {
       userId: req.user._id,
+      fullName: fullName || req.user.name,
       drivingLicenseNumber,
-      aadhaarNumber,
-      vehicleDetails,
-      address: sanitizeAddress(address),
-      assignedHub: assignedHub || undefined,
+      aadhaarNumber: aadhaarNumber || undefined,
+      vehicleDetails: {
+        vehicleType: vehicleDetails?.vehicleType || 'pickup_van',
+        vehicleNumber: vehicleDetails?.vehicleNumber ? vehicleDetails.vehicleNumber.toUpperCase() : 'MH12AB1234',
+        payloadCapacityKg: Number(vehicleDetails?.payloadCapacityKg) || 0,
+      },
+      address: cleanAddress,
+      currentLocation: {
+        type: 'Point',
+        coordinates: [Number(coords[0]) || 78.9629, Number(coords[1]) || 20.5937],
+      },
+      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (verification) {
@@ -216,12 +276,81 @@ const createDeliveryAgentProfile = async (req, res, next) => {
       { new: true, upsert: true, runValidators: true }
     );
 
+    console.log('✅ Delivery Agent Saved Successfully in MongoDB Atlas:', deliveryAgent._id);
+
     res.status(200).json({
       success: true,
       message: 'Delivery Agent profile saved successfully',
       data: deliveryAgent,
     });
   } catch (error) {
+    console.error('❌ Delivery Agent Save Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Create/Update Hub Profile
+// @route   POST /api/profile/hub
+// @access  Private
+const createHubProfile = async (req, res, next) => {
+  try {
+    const {
+      fullName,
+      hubName,
+      hubCode,
+      address,
+      contactPhone,
+      storageCapacity,
+      facilitiesAvailable,
+      servedPincodes,
+      status,
+    } = req.body;
+
+    if (!hubName || !hubName.trim()) {
+      res.status(400);
+      throw new Error('Please provide Hub Name');
+    }
+
+    const managerName = fullName || hubName;
+    if (managerName) {
+      await User.findByIdAndUpdate(req.user._id, { name: managerName.trim() });
+    }
+
+    // Auto-generate hubCode if not provided
+    let finalHubCode = hubCode ? hubCode.trim().toUpperCase() : '';
+    if (!finalHubCode) {
+      const randomSuffix = Math.floor(100000 + Math.random() * 900000);
+      finalHubCode = `HUB-${randomSuffix}`;
+    }
+
+    const profileData = {
+      managerId: req.user._id,
+      userId: req.user._id,
+      hubName: hubName.trim(),
+      hubCode: finalHubCode,
+      address: sanitizeAddress(address),
+      contactPhone: contactPhone || req.user.phone,
+      storageCapacity: storageCapacity || {},
+      facilitiesAvailable: facilitiesAvailable || [],
+      servedPincodes: servedPincodes || [],
+      status: status || 'active',
+    };
+
+    const hub = await Hub.findOneAndUpdate(
+      { $or: [{ managerId: req.user._id }, { userId: req.user._id }] },
+      profileData,
+      { new: true, upsert: true, runValidators: true }
+    );
+
+    console.log('✅ Hub Manager Saved Successfully in MongoDB Atlas:', hub._id);
+
+    res.status(200).json({
+      success: true,
+      message: 'Hub profile saved successfully',
+      data: hub,
+    });
+  } catch (error) {
+    console.error('❌ Hub Manager Profile Save Error:', error.message);
     next(error);
   }
 };
@@ -235,12 +364,13 @@ const getMyFullProfile = async (req, res, next) => {
     let roleProfile = null;
 
     // Fetch all existing role documents for this user
-    const [farmer, fpo, indBuyer, indvBuyer, delAgent] = await Promise.all([
+    const [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
       Farmer.findOne({ userId: user._id }),
       Fpo.findOne({ userId: user._id }),
       IndustrialBuyer.findOne({ userId: user._id }),
       IndividualBuyer.findOne({ userId: user._id }),
       DeliveryAgent.findOne({ userId: user._id }),
+      Hub.findOne({ $or: [{ managerId: user._id }, { userId: user._id }] }),
     ]);
 
     if (user.role === 'farmer') roleProfile = farmer;
@@ -248,6 +378,7 @@ const getMyFullProfile = async (req, res, next) => {
     else if (user.role === 'industrial_buyer') roleProfile = indBuyer;
     else if (user.role === 'individual_buyer') roleProfile = indvBuyer;
     else if (user.role === 'delivery_agent') roleProfile = delAgent;
+    else if (user.role === 'hub') roleProfile = hub;
 
     // Collect any previously saved common fields across roles
     const savedFields = {
@@ -266,6 +397,7 @@ const getMyFullProfile = async (req, res, next) => {
         indBuyer?.address ||
         indvBuyer?.address ||
         delAgent?.address ||
+        hub?.address ||
         {},
     };
 
@@ -291,16 +423,22 @@ const updateUserRole = async (req, res, next) => {
       'individual_buyer',
       'industrial_buyer',
       'delivery_agent',
+      'hub',
     ];
 
-    if (!role || !validRoles.includes(role)) {
+    let normalizedRole = role ? role.toLowerCase().trim() : '';
+    if (normalizedRole === 'dealer') normalizedRole = 'individual_buyer';
+    if (normalizedRole === 'transporter') normalizedRole = 'delivery_agent';
+    if (normalizedRole === 'hubmanager' || normalizedRole === 'hub_manager') normalizedRole = 'hub';
+
+    if (!normalizedRole || !validRoles.includes(normalizedRole)) {
       res.status(400);
       throw new Error(`Invalid role. Allowed roles: ${validRoles.join(', ')}`);
     }
 
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { role },
+      { role: normalizedRole },
       { new: true, runValidators: true }
     );
 
@@ -320,6 +458,7 @@ module.exports = {
   createIndustrialBuyerProfile,
   createIndividualBuyerProfile,
   createDeliveryAgentProfile,
+  createHubProfile,
   getMyFullProfile,
   updateUserRole,
 };

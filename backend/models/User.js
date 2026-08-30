@@ -23,8 +23,7 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, 'Please add a password'],
-      minlength: 6,
+      required: false,
       select: false,
     },
     role: {
@@ -35,6 +34,7 @@ const userSchema = new mongoose.Schema(
         'individual_buyer',
         'industrial_buyer',
         'delivery_agent',
+        'hub',
         'admin',
       ],
       default: 'farmer',
@@ -54,9 +54,9 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Encrypt password using bcrypt before saving
+// Encrypt password using bcrypt before saving (if password is provided)
 userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) {
+  if (!this.password || !this.isModified('password')) {
     return next();
   }
   const salt = await bcrypt.genSalt(10);
@@ -66,6 +66,7 @@ userSchema.pre('save', async function (next) {
 
 // Match user entered password to hashed password in database
 userSchema.methods.matchPassword = async function (enteredPassword) {
+  if (!this.password || !enteredPassword) return false;
   return await bcrypt.compare(enteredPassword, this.password);
 };
 

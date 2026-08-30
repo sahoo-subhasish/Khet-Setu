@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   Check, 
@@ -13,7 +13,8 @@ import {
   ShieldCheck,
   CheckCircle2,
   Send,
-  Loader2
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import LanguageSelect from '../../components/LanguageSelect';
 import FarmerForm from '../../components/forms/FarmerForm';
@@ -22,6 +23,7 @@ import BuyerForm from '../../components/forms/BuyerForm';
 import TransporterForm from '../../components/forms/TransporterForm';
 import HubManagerForm from '../../components/forms/HubManagerForm';
 import { translations } from '../../utils/translations';
+import { mapRoleToBackend } from '../../utils/roleMapper';
 
 export default function ProfileCompletion({ 
   onProfileSubmit,
@@ -41,7 +43,58 @@ export default function ProfileCompletion({
   const [lang, setLang] = useState(initialLang);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [submittedPayload, setSubmittedPayload] = useState(null);
+
+  // Auto-fetch & pre-populate existing profile data if logging in with an existing phone number
+  useEffect(() => {
+    const fetchExistingProfile = async () => {
+      try {
+        const res = await fetch('/api/profile/me', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (data.user && data.user.role) {
+          const feRole =
+            data.user.role === 'individual_buyer' || data.user.role === 'industrial_buyer'
+              ? 'dealer'
+              : data.user.role === 'delivery_agent'
+              ? 'transporter'
+              : data.user.role === 'hub'
+              ? 'hubManager'
+              : data.user.role;
+
+          setSelectedRole(feRole);
+        }
+
+        if (data.roleProfile || data.savedFields || data.user) {
+          const profile = data.roleProfile || {};
+          const saved = data.savedFields || {};
+          const rawName = data.user?.name || '';
+          const isPlaceholderName = !rawName || /^User\s*\d*$/i.test(rawName) || rawName === 'KhetSetu User';
+          const validName = isPlaceholderName ? '' : rawName;
+
+          setFormData((prev) => ({
+            ...prev,
+            ...profile,
+            fullName: profile.fullName || validName,
+            aadhaarNumber: profile.aadhaarNumber || saved.aadhaarNumber || prev.aadhaarNumber,
+            gstin: profile.gstin || saved.gstin || prev.gstin,
+            registrationNumber: profile.registrationNumber || saved.registrationNumber || prev.registrationNumber,
+            dealerType: profile.buyerType === 'industrial' ? 'industrial' : 'individual',
+            address: {
+              ...prev.address,
+              ...(saved.address || profile.address || {}),
+            },
+          }));
+        }
+      } catch (err) {
+        console.warn('Could not auto-populate profile:', err);
+      }
+    };
+
+    fetchExistingProfile();
+  }, []);
 
   // Unified form state with 100% field coverage across all backend Mongoose schemas
   const [formData, setFormData] = useState({
@@ -209,22 +262,20 @@ export default function ProfileCompletion({
       errs.pincode = lang === 'hi' ? '6-अंकीय मान्य पिन कोड दर्ज करें' : 'Valid 6-digit Pincode is required';
     }
 
-    // Role-specific validations & Mandatory Document Upload
+    // Role-specific validations
     if (selectedRole === 'farmer') {
       if (!formData.fullName?.trim()) errs.fullName = lang === 'hi' ? 'किसान का नाम आवश्यक है' : 'Farmer name is required';
       if (!formData.farmSize) errs.farmSize = lang === 'hi' ? 'खेत का आकार भरें' : 'Farm size is required';
       if (cleanAadhaar.length !== 12) errs.aadhaarNumber = lang === 'hi' ? '12-अंकों का मान्य आधार दर्ज करें' : '12-digit Aadhaar required';
-      if (!formData.verification?.docUrl) {
-        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
-      }
     }
 
     if (selectedRole === 'fpo') {
       if (!formData.fpoName?.trim()) errs.fpoName = lang === 'hi' ? 'FPO नाम आवश्यक है' : 'FPO name required';
       if (!formData.registrationNumber?.trim()) errs.registrationNumber = lang === 'hi' ? 'पंजीकरण संख्या आवश्यक है' : 'Registration number required';
       if (!formData.contactPerson?.name?.trim()) errs.contactName = lang === 'hi' ? 'संपर्क व्यक्ति नाम आवश्यक है' : 'Contact name required';
-      if (!formData.verification?.docUrl) {
-        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
+      const cleanFpoPhone = (formData.contactPerson?.phone || '').replace(/\D/g, '');
+      if (cleanFpoPhone && (cleanFpoPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanFpoPhone))) {
+        errs.contactPhone = lang === 'hi' ? '6-9 से शुरू होने वाला 10-अंकीय मान्य फोन नंबर दर्ज करें' : 'Valid 10-digit phone number starting with 6-9 required';
       }
     }
 
@@ -234,23 +285,21 @@ export default function ProfileCompletion({
       } else {
         if (!formData.companyName?.trim()) errs.companyName = lang === 'hi' ? 'कंपनी का नाम आवश्यक है' : 'Company name is required';
         if (!formData.gstin || formData.gstin.length !== 15) errs.gstin = lang === 'hi' ? '15-अक्षरों का मान्य GSTIN दर्ज करें' : 'Valid 15-char GSTIN required';
-        if (!formData.verification?.docUrl) {
-          errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
-        }
       }
     }
 
     if (selectedRole === 'transporter') {
       if (!formData.drivingLicenseNumber?.trim()) errs.drivingLicenseNumber = lang === 'hi' ? 'ड्राइविंग लाइसेंस दर्ज करें' : 'Driving license required';
       if (!formData.vehicleDetails?.vehicleNumber?.trim()) errs.vehicleNumber = lang === 'hi' ? 'वाहन नंबर आवश्यक है' : 'Vehicle number required';
-      if (!formData.verification?.docUrl) {
-        errs.docUrl = lang === 'hi' ? 'सत्यापन दस्तावेज़ अपलोड करना आवश्यक है' : 'Verification document upload is mandatory';
-      }
     }
 
     if (selectedRole === 'hubManager') {
       if (!formData.hubName?.trim()) errs.hubName = lang === 'hi' ? 'हब नाम आवश्यक है' : 'Hub name required';
       if (!formData.hubCode?.trim()) errs.hubCode = lang === 'hi' ? 'हब कोड आवश्यक है' : 'Hub code required';
+      const cleanHubPhone = (formData.contactPhone || '').replace(/\D/g, '');
+      if (cleanHubPhone && (cleanHubPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanHubPhone))) {
+        errs.contactPhone = lang === 'hi' ? '6-9 से शुरू होने वाला 10-अंकीय मान्य फोन नंबर दर्ज करें' : 'Valid 10-digit phone number starting with 6-9 required';
+      }
     }
 
     setErrors(errs);
@@ -258,7 +307,7 @@ export default function ProfileCompletion({
   };
 
   // Submit complete profile payload
-  const handleFinalSubmit = (e) => {
+  const handleFinalSubmit = async (e) => {
     e?.preventDefault();
     if (!validateForm()) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -323,6 +372,7 @@ export default function ProfileCompletion({
       }
     } else if (selectedRole === 'transporter') {
       roleSpecificData = {
+        fullName: formData.fullName,
         drivingLicenseNumber: formData.drivingLicenseNumber,
         aadhaarNumber: cleanAadhaar,
         vehicleDetails: {
@@ -339,6 +389,7 @@ export default function ProfileCompletion({
     } else if (selectedRole === 'hubManager') {
       // Strictly matching hubSchema
       roleSpecificData = {
+        fullName: formData.fullName,
         hubName: formData.hubName,
         hubCode: (formData.hubCode || '').toUpperCase().trim(),
         contactPhone: formData.contactPhone || undefined,
@@ -355,33 +406,66 @@ export default function ProfileCompletion({
       };
     }
 
-    // Consolidated payload formatted for backend API
+    const { backendRole, endpoint } = mapRoleToBackend(selectedRole, formData.dealerType);
+
     const finalPayload = {
       phone: userPhone,
-      role: selectedRole,
+      frontendRole: selectedRole,
+      role: backendRole, // Exact backend Mongoose role enum
+      targetEndpoint: endpoint, // Target REST API URL
       preferredLanguage: lang,
       profileCompleted: true,
       profileData: roleSpecificData,
       submittedAt: new Date().toISOString()
     };
 
-    console.log('🚀 Complete Backend Payload for /api/profile/complete:', finalPayload);
+    setSubmitError('');
 
-    // Save to LocalStorage
     try {
-      localStorage.setItem('khetsetu_user_profile', JSON.stringify(finalPayload));
-    } catch (err) {
-      console.warn('Storage warning:', err);
-    }
+      // 1. Update user role in MongoDB
+      const roleRes = await fetch('/api/profile/role', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ role: backendRole }),
+      });
+      const roleData = await roleRes.json();
+      if (!roleRes.ok) {
+        throw new Error(roleData.message || 'Failed to update user role');
+      }
 
-    setTimeout(() => {
-      setIsSubmitting(false);
+      // 2. Save complete role document in MongoDB Atlas
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(roleSpecificData),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to save profile details to database');
+      }
+
+      // Save to LocalStorage on clean DB save
+      try {
+        localStorage.setItem('khetsetu_user_profile', JSON.stringify(finalPayload));
+      } catch (err) {
+        console.warn('Storage warning:', err);
+      }
+
       setSubmittedPayload(finalPayload);
-      setCurrentStep(3); // Go to Completion screen
+      setCurrentStep(3); // Advance to Completion screen ONLY on clean DB save!
       if (onProfileSubmit) {
         onProfileSubmit(finalPayload);
       }
-    }, 800);
+    } catch (err) {
+      console.error('Profile Submission Error:', err);
+      setSubmitError(err.message || 'Data could not be saved to database');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const selectedRoleItem = roleList.find((r) => r.id === selectedRole) || roleList[0];
@@ -518,6 +602,40 @@ export default function ProfileCompletion({
       {currentStep === 2 && (
         <main className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 animate-in fade-in slide-in-from-right-4 duration-300">
           
+          {/* Database Save Failure Error Banner */}
+          {submitError && (
+            <div className="mb-6 p-4.5 rounded-2xl bg-red-100 border-2 border-red-300 text-red-950 flex items-center gap-3.5 animate-in fade-in slide-in-from-top-2 duration-200 shadow-sm">
+              <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div className="text-xs sm:text-sm">
+                <p className="font-extrabold text-red-950 text-sm sm:text-base">
+                  ❌ {lang === 'hi' ? 'डेटा डेटाबेस में सहेजा नहीं गया (Data Not Saved to Database)' : 'Data Not Saved to Database'}
+                </p>
+                <p className="text-red-800 mt-1 font-semibold leading-relaxed">
+                  {submitError}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Validation Warning Alert Banner */}
+          {Object.keys(errors).length > 0 && (
+            <div className="mb-6 p-4 rounded-2xl bg-red-50 border-2 border-red-200 text-red-900 flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200 shadow-xs">
+              <AlertCircle className="w-6 h-6 text-red-600 shrink-0" />
+              <div className="text-xs sm:text-sm">
+                <p className="font-extrabold text-red-950">
+                  {lang === 'hi' ? '⚠️ कृपया जमा करने से पहले सभी अनिवार्य (*) फ़ील्ड भरें' : '⚠️ Please fill in all mandatory (*) fields before submitting!'}
+                </p>
+                <p className="text-red-700 mt-0.5 font-medium">
+                  {lang === 'hi'
+                    ? `नीचे दिए गए ${Object.keys(errors).length} आवश्यक फ़ील्ड अधूरे हैं या अमान्य हैं। कृपया उन्हें पूरा करके पुनः प्रयास करें।`
+                    : `${Object.keys(errors).length} required field(s) are missing or invalid below. Submission is blocked until resolved.`}
+                </p>
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleFinalSubmit} className="w-full space-y-8">
             {/* Dynamic Specific Form Component */}
             {selectedRole === 'farmer' && (
