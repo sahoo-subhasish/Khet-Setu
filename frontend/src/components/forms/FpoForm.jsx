@@ -252,6 +252,11 @@ export default function FpoForm({
                 placeholder="9876543210"
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:border-[#2e7d32] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-all font-mono"
               />
+              {errors.contactPhone && (
+                <p className="text-[11px] text-red-600 mt-1 flex items-center gap-1 font-sans font-semibold">
+                  <AlertCircle className="w-3 h-3" /> {errors.contactPhone}
+                </p>
+              )}
             </div>
 
             <div>

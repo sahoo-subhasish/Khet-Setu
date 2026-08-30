@@ -12,7 +12,8 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const [currentLang, setCurrentLang] = useState(initialLang);
   const [step, setStep] = useState('phone'); // Initial state: ask mobile number first
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [otp, setOtp] = useState(['', '', '', '']);
+  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [demoOtp, setDemoOtp] = useState('849204');
   const [timer, setTimer] = useState(30);
   const [isTimerActive, setIsTimerActive] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -49,28 +50,45 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   };
 
   // Handle phone submission (Step 1 -> Step 2)
-  const handlePhoneSubmit = (e) => {
+  const handlePhoneSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
     
     const cleanPhone = phoneNumber.replace(/\D/g, '');
-    if (cleanPhone.length !== 10) {
-      setErrorMessage(authT.errors.invalidPhone);
+    if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setErrorMessage(currentLang === 'hi' ? 'कृपया 6-9 से शुरू होने वाला 10-अंकीय मान्य मोबाइल नंबर दर्ज करें' : 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9');
       return;
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      const res = await fetch('/api/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: cleanPhone }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to send OTP');
+      }
+
       setStep('otp');
-      setOtp(['', '', '', '']);
+      setOtp(['', '', '', '', '', '']);
+      if (data.otp || data.devOtp) {
+        setDemoOtp(data.otp || data.devOtp);
+      }
       setTimer(30);
       setIsTimerActive(true);
       showToast(authT.toasts.otpSent, 'success');
       setTimeout(() => {
         otpInputsRef.current[0]?.focus();
       }, 100);
-    }, 500);
+    } catch (err) {
+      console.error('Send OTP Error:', err);
+      setErrorMessage(err.message || 'Failed to send OTP. Please check the phone number.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // Handle OTP digit changes
@@ -88,7 +106,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
     setOtp(newOtp);
 
     // Auto-advance to next input
-    if (numericValue && index < 3) {
+    if (numericValue && index < 5) {
       otpInputsRef.current[index + 1]?.focus();
     }
   };
@@ -100,57 +118,88 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
     }
   };
 
-  // Handle pasting 4-digit OTP
+  // Handle pasting 6-digit OTP
   const handleOtpPaste = (pastedData) => {
-    const digits = pastedData.replace(/\D/g, '').slice(0, 4).split('');
-    const newOtp = ['', '', '', ''];
+    const digits = pastedData.replace(/\D/g, '').slice(0, 6).split('');
+    const newOtp = ['', '', '', '', '', ''];
     digits.forEach((digit, i) => {
-      if (i < 4) newOtp[i] = digit;
+      if (i < 6) newOtp[i] = digit;
     });
     setOtp(newOtp);
-    const nextIndex = Math.min(digits.length, 3);
+    const nextIndex = Math.min(digits.length, 5);
     otpInputsRef.current[nextIndex]?.focus();
   };
 
   // Resend OTP
-  const handleResendOtp = () => {
+  const handleResendOtp = async () => {
     if (isTimerActive && timer > 0) return;
     setTimer(30);
     setIsTimerActive(true);
-    setOtp(['', '', '', '']);
+    setOtp(['', '', '', '', '', '']);
     setErrorMessage('');
+
+    try {
+      const res = await fetch('/api/auth/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phoneNumber }),
+      });
+      const data = await res.json();
+      if (data.otp || data.devOtp) {
+        setDemoOtp(data.otp || data.devOtp);
+      }
+    } catch (err) {
+      const newGeneratedOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      setDemoOtp(newGeneratedOtp);
+    }
     showToast(authT.toasts.otpResent, 'success');
     otpInputsRef.current[0]?.focus();
   };
 
   // Submit OTP Verification
-  const handleVerifyOtp = (e) => {
+  const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setErrorMessage('');
     const fullOtp = otp.join('');
 
-    if (fullOtp.length < 4) {
+    if (fullOtp.length < 6) {
       setErrorMessage(authT.errors.incompleteOtp);
       return;
     }
 
     setIsLoading(true);
 
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      const res = await fetch('/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phoneNumber, otp: fullOtp }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.message || authT.errors.incorrectOtp);
+      }
+
       showToast(authT.toasts.loginSuccess, 'success');
       if (onLoginSuccess) {
-        onLoginSuccess({ phoneNumber, currentLang });
+        onLoginSuccess({ phoneNumber, currentLang, userData: data });
       }
       navigate('/profile-completion', {
-        state: { phoneNumber, language: currentLang }
+        state: { phoneNumber, language: currentLang, userData: data }
       });
-    }, 600);
+    } catch (err) {
+      console.error('Verify OTP Error:', err);
+      setErrorMessage(err.message || authT.errors.incorrectOtp || 'Invalid or expired OTP. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // Cancel / Back action
   const handleCancel = () => {
-    setOtp(['', '', '', '']);
+    setOtp(['', '', '', '', '', '']);
     setErrorMessage('');
     setStep('phone');
   };
@@ -283,23 +332,47 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                   </p>
 
                   {/* Phone Badge & Edit Action */}
-                  <div className="inline-flex items-center gap-2 mt-3.5 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold border border-emerald-200/80">
-                    <span>{authT.sentTo}</span>
-                    <span className="font-mono font-bold text-slate-900">{formattedPhone}</span>
-                    <button
-                      type="button"
-                      onClick={() => setStep('phone')}
-                      className="text-emerald-700 hover:text-emerald-900 flex items-center gap-1 underline font-semibold ml-1 cursor-pointer"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      <span>{authT.changePhone}</span>
-                    </button>
+                  <div className="flex flex-col items-center gap-2 mt-3.5">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold border border-emerald-200/80">
+                      <span>{authT.sentTo}</span>
+                      <span className="font-mono font-bold text-slate-900">{formattedPhone}</span>
+                      <button
+                        type="button"
+                        onClick={() => setStep('phone')}
+                        className="text-emerald-700 hover:text-emerald-900 flex items-center gap-1 underline font-semibold ml-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{authT.changePhone}</span>
+                      </button>
+                    </div>
+
+                    {/* Auto-Displayed Demo OTP Banner for testing without SIM */}
+                    {demoOtp && (
+                      <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3 p-3.5 px-4 rounded-2xl bg-amber-50 border-2 border-amber-300/90 text-amber-950 text-xs sm:text-sm font-semibold shadow-xs animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-2">
+                          <span className="text-lg">🔑</span>
+                          <span>{currentLang === 'hi' ? 'डेमो ओटीपी (Demo OTP):' : 'Demo OTP:'}</span>
+                          <span className="font-mono font-extrabold text-base sm:text-lg tracking-widest text-amber-950 bg-amber-200/90 px-3 py-1 rounded-xl border border-amber-400 shadow-2xs">
+                            {demoOtp}
+                          </span>
+                        </div>
+
+                        {/* 1-Click Auto-Fill Button */}
+                        <button
+                          type="button"
+                          onClick={() => handleOtpPaste(demoOtp)}
+                          className="px-3.5 py-1.5 rounded-xl bg-[#2e7d32] hover:bg-[#236026] active:scale-95 text-white text-xs font-bold transition-all shadow-xs cursor-pointer shrink-0 flex items-center gap-1.5"
+                        >
+                          <span>⚡ {currentLang === 'hi' ? 'स्वतः भरें (Auto-Fill)' : 'Auto-Fill OTP'}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <form onSubmit={handleVerifyOtp} className="space-y-6">
-                  {/* 4 OTP Input Boxes matching image */}
-                  <div className="flex items-center justify-center gap-3 sm:gap-4">
+                  {/* 6 OTP Input Boxes matching backend standard */}
+                  <div className="flex items-center justify-center gap-2 sm:gap-3">
                     {otp.map((digit, index) => (
                       <input
                         key={index}
@@ -312,7 +385,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                         onChange={(e) => handleOtpChange(index, e.target.value)}
                         onKeyDown={(e) => handleKeyDown(index, e)}
                         onFocus={(e) => e.target.select()}
-                        className={`w-14 h-16 sm:w-16 sm:h-18 text-center text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${
+                        className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${
                           digit
                             ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
                             : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'

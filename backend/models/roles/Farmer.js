@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const addressSchema = require('./Address');
+const addressSchema = require('../Address');
 
 const farmerSchema = new mongoose.Schema(
   {
@@ -9,11 +9,15 @@ const farmerSchema = new mongoose.Schema(
       required: [true, 'Please provide user ID'],
       unique: true,
     },
+    fullName: {
+      type: String,
+      trim: true,
+    },
     // Standardized address property across all schemas
     address: addressSchema,
     farmSize: {
       type: Number,
-      required: [true, 'Please specify farm size'],
+      default: 0,
     },
     farmSizeUnit: {
       type: String,
@@ -22,10 +26,8 @@ const farmerSchema = new mongoose.Schema(
     },
     aadhaarNumber: {
       type: String,
-      required: [true, 'Please provide 12-digit Aadhaar number'],
       trim: true,
-      set: (v) => (typeof v === 'string' ? v.replace(/[\s\-]/g, '') : v),
-      match: [/^[0-9]{12}$/, 'Please provide a valid 12-digit Aadhaar number'],
+      set: (v) => (typeof v === 'string' && v.trim() ? v.replace(/[\s\-]/g, '') : undefined),
     },
     verification: {
       status: {

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const addressSchema = require('./Address');
+const addressSchema = require('../Address');
 
 const fpoSchema = new mongoose.Schema(
   {
@@ -43,22 +43,21 @@ const fpoSchema = new mongoose.Schema(
       },
       aadhaarNumber: {
         type: String,
-        required: [true, 'Please provide contact person 12-digit Aadhaar number'],
         trim: true,
-        set: (v) => (typeof v === 'string' ? v.replace(/[\s\-]/g, '') : v),
+        set: (v) => (typeof v === 'string' && v.trim() ? v.replace(/[\s\-]/g, '') : undefined),
         match: [/^[0-9]{12}$/, 'Please provide a valid 12-digit Aadhaar number'],
       },
     },
     aadhaarNumber: {
       type: String,
       trim: true,
-      set: (v) => (typeof v === 'string' ? v.replace(/[\s\-]/g, '') : v),
+      set: (v) => (typeof v === 'string' && v.trim() ? v.replace(/[\s\-]/g, '') : undefined),
       match: [/^[0-9]{12}$/, 'Please provide a valid 12-digit Aadhaar number'],
     },
     gstin: {
       type: String,
       trim: true,
-      set: (v) => (typeof v === 'string' ? (v ? v.replace(/[\s\-]/g, '').toUpperCase() : v) : v),
+      set: (v) => (typeof v === 'string' && v.trim() ? v.replace(/[\s\-]/g, '').toUpperCase() : undefined),
       match: [/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, 'Please provide a valid 15-character GSTIN number'],
     },
     verification: {

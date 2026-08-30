@@ -32,7 +32,19 @@ const errorHandler = (err, req, res, next) => {
   if (err.code === 11000) {
     statusCode = 400;
     const field = Object.keys(err.keyValue || {})[0] || 'field';
-    message = `A record with this ${field} already exists. Please check your entries.`;
+    const val = err.keyValue ? err.keyValue[field] : '';
+
+    if (field === 'registrationNumber') {
+      message = `FPO / Company Registration Number ("${val}") is already in use. Please enter a unique Registration Number.`;
+    } else if (field === 'hubCode') {
+      message = `Hub Code ("${val}") is already in use. Please enter a unique Hub Code.`;
+    } else if (field === 'drivingLicenseNumber') {
+      message = `Driving License Number ("${val}") is already registered.`;
+    } else if (field === 'phone') {
+      message = `Phone number ("${val}") is already registered.`;
+    } else {
+      message = `A record with this ${field} ("${val}") already exists in the database. Please enter a unique value.`;
+    }
   }
 
   // If direct browser HTML request, redirect to error page
