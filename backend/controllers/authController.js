@@ -1,12 +1,12 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const User = require('../models/roles/User');
 const Farmer = require('../models/roles/Farmer');
 const Fpo = require('../models/roles/Fpo');
 const IndustrialBuyer = require('../models/roles/IndustrialBuyer');
 const IndividualBuyer = require('../models/roles/IndividualBuyer');
 const DeliveryAgent = require('../models/roles/DeliveryAgent');
 const Hub = require('../models/roles/Hub');
-const Otp = require('../models/Otp');
+const Otp = require('../models/auth/Otp');
 
 // Helper to generate JWT token
 const generateToken = (id) => {
