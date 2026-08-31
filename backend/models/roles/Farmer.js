@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const addressSchema = require('../Address');
+const addressSchema = require('../logistics/Address');
 
 const farmerSchema = new mongoose.Schema(
   {
