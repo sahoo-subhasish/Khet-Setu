@@ -4,7 +4,7 @@ const IndustrialBuyer = require('../models/roles/IndustrialBuyer');
 const IndividualBuyer = require('../models/roles/IndividualBuyer');
 const DeliveryAgent = require('../models/roles/DeliveryAgent');
 const Hub = require('../models/roles/Hub');
-const User = require('../models/User');
+const User = require('../models/roles/User');
 
 // Helper to sanitize Address GeoJSON location
 const sanitizeAddress = (addr) => {
@@ -50,6 +50,130 @@ const sanitizeObjectId = (id) => {
   return id;
 };
 
+// Helper to auto-find nearest active Hub within 500km radius of an address
+const autoAssignNearestHub = async (address) => {
+  if (!address) return undefined;
+
+  try {
+    let nearestHub = null;
+
+    // 1. Try 2dsphere GeoJSON spatial query if location coordinates are valid
+    if (
+      address.location &&
+      Array.isArray(address.location.coordinates) &&
+      address.location.coordinates.length === 2 &&
+      typeof address.location.coordinates[0] === 'number' &&
+      typeof address.location.coordinates[1] === 'number' &&
+      !isNaN(address.location.coordinates[0]) &&
+      !isNaN(address.location.coordinates[1])
+    ) {
+      const [lng, lat] = address.location.coordinates;
+      nearestHub = await Hub.findOne({
+        status: 'active',
+        'address.location': {
+          $near: {
+            $geometry: {
+              type: 'Point',
+              coordinates: [lng, lat],
+            },
+            $maxDistance: 500 * 1000, // 500 km radius limit
+          },
+        },
+      });
+    }
+
+    // 2. Fallback: match by servedPincodes, district, or state if geo-coordinates are missing
+    if (!nearestHub && address.pincode) {
+      nearestHub = await Hub.findOne({
+        status: 'active',
+        servedPincodes: address.pincode,
+      });
+    }
+
+    if (!nearestHub && address.district) {
+      nearestHub = await Hub.findOne({
+        status: 'active',
+        'address.district': new RegExp(`^${address.district.trim()}$`, 'i'),
+      });
+    }
+
+    if (!nearestHub && address.state) {
+      nearestHub = await Hub.findOne({
+        status: 'active',
+        'address.state': new RegExp(`^${address.state.trim()}$`, 'i'),
+      });
+    }
+
+    return nearestHub ? nearestHub._id : undefined;
+  } catch (error) {
+    console.warn('⚠️ Auto-assign nearest hub query warning:', error.message);
+    return undefined;
+  }
+};
+
+// Helper to auto-assign a newly created Hub to unassigned Farmers/FPOs within 500km radius
+const autoAssignHubToUnassignedUsers = async (hub) => {
+  try {
+    if (!hub || hub.status !== 'active') return;
+
+    const hubCoords = hub.address?.location?.coordinates;
+    const hubPincode = hub.address?.pincode;
+    const hubDistrict = hub.address?.district;
+
+    const unassignedFilter = {
+      $or: [{ assignedHub: null }, { assignedHub: { $exists: false } }],
+    };
+
+    const farmers = await Farmer.find(unassignedFilter);
+    const fpos = await Fpo.find(unassignedFilter);
+    const allUsers = [...farmers, ...fpos];
+
+    for (const entity of allUsers) {
+      let isWithin500km = false;
+
+      if (
+        hubCoords &&
+        entity.address?.location?.coordinates &&
+        Array.isArray(entity.address.location.coordinates) &&
+        entity.address.location.coordinates.length === 2
+      ) {
+        const [hLng, hLat] = hubCoords;
+        const [uLng, uLat] = entity.address.location.coordinates;
+
+        // Haversine formula distance calculation in km
+        const R = 6371;
+        const dLat = ((uLat - hLat) * Math.PI) / 180;
+        const dLng = ((uLng - hLng) * Math.PI) / 180;
+        const a =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos((hLat * Math.PI) / 180) *
+            Math.cos((uLat * Math.PI) / 180) *
+            Math.sin(dLng / 2) *
+            Math.sin(dLng / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        const distanceKm = R * c;
+
+        if (distanceKm <= 500) {
+          isWithin500km = true;
+        }
+      } else if (
+        (hubPincode && entity.address?.pincode === hubPincode) ||
+        (hubDistrict && entity.address?.district && hubDistrict.toLowerCase() === entity.address.district.toLowerCase())
+      ) {
+        isWithin500km = true;
+      }
+
+      if (isWithin500km) {
+        entity.assignedHub = hub._id;
+        await entity.save();
+        console.log(`📌 Auto-assigned new Hub "${hub.hubName}" to unassigned user ID: ${entity._id}`);
+      }
+    }
+  } catch (err) {
+    console.warn('⚠️ Error in autoAssignHubToUnassignedUsers:', err.message);
+  }
+};
+
 // @desc    Create/Update Farmer Profile
 // @route   POST /api/profile/farmer
 // @access  Private
@@ -61,14 +185,22 @@ const createFarmerProfile = async (req, res, next) => {
       await User.findByIdAndUpdate(req.user._id, { name: fullName });
     }
 
+    const cleanAddress = sanitizeAddress(address);
+    let finalAssignedHub = sanitizeObjectId(assignedHub);
+
+    // Auto-assign nearest active Hub within 500km if not explicitly assigned
+    if (!finalAssignedHub && cleanAddress) {
+      finalAssignedHub = await autoAssignNearestHub(cleanAddress);
+    }
+
     const profileData = {
       userId: req.user._id,
       fullName: fullName || req.user.name,
-      address: sanitizeAddress(address),
+      address: cleanAddress,
       farmSize: Number(farmSize) || 0,
       farmSizeUnit: farmSizeUnit || 'acre',
       aadhaarNumber: aadhaarNumber || undefined,
-      assignedHub: sanitizeObjectId(assignedHub),
+      assignedHub: finalAssignedHub,
     };
 
     if (verification) {
@@ -82,6 +214,9 @@ const createFarmerProfile = async (req, res, next) => {
     );
 
     console.log('✅ Farmer Document Saved Successfully in MongoDB Atlas:', farmer._id);
+    if (finalAssignedHub) {
+      console.log('📍 Auto-Assigned Nearest Hub ID to Farmer:', finalAssignedHub);
+    }
 
     res.status(200).json({
       success: true,
@@ -106,14 +241,22 @@ const createFpoProfile = async (req, res, next) => {
       await User.findByIdAndUpdate(req.user._id, { name: displayName });
     }
 
+    const cleanAddress = sanitizeAddress(address);
+    let finalAssignedHub = sanitizeObjectId(assignedHub);
+
+    // Auto-assign nearest active Hub within 500km if not explicitly assigned
+    if (!finalAssignedHub && cleanAddress) {
+      finalAssignedHub = await autoAssignNearestHub(cleanAddress);
+    }
+
     const profileData = {
       userId: req.user._id,
       fpoName,
       registrationNumber,
-      address: sanitizeAddress(address),
+      address: cleanAddress,
       totalFarmersCount: totalFarmersCount || 0,
       gstin: gstin || undefined,
-      assignedHub: sanitizeObjectId(assignedHub),
+      assignedHub: finalAssignedHub,
     };
 
     if (contactPerson) {
@@ -141,6 +284,9 @@ const createFpoProfile = async (req, res, next) => {
     );
 
     console.log('✅ FPO Document Saved Successfully in MongoDB Atlas:', fpo._id);
+    if (finalAssignedHub) {
+      console.log('📍 Auto-Assigned Nearest Hub ID to FPO:', finalAssignedHub);
+    }
 
     res.status(200).json({
       success: true,
@@ -343,6 +489,11 @@ const createHubProfile = async (req, res, next) => {
     );
 
     console.log('✅ Hub Manager Saved Successfully in MongoDB Atlas:', hub._id);
+
+    // Asynchronously trigger auto-assignment of this new Hub to unassigned Farmers/FPOs within 500km
+    autoAssignHubToUnassignedUsers(hub).catch((err) =>
+      console.warn('⚠️ Error running autoAssignHubToUnassignedUsers:', err.message)
+    );
 
     res.status(200).json({
       success: true,
