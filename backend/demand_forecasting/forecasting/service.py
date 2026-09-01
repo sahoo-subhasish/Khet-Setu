@@ -451,7 +451,7 @@ class ForecastService:
                                          self.price_model_fmt.format(h=h)))
         return ForecastResponse(
             series=ident.key().as_dict(),
-            generated_at=pd.Timestamp.utcnow().isoformat(),
+            generated_at=pd.Timestamp.now("UTC").isoformat(),
             price_forecasts=points, demand_pressure=None,
             data_quality=quality, provenance=prov,
             freshness=fresh, warnings=warnings)
