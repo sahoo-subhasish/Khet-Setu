@@ -1,0 +1,544 @@
+"""Production-facing forecasting service interface.
+
+Wraps the validated Pune Pimpri Onion LightGBM artifacts behind one clean
+entry point that returns, for a requested series + horizons:
+
+  * price forecast       (per-horizon modal_price prediction)
+  * demand-pressure outlook (latest DPI + h-step DPI prediction + disclaimer)
+  * data quality         (readiness verdict, coverage, gap/imputation stats)
+  * provenance           (model metadata, sources, config, feature list)
+
+DESIGN RULES
+------------
+* Read-only: never trains, never writes to the database, never mutates
+  production modules. Artifacts are loaded from disk as-is.
+* Series safety: the artifact's recorded series_label must match the requested
+  series, otherwise the request is rejected (no silent cross-series reuse).
+* Feature parity: features are rebuilt with the same include_arrivals setting
+  the artifact was trained with (inferred from its feature names), so
+  predict_matrix() sees exactly the columns it expects.
+* Everything returned is JSON-serializable via .to_dict() so a future API or
+  frontend can consume it without further reshaping.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import duckdb
+import pandas as pd
+
+from .dataset import GapConfig, build_dataset
+from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
+from .features import add_features
+from .model_gbt import load_model
+from .readiness import assess_series
+from .series import DEFAULT_DB_PATH, SeriesConfig, SeriesKey
+from data_collector.client_ceda import _normalize_market_name
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PRICE_MODEL_FMT = os.path.join("data", "_gbt_h{h}.joblib")
+DEFAULT_DPI_MODEL_FMT = os.path.join("data", "_gbt_dpi_h{h}.joblib")
+
+# Readiness aggregates restricted to one series; varieties/grades are collapsed
+# because the caller may leave them as the wildcard "All".
+_SERIES_QUALITY_SQL = """
+    SELECT commodity, state, district, market,
+           MIN(variety)                                               AS variety,
+           MIN(grade)                                                 AS grade,
+           COUNT(*)                                                   AS n_obs,
+           MIN(arrival_date)                                          AS first_date,
+           MAX(arrival_date)                                          AS last_date,
+           DATE_DIFF('day', MIN(arrival_date), MAX(arrival_date)) + 1 AS span_days,
+           COUNT(DISTINCT arrival_date)                               AS obs_days,
+           COUNT(arrival_quantity)                                    AS obs_with_qty,
+           SUM(CASE WHEN modal_price_type = 'reported' OR
+                     (modal_price_type IS NULL AND modal_price IS NOT NULL)
+                THEN 1 ELSE 0 END)                                    AS modal_reported,
+           SUM(CASE WHEN modal_price_type = 'imputed' THEN 1 ELSE 0 END) AS modal_imputed,
+           SUM(CASE WHEN modal_price_type = 'missing' OR
+                     (modal_price IS NULL AND (modal_price_type IS NULL OR modal_price_type = 'missing'))
+                THEN 1 ELSE 0 END)                                    AS modal_missing,
+           COUNT(DISTINCT variety)                                    AS n_varieties,
+           COUNT(DISTINCT grade)                                      AS n_grades,
+           CAST(GROUP_CONCAT(DISTINCT source) AS VARCHAR)             AS sources,
+           MIN(price_unit)                                            AS price_unit,
+           MIN(quantity_unit)                                         AS quantity_unit
+    FROM daily_mandi_prices
+    WHERE LOWER(commodity) = LOWER(?) AND LOWER(state) = LOWER(?)
+      AND LOWER(district) = LOWER(?) AND LOWER(market) = LOWER(?)
+    GROUP BY commodity, state, district, market
+"""
+
+_DPI_HIGH, _DPI_LOW = 1.10, 0.90
+
+# Dataclasses --------------------------------------------------------------
+
+
+@dataclass
+class Freshness:
+    """Explicit model-vs-latest-data staleness metadata. Never hidden."""
+
+    source_used_for_model: str
+    source_used_for_latest_observation: Optional[str]
+    model_as_of_date: Optional[str]
+    latest_available_market_data_date: Optional[str]
+    staleness_days: Optional[int]
+    forecast_is_current: bool
+    inference_state: str
+    sources_in_database: List[str]
+    max_staleness_days: int
+    warnings: List[str]
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+class SeriesMismatchError(ValueError):
+    """The requested series does not match the artifact's trained series."""
+
+
+class ModelNotAvailableError(FileNotFoundError):
+    """No trained artifact exists for the requested target/horizon."""
+
+
+@dataclass(frozen=True)
+class SeriesIdentifier:
+    """Explicit identity of the series to forecast (wildcards allowed)."""
+
+    commodity: str
+    state: str
+    district: str
+    market: str
+    variety: str = "All"
+    grade: str = "All"
+
+    def key(self) -> SeriesKey:
+        return SeriesKey(**self.__dict__)
+
+    def label(self) -> str:
+        return self.key().label()
+
+
+@dataclass
+class ForecastPoint:
+    horizon_days: int
+    target: str
+    as_of_date: str
+    target_date: str
+    predicted_value: float
+    model_path: str
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class DemandPressureOutlook:
+    as_of_date: Optional[str]
+    latest_dpi: Optional[float]
+    interpretation: str
+    horizon_days: int
+    predicted_dpi: Optional[float]
+    predicted_target_date: Optional[str]
+    dpi_defined_days: int
+    latest_arrival_date: Optional[str] = None
+    dpi_staleness_days: Optional[int] = None
+    dpi_is_current: bool = False
+    disclaimer: str = DEMAND_PRESSURE_DISCLAIMER
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class DataQuality:
+    eligible: bool
+    reasons: List[str]
+    n_obs: int
+    first_date: str
+    last_date: str
+    span_days: int
+    obs_days: int
+    gap_pct: float
+    modal_coverage_pct: float
+    modal_imputed: int
+    arrival_coverage_pct: float
+    sources: str
+    price_unit: Optional[str]
+    quantity_unit: Optional[str]
+    dataset_value_status: Dict[str, int]
+    dataset_rows: int
+    dataset_last_date: Optional[str]
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class Provenance:
+    series_label: str
+    model_path: str
+    artifact_series_label: str
+    horizon_days: int
+    model_params: Dict[str, Any]
+    seed: int
+    train_time_sec: float
+    split_sizes: Dict[str, int]
+    imputation: Dict[str, int]
+    feature_names: List[str]
+    top_feature_importance: Dict[str, float]
+    include_arrivals_features: bool
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class ForecastResponse:
+    series: Dict[str, str]
+    generated_at: str
+    price_forecasts: List[ForecastPoint]
+    demand_pressure: Optional[DemandPressureOutlook]
+    data_quality: Optional[DataQuality]
+    provenance: List[Provenance]
+    freshness: Optional[Freshness] = None
+    warnings: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "series": self.series,
+            "generated_at": self.generated_at,
+            "price_forecasts": [p.to_dict() for p in self.price_forecasts],
+            "demand_pressure": (self.demand_pressure.to_dict()
+                                if self.demand_pressure else None),
+            "data_quality": (self.data_quality.to_dict()
+                             if self.data_quality else None),
+            "provenance": [p.to_dict() for p in self.provenance],
+            "freshness": (self.freshness.to_dict()
+                          if self.freshness else None),
+            "warnings": list(self.warnings),
+        }
+
+
+def _interpret_dpi(v: Optional[float]) -> str:
+    if v is None:
+        return "undefined (no arrival quantity on the latest day)"
+    if v > _DPI_HIGH:
+        return "elevated (DPI > 1.1): price above its 30-day norm relative to supply"
+    if v < _DPI_LOW:
+        return "soft (DPI < 0.9): supply running above its norm relative to price"
+    return "neutral (DPI within +/-10% of its 30-day norm)"
+
+
+class ForecastService:
+    """Loads validated artifacts and serves forecasts for one series."""
+
+    def __init__(self, db_path: str = DEFAULT_DB_PATH,
+                 price_model_fmt: str = DEFAULT_PRICE_MODEL_FMT,
+                 dpi_model_fmt: str = DEFAULT_DPI_MODEL_FMT,
+                 gap_cfg: Optional[GapConfig] = None,
+                 model_source: str = "ceda",
+                 max_staleness_days: int = 7) -> None:
+        self.db_path = db_path
+        self.price_model_fmt = price_model_fmt
+        self.dpi_model_fmt = dpi_model_fmt
+        self.gap_cfg = gap_cfg or GapConfig()
+        # The source the artifacts were trained on. The model dataset is
+        # built from THIS source only; other sources are never concatenated.
+        self.model_source = model_source
+        # A model whose inference state is older than this many days relative
+        # to the latest available market data is reported as stale.
+        self.max_staleness_days = max_staleness_days
+
+    # ------------------------------------------------------------ internals
+    def _load_artifact(self, path_fmt: str, horizon: int,
+                       target: str) -> Tuple[Any, bool]:
+        path = path_fmt.format(h=horizon)
+        if not os.path.exists(path):
+            raise ModelNotAvailableError(
+                f"No trained {target} artifact for horizon {horizon}d "
+                f"at {path!r}")
+        artifact = load_model(path)
+        # include_arrivals must match training, else feature columns mismatch.
+        include_arrivals = any(
+            str(f).startswith("arrival") for f in artifact.feature_names)
+        return artifact, include_arrivals
+
+    @staticmethod
+    def _check_series(artifact: Any, ident: SeriesIdentifier) -> None:
+        trained = str(getattr(artifact, "series_label", "") or "")
+        # DPI artifacts record their series with a trailing "|DPI" tag.
+        if trained.endswith("|DPI"):
+            trained = trained[:-len("|DPI")]
+        wanted = ident.label()
+        if trained and trained != wanted:
+            raise SeriesMismatchError(
+                f"Artifact was trained on {trained!r}, requested {wanted!r}. "
+                "Refusing to serve a cross-series forecast.")
+
+    def _dataset(self, ident: SeriesIdentifier) -> pd.DataFrame:
+        # SOURCE SEPARATION: the model's inference dataset is built from the
+        # SAME source the artifacts were trained on. Other sources (e.g.
+        # data.gov.in current-era rows) are never concatenated into it.
+        cfg = SeriesConfig(key=ident.key(), target="modal_price",
+                           source=self.model_source)
+        try:
+            return build_dataset(cfg, db_path=self.db_path,
+                                 gap_cfg=self.gap_cfg)
+        except ValueError as ex:
+            if "No canonical observations" in str(ex):
+                raise ValueError(
+                    f"No observations from model source "
+                    f"{self.model_source!r} for series {ident.label()} in "
+                    f"{self.db_path!r}; cannot build an inference dataset. "
+                    "Refusing to forecast from an absent model source.") from ex
+            raise
+
+    def _freshness(self, ident: SeriesIdentifier) -> Freshness:
+        """Model training as-of vs latest available data, across ALL sources.
+
+        Read-only metadata scan: nothing here feeds features. Sources are
+        reported separately and never merged. Market identity uses the same
+        normalization as the pipeline's market resolver, so a physical market
+        reported under a slightly different spelling (e.g. CEDA "Pune Pimpri"
+        vs data.gov.in "Pune(Pimpri) Apmc" -> both "pune pimpri") is still
+        detected as the same series for staleness purposes -- without ever
+        combining their observations.
+        """
+        norm_market = _normalize_market_name(ident.market)
+        con = duckdb.connect(self.db_path, read_only=True)
+        try:
+            rows = con.execute("""
+                SELECT arrival_date, source, market
+                FROM daily_mandi_prices
+                WHERE LOWER(commodity) = LOWER(?)
+                  AND LOWER(state) = LOWER(?)
+                  AND LOWER(district) = LOWER(?)
+            """, [ident.commodity, ident.state, ident.district]).df()
+        finally:
+            con.close()
+        if rows.empty:
+            raise ValueError(
+                f"No canonical observations for series {ident.label()} in "
+                f"{self.db_path!r}; cannot assess freshness or forecast.")
+        # Match the requested series by NORMALIZED market identity.
+        rows = rows[
+            rows["market"].map(_normalize_market_name) == norm_market].copy()
+        if rows.empty:
+            raise ValueError(
+                f"No canonical observations for series {ident.label()} in "
+                f"{self.db_path!r} (normalized market {norm_market!r}); "
+                "cannot assess freshness or forecast.")
+        rows["source"] = rows["source"].astype(str)
+        per_source = (rows.groupby("source")["arrival_date"].max()
+                      .reset_index(name="max_date"))
+        model_rows = per_source[
+            per_source["source"].str.contains(self.model_source, case=False,
+                                              na=False)]
+        if model_rows.empty:
+            raise ValueError(
+                f"No observations from model source {self.model_source!r} "
+                f"for series {ident.label()}; the trained artifacts have no "
+                "matching historical series in the database.")
+        model_as_of = pd.Timestamp(model_rows["max_date"].max())
+        latest_idx = rows["arrival_date"].idxmax()
+        latest_date = pd.Timestamp(rows.loc[latest_idx, "arrival_date"])
+        latest_source = str(rows.loc[latest_idx, "source"])
+        latest_market_spelling = str(rows.loc[latest_idx, "market"])
+        staleness = int((latest_date - model_as_of).days)
+        is_current = staleness <= self.max_staleness_days
+        warnings: List[str] = []
+        if not is_current:
+            warnings.append(
+                f"Stale inference state: model series (source="
+                f"{self.model_source!r}) ends {model_as_of.date()} but "
+                f"latest available market data is {latest_date.date()} "
+                f"from {latest_source!r} ({staleness} days newer). The "
+                "forecast is NOT a current-conditions forecast; it reflects "
+                "the model's training era only.")
+            if latest_source != model_rows["source"].iloc[0]:
+                warnings.append(
+                    "The newer observations come from a DIFFERENT source; "
+                    "they were deliberately NOT merged into the model "
+                    "dataset (no overlap-based calibration exists).")
+            if _normalize_market_name(latest_market_spelling) == norm_market \
+                    and str(latest_market_spelling) != ident.market:
+                warnings.append(
+                    f"The newer observations are stored under market "
+                    f"{latest_market_spelling!r}, which normalizes to the "
+                    f"requested {ident.market!r}; they were matched for "
+                    "staleness reporting only, not merged.")
+        return Freshness(
+            source_used_for_model=str(model_rows["source"].iloc[0]),
+            source_used_for_latest_observation=latest_source,
+            model_as_of_date=str(model_as_of.date()),
+            latest_available_market_data_date=str(latest_date.date()),
+            staleness_days=staleness,
+            forecast_is_current=is_current,
+            inference_state="current" if is_current else "stale",
+            sources_in_database=sorted(
+                set(per_source["source"].astype(str))),
+            max_staleness_days=self.max_staleness_days,
+            warnings=warnings)
+
+    def _quality(self, ident: SeriesIdentifier,
+                 base: pd.DataFrame) -> DataQuality:
+        con = duckdb.connect(self.db_path, read_only=True)
+        try:
+            df = con.execute(_SERIES_QUALITY_SQL, [
+                ident.commodity, ident.state, ident.district,
+                ident.market]).df()
+        finally:
+            con.close()
+        if df.empty:
+            raise ValueError(
+                f"No canonical observations for series {ident.label()}")
+        report = assess_series(df.iloc[0])
+        st = report.stats
+        status_counts = (base["value_status"].value_counts()
+                         .astype(int).to_dict())
+        last_obs = base.loc[base["value_status"] != "missing", "date"]
+        return DataQuality(
+            eligible=report.eligible, reasons=report.reasons,
+            n_obs=st["n_obs"], first_date=st["first_date"],
+            last_date=st["last_date"], span_days=st["span_days"],
+            obs_days=st["obs_days"], gap_pct=st["gap_pct"],
+            modal_coverage_pct=st["modal_coverage_pct"],
+            modal_imputed=st["modal_imputed"],
+            arrival_coverage_pct=st["arrival_coverage_pct"],
+            sources=str(st["sources"]),
+            price_unit=df.iloc[0]["price_unit"],
+            quantity_unit=df.iloc[0]["quantity_unit"],
+            dataset_value_status=status_counts,
+            dataset_rows=int(len(base)),
+            dataset_last_date=(str(pd.Timestamp(last_obs.iloc[-1]).date())
+                               if len(last_obs) else None),
+        )
+
+
+    # ------------------------------------------------------------ public API
+    def price_forecast(self, ident: SeriesIdentifier,
+                       horizons: Sequence[int] = (1, 3, 7),
+                       include_quality: bool = True) -> ForecastResponse:
+        """Serve modal_price forecasts for the requested horizons."""
+        base = self._dataset(ident)
+        as_of = base["date"].iloc[-1]
+        quality = self._quality(ident, base) if include_quality else None
+        fresh = self._freshness(ident)
+        warnings = list(fresh.warnings)
+
+        points: List[ForecastPoint] = []
+        prov: List[Provenance] = []
+        for h in sorted(set(int(x) for x in horizons)):
+            artifact, inc_arr = self._load_artifact(
+                self.price_model_fmt, h, "modal_price")
+            self._check_series(artifact, ident)
+            feats = add_features(base, horizons=[h], include_arrivals=inc_arr)
+            pred = float(artifact.predict_matrix(feats.iloc[[-1]])[0])
+            points.append(ForecastPoint(
+                horizon_days=h, target="modal_price",
+                as_of_date=str(pd.Timestamp(as_of).date()),
+                target_date=str(pd.Timestamp(as_of).date()
+                                + pd.Timedelta(days=h)),
+                predicted_value=round(pred, 2),
+                model_path=self.price_model_fmt.format(h=h)))
+            prov.append(self._provenance(ident, artifact,
+                                         self.price_model_fmt.format(h=h)))
+        return ForecastResponse(
+            series=ident.key().as_dict(),
+            generated_at=pd.Timestamp.utcnow().isoformat(),
+            price_forecasts=points, demand_pressure=None,
+            data_quality=quality, provenance=prov,
+            freshness=fresh, warnings=warnings)
+
+    def full_outlook(self, ident: SeriesIdentifier,
+                     horizons: Sequence[int] = (1, 3, 7),
+                     include_quality: bool = True) -> ForecastResponse:
+        """Price forecast + demand-pressure outlook + quality + provenance."""
+        resp = self.price_forecast(ident, horizons=horizons,
+                                   include_quality=include_quality)
+        base = self._dataset(ident)
+
+        # Demand pressure: causal DPI index over the same base dataset.
+        dpi_frame = build_demand_pressure(base)
+        dpi_series = dpi_frame["target"].dropna()
+        latest_val = float(dpi_series.iloc[-1]) if len(dpi_series) else None
+        latest_date = None
+        if len(dpi_series):
+            defined = dpi_frame.loc[dpi_frame["target"].notna(), "date"]
+            latest_date = str(pd.Timestamp(defined.iloc[-1]).date())
+        h_max = max(int(x) for x in horizons)
+        predicted: Optional[float] = None
+        pred_date: Optional[str] = None
+        # DPI is defined ONLY on days with a real arrival quantity, so the
+        # latest definable DPI can lag the latest price. Measure that lag
+        # against the latest available market data and never fabricate it.
+        dpi_staleness_days: Optional[int] = None
+        dpi_is_current = False
+        if latest_date is not None:
+            latest_available = pd.Timestamp(
+                resp.freshness.latest_available_market_data_date)
+            dpi_staleness_days = int(
+                (latest_available - pd.Timestamp(latest_date)).days)
+            dpi_is_current = dpi_staleness_days <= self.max_staleness_days
+        try:
+            artifact, inc_arr = self._load_artifact(
+                self.dpi_model_fmt, h_max, "demand-pressure")
+            self._check_series(artifact, ident)
+            feats = add_features(dpi_frame, horizons=[h_max],
+                                 include_arrivals=inc_arr)
+            predicted = float(round(
+                artifact.predict_matrix(feats.iloc[[-1]])[0], 3))
+            as_of = base["date"].iloc[-1]
+            pred_date = str(pd.Timestamp(as_of).date()
+                            + pd.Timedelta(days=h_max))
+        except ModelNotAvailableError as ex:
+            logger.warning("DPI outlook unavailable: %s", ex)
+        resp.demand_pressure = DemandPressureOutlook(
+            as_of_date=latest_date,
+            latest_dpi=(round(latest_val, 3)
+                        if latest_val is not None else None),
+            interpretation=_interpret_dpi(latest_val),
+            horizon_days=h_max, predicted_dpi=predicted,
+            predicted_target_date=pred_date,
+            dpi_defined_days=int(len(dpi_series)),
+            latest_arrival_date=latest_date,
+            dpi_staleness_days=dpi_staleness_days,
+            dpi_is_current=dpi_is_current)
+        if latest_date is not None and not dpi_is_current:
+            resp.warnings.append(
+                f"DPI is stale: latest definable demand-pressure index is "
+                f"{latest_date}, {dpi_staleness_days} day(s) behind the "
+                "latest available market data. Arrivals are NOT fabricated "
+                "to fill the gap, so the DPI outlook reflects the last day "
+                "a real arrival quantity existed.")
+        return resp
+
+    def _provenance(self, ident: SeriesIdentifier, artifact: Any,
+                    model_path: str) -> Provenance:
+        imp = artifact.imputation
+        return Provenance(
+            series_label=ident.label(),
+            model_path=model_path,
+            artifact_series_label=artifact.series_label,
+            horizon_days=artifact.horizon,
+            model_params=artifact.config.lgb_params(),
+            seed=artifact.config.seed,
+            train_time_sec=artifact.train_time_sec,
+            split_sizes=dict(artifact.split_sizes),
+            imputation=dict(imp.__dict__),
+            feature_names=list(artifact.feature_names),
+            top_feature_importance=dict(
+                sorted(artifact.feature_importance.items(),
+                       key=lambda kv: kv[1], reverse=True)[:10]),
+            include_arrivals_features=any(
+                str(f).startswith("arrival")
+                for f in artifact.feature_names))
+
+
+

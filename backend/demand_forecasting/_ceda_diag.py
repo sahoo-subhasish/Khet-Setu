@@ -1,116 +1,92 @@
-"""Temporary CEDA authenticated-API diagnostic. NOT production code.
+"""Temporary diagnostic + one-year verification for the authenticated CEDA client.
 
-Reads CEDA_API_KEY env var. Makes exactly:
-  1x GET  /v1/agmarknet/commodities
-  1x GET  /v1/agmarknet/geographies
-  1x POST /v1/agmarknet/markets
-  1x POST /v1/agmarknet/prices      (Onion/MH/Pune/Pune(Pimpri) Apmc, 2024 year)
-  1x POST /v1/agmarknet/quantities  (same)
-  1x GET  anonymous agmarknet.ceda.ashoka.edu.in/api/prices (comparison)
-Results -> ceda_api_diag_result.json with the key redacted.
+This is a MANUAL verification script (not part of the test suite). It exercises
+the official authenticated API for a single small query and writes a JSON
+summary next to this file. It does NOT perform a multi-year backfill.
+
+Usage (from this directory, backend/demand_forecasting):
+    Windows PowerShell :  $env:CEDA_API_KEY='your_key' ; python _ceda_diag.py
+    Linux / macOS      :  export CEDA_API_KEY=your_key ; python _ceda_diag.py
+
+The credential is read ONLY from the CEDA_API_KEY environment variable; it is
+never hardcoded and never printed.
+
+Verified one-year baseline (2024-08-29 probe):
+    Onion / Maharashtra / Pune / Pune(Pimpri) / 2024-01-01 -> 2024-12-31
+        prices    ~= 288
+        quantities ~= 237
 """
+
 import json
 import os
+import sys
+from pathlib import Path
 
-import requests
+from data_collector.client_ceda import CedaAgmarknetClient, CedaApiKeyError
+from data_collector.config import default_config
+from data_collector.models import CollectionFilter
 
-BASE = "https://api.ceda.ashoka.edu.in/v1"
-ANON = "https://agmarknet.ceda.ashoka.edu.in/api"
-KEY = os.environ.get("CEDA_API_KEY", "")
-if not KEY:
-    raise SystemExit("CEDA_API_KEY not set")
-
-H = {"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
-RESULT = {}
-
-
-def report(k, v):
-    RESULT[k] = v
-    print(f"== {k}: {json.dumps(v, default=str)[:600]}")
+COMMODITY = "Onion"
+STATE = "Maharashtra"
+DISTRICT = "Pune"
+MARKET = "Pune(Pimpri)"
+START = "2024-01-01"
+END = "2024-12-31"
 
 
-def timed(resp):
-    return round(resp.elapsed.total_seconds(), 2)
+def main() -> int:
+    key = os.environ.get("CEDA_API_KEY", "")
+    if not key.strip():
+        print("CEDA_API_KEY is not set. Set it in your terminal before running:")
+        print("  Linux/macOS : export CEDA_API_KEY=your_key")
+        print("  Windows     : $env:CEDA_API_KEY='your_key'")
+        print("Obtain a key via CEDA API registration "
+              "(api.ceda.ashoka.edu.in/documentation/).")
+        return 127
+
+    client = CedaAgmarknetClient(default_config, api_key=key)
+    # Resolve IDs first so ID-resolution failures surface clearly.
+    commodity_id = client.find_commodity_id(COMMODITY)
+    state_id = client.find_state_id(STATE)
+    district_id = (client.find_district_id(state_id, DISTRICT)
+                   if state_id is not None else None)
+    market_id = client.find_market_id(MARKET, commodity_id, state_id, district_id)
+
+    filt = CollectionFilter(
+        commodity=COMMODITY, state=STATE, district=DISTRICT, market=MARKET,
+        start_date=START, end_date=END,
+    )
+    try:
+        records, anomalies = client.fetch_records(filt)
+    except CedaApiKeyError as ex:
+        result = {"status": "auth-error", "message": str(ex)}
+        Path("ceda_api_diag_result.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2))
+        return 1
+
+    price_count = sum(1 for r in records if r.modal_price is not None)
+    qty_count = sum(1 for r in records if r.arrival_quantity is not None)
+    result = {
+        "status": "ok",
+        "base_url": client._base(),
+        "query": {
+            "commodity": COMMODITY, "state": STATE, "district": DISTRICT,
+            "market": MARKET, "start_date": START, "end_date": END,
+        },
+        "resolved_ids": {
+            "commodity_id": commodity_id, "state_id": state_id,
+            "district_id": district_id, "market_id": market_id,
+        },
+        "price_records": price_count,
+        "quantity_records": qty_count,
+        "total_records": len(records),
+        "anomalies": anomalies,
+        "expected_baseline": {"price_records": "~288", "quantity_records": "~237"},
+    }
+    Path("ceda_api_diag_result.json").write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
+    return 0
 
 
-def redact(o):
-    return json.dumps(o, default=str).replace(KEY, "<REDACTED>")
-
-
-# --- 1. commodities -----------------------------------------------------
-r = requests.get(f"{BASE}/agmarknet/commodities", headers=H, timeout=60)
-comms = (r.json().get("output", {}).get("data", []) if r.ok else [])
-report("commodities", {"status": r.status_code, "time_s": timed(r),
-                       "count": len(comms) if r.ok else r.text[:200]})
-onion = next((c for c in comms if c["commodity_name"].lower() == "onion"), None)
-report("onion_id", onion)
-
-# --- 2. geographies -----------------------------------------------------
-r = requests.get(f"{BASE}/agmarknet/geographies", headers=H, timeout=60)
-report("geographies_status", {"status": r.status_code, "time_s": timed(r)})
-geo = (r.json().get("output", {}).get("data", []) if r.ok else [])
-mh = next((s for s in geo if s.get("census_state_name") == "Maharashtra"), None)
-report("maharashtra_state_id", mh and mh["census_state_id"])
-pune = next((d for d in geo
-             if d.get("census_district_name", "").lower() == "pune"
-             and d.get("census_state_id") == (mh or {}).get("census_state_id")), None)
-report("pune_district", pune)
-
-# --- 3. markets ---------------------------------------------------------
-body = {"commodity_id": onion["commodity_id"], "state_id": mh["census_state_id"],
-        "district_id": pune["census_district_id"]}
-r = requests.post(f"{BASE}/agmarknet/markets", headers=H, json=body, timeout=60)
-mkt_data = (r.json().get("output", {}).get("data", []) if r.ok else [])
-if isinstance(mkt_data, dict):
-    mkt_data = mkt_data.get("markets", [])
-report("markets", {"status": r.status_code, "time_s": timed(r),
-                   "count": len(mkt_data),
-                   "pimpri": [m for m in mkt_data
-                              if "pimpri" in json.dumps(m).lower()],
-                   "sample": mkt_data[:3],
-                   "err": None if r.ok else r.text[:300]})
-t = next((m for m in mkt_data if "pimpri" in json.dumps(m).lower()), None)
-
-# --- 4+5. prices & quantities, full year --------------------------------
-pbody = {"commodity_id": onion["commodity_id"], "state_id": mh["census_state_id"],
-         "district_id": [pune["census_district_id"]], "market_id": [t["market_id"]],
-         "from_date": "2024-01-01", "to_date": "2024-12-31"}
-report("request_body", redact(pbody))
-
-r = requests.post(f"{BASE}/agmarknet/prices", headers=H, json=pbody, timeout=180)
-data = (r.json().get("output", {}).get("data", []) if r.ok else [])
-report("prices_year", {
-    "status": r.status_code, "time_s": timed(r), "records": len(data),
-    "first": data[0] if data else None, "last": data[-1] if data else None,
-    "fields": sorted(data[0].keys()) if data else None,
-    "rate_headers": {k: v for k, v in r.headers.items()
-                     if any(w in k.lower() for w in ("rate", "limit", "retry", "quota"))},
-    "err": None if r.ok else r.text[:300]})
-
-r = requests.post(f"{BASE}/agmarknet/quantities", headers=H, json=pbody, timeout=180)
-qdata = (r.json().get("output", {}).get("data", []) if r.ok else [])
-report("quantities_year", {
-    "status": r.status_code, "time_s": timed(r), "records": len(qdata),
-    "first": qdata[0] if qdata else None, "last": qdata[-1] if qdata else None,
-    "fields": sorted(qdata[0].keys()) if qdata else None,
-    "err": None if r.ok else r.text[:300]})
-
-# --- 6. anonymous comparison -------------------------------------------
-try:
-    r = requests.get(f"{ANON}/prices", timeout=120, params={
-        "commodity": "Onion", "state": "Maharashtra", "district": "Pune",
-        "market": "Pune(Pimpri) Apmc",
-        "start_date": "2024-01-01", "end_date": "2024-12-31"})
-    anon = r.json() if r.ok else {}
-    recs = anon if isinstance(anon, list) else anon.get("data", anon)
-    report("anonymous_prices", {
-        "status": r.status_code, "time_s": timed(r),
-        "records": len(recs) if isinstance(recs, list) else "?",
-        "sample": redact(recs[:2] if isinstance(recs, list) else recs)[:500]})
-except Exception as e:
-    report("anonymous_prices", {"error": str(e)})
-
-with open("ceda_api_diag_result.json", "w", encoding="utf-8") as f:
-    f.write(redact(RESULT))
-print("saved -> ceda_api_diag_result.json")
-
+if __name__ == "__main__":
+    sys.exit(main())

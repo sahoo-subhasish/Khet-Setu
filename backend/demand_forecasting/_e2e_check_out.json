@@ -1,0 +1,40 @@
+{
+  "commodity_id": 23,
+  "state_id": 27,
+  "district_id": 521,
+  "market_id": 2494,
+  "records": 298,
+  "anomalies": 0,
+  "first": {
+    "arrival_date": "2024-01-10",
+    "state": "Maharashtra",
+    "district": "Pune",
+    "market": "Pune Pimpri",
+    "commodity": "Onion",
+    "variety": "Standard",
+    "grade": "FAQ",
+    "min_price": "1400.0",
+    "modal_price": "1500.0",
+    "max_price": "1600.0",
+    "arrival_quantity": "1.0",
+    "price_unit": "Rs/Quintal",
+    "quantity_unit": "Tonnes",
+    "source": "Agmarknet-CEDA",
+    "modal_price_type": "reported",
+    "retrieved_at": "2026-08-31T13:57:29.190142+00:00",
+    "raw_state": "Maharashtra",
+    "raw_district": "Pune",
+    "raw_market": "Pune(Pimpri)",
+    "raw_commodity": "Onion",
+    "raw_variety": "None",
+    "raw_metadata": "{'raw_keys': ['date', 'commodity_id', 'census_state_id', 'census_district_id', 'market_id', 'min_price', 'max_price', 'modal_price', 'state_name', 'district_name', 'commodity_name', 'market_name', 'arrival_quantity']}"
+  },
+  "distinct_markets": [
+    null
+  ],
+  "distinct_commodities": [
+    null
+  ],
+  "date_min": "",
+  "date_max": ""
+}

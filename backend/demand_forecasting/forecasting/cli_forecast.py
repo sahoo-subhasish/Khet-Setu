@@ -8,7 +8,11 @@ Adds four commands to the existing collector CLI (wired in data_collector/cli.py
 """
 
 import logging
+import os
+
 import pandas as pd
+import pyarrow as pa
+import pyarrow.dataset as pa_ds
 
 from .series import SeriesKey, SeriesConfig
 from .dataset import build_dataset, GapConfig, daily_vs_weekly_summary, format_sparsity_report
@@ -69,9 +73,101 @@ def cmd_forecast_build(args):
         print(feats[cols].tail(args.show).to_string(index=False))
 
 
+def _compatible_string_type(t: pa.DataType) -> bool:
+    """True for string / large_string / dictionary<values=string-like>."""
+    if t in (pa.string(), pa.large_string()):
+        return True
+    if pa.types.is_dictionary(t):
+        return _compatible_string_type(t.value_type)
+    return False
+
+
+def _promoted_field(name: str, types: list) -> pa.Field:
+    """Chooses the unified Arrow type for one column across fragments.
+
+    Compatible string encodings (string, large_string, dictionary<string>)
+    are promoted to large_string; a null-typed (all-null) column adopts the
+    first concrete type seen. Genuinely incompatible logical types raise
+    ArrowTypeError instead of being silently coerced.
+    """
+    concrete = [t for t in types if not pa.types.is_null(t)]
+    if not concrete:
+        return pa.field(name, pa.null())
+    first = concrete[0]
+    if all(t == first for t in concrete):
+        return pa.field(name, first)
+    if all(_compatible_string_type(t) for t in concrete):
+        return pa.field(name, pa.large_string())
+    if all(pa.types.is_timestamp(t) and t.tz for t in concrete):
+        # Same logical instants, different tz metadata -> normalize to UTC.
+        return pa.field(name, pa.timestamp(concrete[0].unit, tz="UTC"))
+    raise pa.lib.ArrowTypeError(
+        f"Parquet fragments have incompatible types for column {name!r}: "
+        f"{[str(t) for t in sorted({str(t) for t in concrete})]}. "
+        "Refusing to coerce logically different types.")
+
+
+def _unified_schema(schema_list: list) -> pa.Schema:
+    """Merges fragment schemas, one field at a time (order-stable)."""
+    seen: "dict[str, list]" = {}
+    order: "list[str]" = []
+    for schema in schema_list:
+        for field in schema:
+            if field.name not in seen:
+                seen[field.name] = []
+                order.append(field.name)
+            if not any(t == field.type for t in seen[field.name]):
+                seen[field.name].append(field.type)
+    return pa.schema([_promoted_field(n, seen[n]) for n in order])
+
+
+def _align_table(tbl: pa.Table, schema: pa.Schema) -> pa.Table:
+    """Casts one fragment table to the unified schema (values preserved)."""
+    arrays = []
+    for field in schema:
+        if field.name in tbl.column_names:
+            col = tbl.column(field.name)
+            if col.type != field.type:
+                col = col.cast(field.type)
+            arrays.append(col.combine_chunks())
+        else:
+            arrays.append(pa.array([None] * tbl.num_rows, type=field.type))
+    return pa.Table.from_arrays(arrays, schema=schema)
+
+
+def _load_feature_dataset(path: str) -> pd.DataFrame:
+    """Loads a feature-dataset Parquet file OR a multi-file dataset directory.
+
+    Plain ``pd.read_parquet`` fails on directory datasets whose fragments
+    store compatible string columns with different physical encodings
+    (large_string vs dictionary<string>) -- e.g. a hive-partitioned tree
+    where a partition key is also present in-file. This loader:
+
+      * reads directories as a flat PyArrow dataset (partitioning disabled,
+        since partition keys such as ``commodity`` are already stored
+        in-file; the stored logical values are never changed),
+      * promotes only compatible string encodings to a common type,
+      * raises ArrowTypeError for genuinely incompatible logical types,
+      * falls back to ``pd.read_parquet`` for single files.
+    """
+    if os.path.isfile(path):
+        return pd.read_parquet(path)
+    dataset = pa_ds.dataset(path, format="parquet", partitioning=None)
+    schema = _unified_schema(
+        [frag.physical_schema for frag in dataset.get_fragments()])
+    tables = [
+        _align_table(frag.to_table(), schema)
+        for frag in dataset.get_fragments()
+    ]
+    if not tables:
+        return pd.DataFrame()
+    table = pa.concat_tables(tables)
+    return table.to_pandas()
+
+
 def cmd_forecast_inspect(args):
-    """Inspect a saved feature dataset parquet."""
-    df = pd.read_parquet(args.path)
+    """Inspect a saved feature dataset parquet (file or dataset directory)."""
+    df = _load_feature_dataset(args.path)
     print(f"\n--- Feature Dataset: {args.path} ---")
     print(f"Rows: {len(df)}  Cols: {len(df.columns)}")
     print("Columns:", list(df.columns))
@@ -164,6 +260,73 @@ def cmd_forecast_benchmarks(args):
 
 
 
+def cmd_forecast_train(args):
+    """Train the per-horizon LightGBM model and compare against baselines."""
+    setup_logging(args.verbose)
+    from .model_gbt import GBTConfig, train_gbt, save_model
+    args.horizons = str(args.horizon)  # _make_config expects the CSV form
+    cfg = _make_config(args)
+    gap_cfg = GapConfig(short_gap_max=args.short_gap_max, method=args.gap_method)
+    base = build_dataset(cfg, db_path=args.db, gap_cfg=gap_cfg)
+    feats = add_features(base, horizons=[args.horizon],
+                         include_arrivals=not args.no_arrivals)
+    horizon = args.horizon
+    artifact, metrics = train_gbt(
+        feats, horizon=horizon, series_label=cfg.key.label(),
+        train_frac=args.train_frac, val_frac=args.val_frac,
+        config=GBTConfig(seed=args.seed),
+    )
+    print(f"\n--- GBT Training: {cfg.key.label()} ---")
+    print(f"Target: {cfg.target}  |  horizon: {horizon}d  |  "
+          f"model: LightGBM (seed={artifact.config.seed})")
+    print(f"Split sizes: {artifact.split_sizes}")
+    imp = artifact.imputation
+    print(f"Imputed rows (target filled, not observed): "
+          f"train={imp.train_imputed}/{imp.train_rows} "
+          f"val={imp.validation_imputed}/{imp.validation_rows} "
+          f"test={imp.test_imputed}/{imp.test_rows}")
+    print(f"Strictly-observed future targets in test: "
+          f"{imp.test_strict_observed}")
+    print(f"Features ({len(artifact.feature_names)}): "
+          f"{artifact.feature_names}")
+    print(f"Params: {artifact.config.lgb_params()}")
+    print(f"Training time: {artifact.train_time_sec:.2f}s")
+    print(f"Top importance: {dict(list(artifact.feature_importance.items())[:8])}")
+    rows = [{"model": name, **m} for name, m in metrics["models"].items()]
+    print(f"\nTest rows evaluated: {metrics['n_eval']} "
+          f"(strictly observed: {metrics['n_strict_observed']})")
+    print(pd.DataFrame(rows).to_string(index=False))
+    print("\nStrictly-observed-only evaluation:")
+    print(pd.DataFrame(
+        [{"model": name, **m} for name, m in
+         metrics["models_strict_observed"].items()]).to_string(index=False))
+    if args.output:
+        save_model(artifact, args.output)
+        print(f"\nSaved model: {args.output}")
+
+
+def cmd_forecast_predict(args):
+    """Load a saved GBT model and predict the next horizon value."""
+    setup_logging(args.verbose)
+    from .model_gbt import load_model
+    artifact = load_model(args.model)
+    args.horizons = str(artifact.horizon)  # _make_config expects the CSV form
+    cfg = _make_config(args)
+    gap_cfg = GapConfig(short_gap_max=args.short_gap_max, method=args.gap_method)
+    base = build_dataset(cfg, db_path=args.db, gap_cfg=gap_cfg)
+    feats = add_features(base, horizons=[artifact.horizon],
+                         include_arrivals=not args.no_arrivals)
+    last_date = feats["date"].iloc[-1]
+    pred = artifact.predict_matrix(feats.iloc[[-1]])[0]
+    print(f"\n--- GBT Prediction: {cfg.key.label()} ---")
+    print(f"Model:      {args.model} (horizon {artifact.horizon}d, "
+          f"trained on {artifact.series_label})")
+    print(f"Last date:  {pd.Timestamp(last_date).date()}")
+    print(f"Forecast:   {artifact.horizon}d ahead "
+          f"-> {pd.Timestamp(last_date).date() + pd.Timedelta(days=artifact.horizon)}")
+    print(f"Predicted {cfg.target}: {pred:.2f}")
+
+
 def register_forecast_commands(subparsers):
     """Attach forecast-* subcommands to the existing collector CLI parser."""
     p_build = subparsers.add_parser(
@@ -191,6 +354,40 @@ def register_forecast_commands(subparsers):
     p_ins.add_argument("path", type=str, help="Parquet path")
     p_ins.add_argument("--limit", type=int, default=10)
     p_ins.add_argument("--verbose", "-v", action="store_true")
+
+    p_train = subparsers.add_parser(
+        "forecast-train",
+        help="Train the LightGBM forecaster for one series/horizon and "
+             "compare against baselines")
+    _add_series_args(p_train)
+    p_train.add_argument("--target", type=str, default="modal_price",
+                         choices=["modal_price", "arrival_quantity"])
+    p_train.add_argument("--horizon", type=int, default=7,
+                         help="Forecast horizon in days (direct model)")
+    p_train.add_argument("--train-frac", type=float, default=0.7)
+    p_train.add_argument("--val-frac", type=float, default=0.15)
+    p_train.add_argument("--seed", type=int, default=42)
+    p_train.add_argument("--short-gap-max", type=int, default=7)
+    p_train.add_argument("--gap-method", type=str, default="ffill",
+                         choices=["ffill", "none"])
+    p_train.add_argument("--no-arrivals", action="store_true")
+    p_train.add_argument("--output", "-o", type=str, default=None,
+                         help="Save trained model to this path (joblib)")
+    p_train.add_argument("--verbose", "-v", action="store_true")
+
+    p_pred = subparsers.add_parser(
+        "forecast-predict",
+        help="Predict the next value using a saved GBT model")
+    _add_series_args(p_pred)
+    p_pred.add_argument("--model", type=str, required=True,
+                        help="Path to a saved model from forecast-train")
+    p_pred.add_argument("--target", type=str, default="modal_price",
+                        choices=["modal_price", "arrival_quantity"])
+    p_pred.add_argument("--short-gap-max", type=int, default=7)
+    p_pred.add_argument("--gap-method", type=str, default="ffill",
+                        choices=["ffill", "none"])
+    p_pred.add_argument("--no-arrivals", action="store_true")
+    p_pred.add_argument("--verbose", "-v", action="store_true")
 
     p_base = subparsers.add_parser(
         "forecast-baseline", help="Baseline evaluation for one series")

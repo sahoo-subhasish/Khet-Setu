@@ -1,3 +1,26 @@
 {
- "catalog": {}
+  "status": "ok",
+  "base_url": "https://api.ceda.ashoka.edu.in/v1",
+  "query": {
+    "commodity": "Onion",
+    "state": "Maharashtra",
+    "district": "Pune",
+    "market": "Pune(Pimpri)",
+    "start_date": "2024-01-01",
+    "end_date": "2024-12-31"
+  },
+  "resolved_ids": {
+    "commodity_id": 23,
+    "state_id": 27,
+    "district_id": 521,
+    "market_id": 2494
+  },
+  "price_records": 288,
+  "quantity_records": 237,
+  "total_records": 298,
+  "anomalies": 0,
+  "expected_baseline": {
+    "price_records": "~288",
+    "quantity_records": "~237"
+  }
 }

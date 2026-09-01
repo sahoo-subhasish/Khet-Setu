@@ -355,6 +355,8 @@ def main():
             "forecast-baseline": fc.cmd_forecast_baseline,
             "forecast-benchmarks": fc.cmd_forecast_benchmarks,
             "forecast-sparsity": fc.cmd_forecast_sparsity,
+            "forecast-train": fc.cmd_forecast_train,
+            "forecast-predict": fc.cmd_forecast_predict,
         }[args.command]
         handler(args)
     else:

@@ -210,6 +210,7 @@ class TestCedaPriceQuantityJoin(unittest.TestCase):
         """A quantity row with no matching price row still yields a
         quantity-only record (prices stay None) -- arrivals are not dropped."""
         orphan_qty = dict(CEDA_QTY_ROW)
+        orphan_qty["market_id"] = 9999  # distinct market -> genuine orphan
         orphan_qty["market_name"] = "Sangli(Phale, Bhajipura Market)"
         # One quantity matches the Vai price row; one is an orphan.
         records, _ = self._fetch([CEDA_PRICE_ROW], [CEDA_QTY_ROW, orphan_qty])

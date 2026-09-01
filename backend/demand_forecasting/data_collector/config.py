@@ -2,9 +2,7 @@
 Configuration settings for the Mandi Data Collector.
 
 SECURITY: Credentials (e.g. the Data.gov.in API key) are read exclusively from
-the environment. Never hardcode secrets in this file -- the previously
-hardcoded key was exposed in source control and MUST be treated as
-compromised and revoked. See `.env.example` for the expected variables.
+the environment. See `.env.example` for the expected variables.
 """
 
 import os
@@ -25,6 +23,16 @@ class Config:
     DATA_GOV_RESOURCE_ID: str = "9ef84268-d588-465a-a308-a864a43d0070"
 
     CEDA_BASE_URL: str = "https://agmarknet.ceda.ashoka.edu.in/api"
+    # Official authenticated CEDA API. Credential is read ONLY from the
+    # CEDA_API_KEY environment variable (never hardcoded / never logged).
+    CEDA_API_BASE_URL: str = "https://api.ceda.ashoka.edu.in/v1"
+    # Chunking for CEDA date ranges. The authenticated API accepts a full
+    # calendar year per request (verified), so the default is a full year
+    # (366 days inclusive) -- no artificial 30-day splitting.
+    CEDA_CHUNK_DAYS: int = 366
+    # CEDA enforces 40 requests/hour (verified). When RateLimit-Remaining is
+    # low we sleep up to RateLimit-Reset (capped at this) instead of hammering.
+    CEDA_MAX_RATE_WAIT: float = 120.0
     AGMARKNET_OFFICIAL_URL: str = "https://api.agmarknet.gov.in/v1"
 
     # Networking & Request Policies

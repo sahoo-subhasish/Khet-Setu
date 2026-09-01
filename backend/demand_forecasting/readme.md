@@ -11,7 +11,6 @@ A high-performance Python data collection system for retrieving daily minimum, m
     and latest-day queries in `client_datagov.py`; ~81.4M rows).
   - `9ef84268-d588-465a-a308-a864a43d0070` — legacy "live today" feed (used as a supplement).
 - **Authentication:** API key via the `DATA_GOV_API_KEY` environment variable (see `.env.example`).
-  **The key previously hardcoded in `config.py` is compromised — revoke it**.
 - **Verified coverage in our database:** `2026-01-01 → 2026-08-29` (17,589 records). The resource
   is still being updated (2026 dates seen on every collection run).
 - **Actual response fields (documented OGD keys the parser accepts):** `Arrival_Date`, `State`,

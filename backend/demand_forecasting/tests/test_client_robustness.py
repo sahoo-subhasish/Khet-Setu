@@ -140,7 +140,31 @@ class TestDataGovClientFailureModes(unittest.TestCase):
 class TestCedaClientFailureModes(unittest.TestCase):
 
     def setUp(self):
-        self.client = CedaAgmarknetClient(fast_config())
+        # Fake placeholder credential (never a real key).
+        self.client = CedaAgmarknetClient(fast_config(), api_key="test-key")
+
+    @patch(f"{LOG_NAME_CEDA}.time.sleep")
+    def test_missing_api_key_raises_informative_error(self, mock_sleep):
+        client = CedaAgmarknetClient(fast_config(), api_key="")
+        with self.assertRaises(RuntimeError) as ctx:
+            client._post_with_retry("prices", {})
+        self.assertIn("CEDA_API_KEY", str(ctx.exception))
+
+    @patch(f"{LOG_NAME_CEDA}.time.sleep")
+    @patch.object(requests.Session, "post")
+    def test_401_raises_clear_key_error(self, mock_post, mock_sleep):
+        mock_post.side_effect = [_json_response({}, status_code=401)]
+        with self.assertRaises(RuntimeError) as ctx:
+            self.client._post_with_retry("prices", {})
+        self.assertIn("CEDA_API_KEY", str(ctx.exception))
+
+    @patch(f"{LOG_NAME_CEDA}.time.sleep")
+    @patch.object(requests.Session, "post")
+    def test_403_raises_clear_key_error(self, mock_post, mock_sleep):
+        mock_post.side_effect = [_json_response({}, status_code=403)]
+        with self.assertRaises(RuntimeError) as ctx:
+            self.client._post_with_retry("prices", {})
+        self.assertIn("credential", str(ctx.exception))
 
     @patch(f"{LOG_NAME_CEDA}.time.sleep")
     @patch.object(requests.Session, "post")
