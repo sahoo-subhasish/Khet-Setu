@@ -58,10 +58,13 @@ function createForecastController({ runForecast } = {}) {
       // current freshness metadata and warnings pass through untouched.
       return res.status(200).json(result);
     } catch (err) {
-      if (err instanceof ForecastServiceError) {
-        return res.status(err.statusCode).json({
+      if (err instanceof ForecastServiceError || (err && (err.statusCode || err.code))) {
+        const statusCode = err.statusCode
+          || { NO_DATA: 404, MODEL_NOT_AVAILABLE: 404, SERIES_MISMATCH: 409 }[err.code]
+          || 503;
+        return res.status(statusCode).json({
           success: false,
-          error: { code: err.code, message: err.message },
+          error: { code: err.code || 'PYTHON_FAILURE', message: err.message },
         });
       }
       return next(err);

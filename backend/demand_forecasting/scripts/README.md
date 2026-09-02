@@ -15,6 +15,11 @@ These are MANUAL diagnostic tools, not automated tests. They are kept out of
 | `probe_agmarknet_report.py` | Probes the official AGMARKNET `/daily-price-arrival/report` API (captcha-gated). | YES (official API) |
 | `investigate_db.py` | Local DuckDB-only analysis: per-source coverage, arrival quantity, modal provenance. | NO |
 | `check_filters.py` | Local DuckDB-only analysis of which commodity/state filters were used historically. | NO |
+| `check_migration.py` | Verifies DuckDB schema/migration state. | NO |
+| `current_state.py` | Prints the current DB/data/model state summary. | NO |
+| `rebuild_parquet.py` | Rebuilds the Parquet export from the DuckDB store. | NO |
+| `scan_secrets.py` | Scans the working tree / git index for tracked secrets or data files. | NO |
+| `verify_incremental.py` | Verifies incremental storage/export idempotency. | NO |
 
 Notes:
 - `probe_fields.py` and `live_check.py` require `DATA_GOV_API_KEY` to be set in

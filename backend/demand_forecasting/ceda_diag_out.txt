@@ -1,5 +1,0 @@
-SPEC_URL: None
-CATALOG_PATHS: []
-CATALOG: {}
-RESOLVED_IDS: {}
-!! could not resolve ids from catalog; inspect ceda_api_diag_result.json

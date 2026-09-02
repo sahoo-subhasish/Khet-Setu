@@ -1,1 +1,0 @@
-Market Demand Pressure is an ESTIMATED PROXY target derived from CEDA modal prices and arrival quantities. Arrivals are SUPPLY, not demand; no traded-quantity/offtake observation exists. Do not treat DPI as a measured demand series. (variant=ratio, defined on 1093/1760 days)

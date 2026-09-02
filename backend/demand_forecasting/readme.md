@@ -25,22 +25,30 @@ A high-performance Python data collection system for retrieving daily minimum, m
   (verified working against the historical resource). Filter values must match the source
   spelling exactly.
 
-### 2. Ashoka CEDA Agmarknet Archive (`agmarknet.ceda.ashoka.edu.in/api`) — SECONDARY / HISTORICAL / arrivals source
+### 2. Ashoka CEDA API (`https://api.ceda.ashoka.edu.in/v1`) — SECONDARY / HISTORICAL / arrivals source
 
-- **Endpoints used** (`POST`, no auth):
-  - `/states`, `/commodities` — catalog lookups (`census_state_id`, `commodity_id`).
-  - `/prices` — daily wholesale prices.
-  - `/quantities` — daily arrival quantities (separate endpoint).
+- **Authentication (required):** the official CEDA API rejects unauthenticated requests. Every call
+  must carry the **`CEDA_API_KEY` environment variable** as a Bearer credential
+  (`Authorization: Bearer <CEDA_API_KEY>`). The key is read **only** from the environment — never
+  from config files or source code — and is never logged. Missing/invalid keys raise a clear
+  `CedaApiKeyError` (see `client_ceda.py`).
+- **Endpoints used** (`POST`):
+  - `/commodities`, `/geographies` — catalog lookups (`commodity_id`, `state_id`, `district_id`,
+    `market_id`).
+  - `/agmarknet/markets` — market ID/name resolution within a state (no district filter needed).
+  - `/agmarknet/prices` — daily wholesale prices.
+  - `/agmarknet/quantities` — daily arrival quantities (separate endpoint).
 - **Actual response fields (verified):**
-  - `/prices`: `t` (date), `cmdty`, `market_id`, `market_name`, `state_id`, `state_name`,
+  - `/agmarknet/prices`: `t` (date), `cmdty`, `market_id`, `market_name`, `state_id`, `state_name`,
     `district_id`, `district_name`, `variety`, `p_min`, `p_modal`, `p_max`. **No `grade`.**
     `data_type` is ignored by the server (min/max return identical full rows).
-  - `/quantities`: `t`, `cmdty`, `state_id`, `state`/`state_name`, `market_id`,
+  - `/agmarknet/quantities`: `t`, `cmdty`, `state_id`, `state`/`state_name`, `market_id`,
     `market_name`, `district_id`, `district_name`, `qty`. **No `variety`, no `grade`, no unit.**
 - **Coverage (verified):** data exists **at least 2020-12-11 → 2025-10-30**. The archive
   **stops around 30 October 2025** — Nov/Dec 2025 and all of 2026 return empty payloads.
-- **Rate limiting:** aggressive (persistent `429`s with multi-minute dwell times). The client
-  honors `Retry-After` and backs off; plan large backfills with pacing.
+- **Rate limiting:** 40 requests/hour per key (plus aggressive `429`s with multi-minute dwell
+  times on the data endpoints). The client honors `Retry-After` and backs off; plan large
+  backfills with pacing.
 
 ### Recommended source strategy (with evidence)
 
