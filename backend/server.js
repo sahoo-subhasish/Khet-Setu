@@ -34,6 +34,7 @@ app.use('/api/health', require('./routes/healthRoutes'));
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/profile', require('./routes/profileRoutes'));
 app.use('/api/upload', require('./routes/uploadRoutes'));
+app.use('/api/forecast', require('./routes/forecastRoutes').router);
 
 // Catch-all for non-API GET requests on backend port (helps direct users to React port 5173)
 app.get('*', (req, res, next) => {
