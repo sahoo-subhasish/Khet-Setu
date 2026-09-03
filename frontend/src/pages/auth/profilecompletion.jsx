@@ -755,12 +755,16 @@ export default function ProfileCompletion({
           <button
             type="button"
             onClick={() => {
-              setCurrentStep(1);
-              navigate('/');
+              if (selectedRole === 'farmer' || selectedRole === 'fpo') {
+                navigate('/farmer/profile');
+              } else {
+                navigate('/');
+              }
             }}
-            className="w-full py-3.5 px-6 rounded-xl bg-[#2e7d32] hover:bg-[#256628] text-white font-bold text-base shadow-lg shadow-emerald-900/20 transition-all cursor-pointer"
+            className="w-full py-3.5 px-6 rounded-xl bg-[#2e7d32] hover:bg-[#256628] text-white font-bold text-base shadow-lg shadow-emerald-900/20 transition-all cursor-pointer flex items-center justify-center gap-2"
           >
-            {lang === 'hi' ? 'डैशबोर्ड पर जाएं / Go to Dashboard' : 'Proceed to Dashboard'}
+            <span>{lang === 'hi' ? 'डैशबोर्ड पर जाएं / Go to Dashboard' : 'Proceed to Dashboard'}</span>
+            <ArrowRight className="w-5 h-5" />
           </button>
         </main>
       )}

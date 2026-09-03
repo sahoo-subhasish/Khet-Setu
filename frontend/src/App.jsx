@@ -2,6 +2,11 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import LoginPage from './pages/auth/login';
 import ProfileCompletion from './pages/auth/profilecompletion';
+import FarmerLayout from './pages/Farmer/FarmerLayout';
+import FarmerProfile from './pages/Farmer/FarmerProfile';
+import MyCrops from './pages/Farmer/MyCrops';
+import DemandForecast from './pages/Farmer/DemandForecast';
+import OrderStatus from './pages/Farmer/OrderStatus';
 
 function App() {
   // Callback when profile is completed and submitted
@@ -27,6 +32,19 @@ function App() {
             path="/role-selection" 
             element={<ProfileCompletion onProfileSubmit={handleProfileSubmit} accountName="KhetSetu" />} 
           />
+
+          {/* Farmer & FPO Dashboard Routes with Sidebar Navigation */}
+          <Route path="/farmer" element={<FarmerLayout />}>
+            <Route index element={<Navigate to="/farmer/profile" replace />} />
+            <Route path="profile" element={<FarmerProfile />} />
+            <Route path="my-crops" element={<MyCrops />} />
+            <Route path="demand-forecast" element={<DemandForecast />} />
+            <Route path="orders" element={<OrderStatus />} />
+          </Route>
+
+          {/* Alias for FPO to direct to the same unified agricultural portal */}
+          <Route path="/fpo" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/fpo/*" element={<Navigate to="/farmer/profile" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />
