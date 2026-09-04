@@ -158,7 +158,7 @@ const DATA_30_DAYS = [
   { dateEn: '02 Sep', dateHi: '02 सित', wheat: 7.0, soybean: 0.0, mustard: 2.0, rice: 1.5, chana: 0.0, totalQtl: 10.5, revenue: 34350 }
 ];
 
-export default function SoldProductsChart({ lang = 'en', t = {} }) {
+export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {} }) {
   // Timeframe state: '7d' for Last 7 Days, '30d' for Last 30 Days
   const [timeframe, setTimeframe] = useState('7d');
   // Metric state: 'volume' (Quintals) or 'revenue' (₹)
@@ -166,6 +166,24 @@ export default function SoldProductsChart({ lang = 'en', t = {} }) {
 
   const chartLang = t.salesChart || {};
   const isHindi = lang === 'hi';
+
+  if (totalOrders === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 sm:p-12 shadow-xs text-center animate-in fade-in duration-200">
+        <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center mx-auto mb-3.5 shadow-2xs">
+          <BarChart3 className="w-7 h-7" />
+        </div>
+        <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+          {isHindi ? 'अभी तक कोई बिक्री या ऑर्डर इतिहास नहीं' : 'No Sales or Order History Yet'}
+        </h3>
+        <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto mt-1.5 font-medium leading-relaxed">
+          {isHindi
+            ? 'जब खरीदार आपकी फसल की खरीदारी करेंगे और ऑर्डर पूरा होगा, तब आपकी दैनिक और मासिक उत्पाद बिक्री विश्लेषण यहाँ स्वचालित रूप से दिखाई देगी।'
+            : 'When buyers purchase your listed crops and orders are fulfilled, your real-time daily sales volume and revenue analytics will automatically appear here.'}
+        </p>
+      </div>
+    );
+  }
 
   // Active dataset based on timeframe
   const activeRawData = timeframe === '7d' ? DATA_7_DAYS : DATA_30_DAYS;

@@ -111,62 +111,26 @@ const autoAssignNearestHub = async (address) => {
   }
 };
 
-// Helper to auto-assign a newly created Hub to unassigned Farmers/FPOs within 500km radius
+// Helper to auto-assign / re-assign Farmers and FPOs to their nearest active Hub
 const autoAssignHubToUnassignedUsers = async (hub) => {
   try {
     if (!hub || hub.status !== 'active') return;
 
-    const hubCoords = hub.address?.location?.coordinates;
-    const hubPincode = hub.address?.pincode;
-    const hubDistrict = hub.address?.district;
-
-    const unassignedFilter = {
-      $or: [{ assignedHub: null }, { assignedHub: { $exists: false } }],
-    };
-
-    const farmers = await Farmer.find(unassignedFilter);
-    const fpos = await Fpo.find(unassignedFilter);
+    // Fetch all farmers and FPOs
+    const farmers = await Farmer.find({});
+    const fpos = await Fpo.find({});
     const allUsers = [...farmers, ...fpos];
 
     for (const entity of allUsers) {
-      let isWithin500km = false;
+      if (!entity.address) continue;
 
-      if (
-        hubCoords &&
-        entity.address?.location?.coordinates &&
-        Array.isArray(entity.address.location.coordinates) &&
-        entity.address.location.coordinates.length === 2
-      ) {
-        const [hLng, hLat] = hubCoords;
-        const [uLng, uLat] = entity.address.location.coordinates;
+      // Re-evaluate the closest active Hub for this entity's address
+      const nearestHubId = await autoAssignNearestHub(entity.address);
 
-        // Haversine formula distance calculation in km
-        const R = 6371;
-        const dLat = ((uLat - hLat) * Math.PI) / 180;
-        const dLng = ((uLng - hLng) * Math.PI) / 180;
-        const a =
-          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-          Math.cos((hLat * Math.PI) / 180) *
-            Math.cos((uLat * Math.PI) / 180) *
-            Math.sin(dLng / 2) *
-            Math.sin(dLng / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        const distanceKm = R * c;
-
-        if (distanceKm <= 500) {
-          isWithin500km = true;
-        }
-      } else if (
-        (hubPincode && entity.address?.pincode === hubPincode) ||
-        (hubDistrict && entity.address?.district && hubDistrict.toLowerCase() === entity.address.district.toLowerCase())
-      ) {
-        isWithin500km = true;
-      }
-
-      if (isWithin500km) {
-        entity.assignedHub = hub._id;
+      if (nearestHubId && String(entity.assignedHub) !== String(nearestHubId)) {
+        entity.assignedHub = nearestHubId;
         await entity.save();
-        console.log(`📌 Auto-assigned new Hub "${hub.hubName}" to unassigned user ID: ${entity._id}`);
+        console.log(`📌 Re-assigned nearest Hub (ID: ${nearestHubId}) to user ID: ${entity._id}`);
       }
     }
   } catch (err) {
@@ -186,11 +150,10 @@ const createFarmerProfile = async (req, res, next) => {
     }
 
     const cleanAddress = sanitizeAddress(address);
-    let finalAssignedHub = sanitizeObjectId(assignedHub);
-
-    // Auto-assign nearest active Hub within 500km if not explicitly assigned
-    if (!finalAssignedHub && cleanAddress) {
-      finalAssignedHub = await autoAssignNearestHub(cleanAddress);
+    // Always compute and assign the nearest active Hub for the farmer's location, even if an older hub exists
+    let finalAssignedHub = cleanAddress ? await autoAssignNearestHub(cleanAddress) : undefined;
+    if (!finalAssignedHub) {
+      finalAssignedHub = sanitizeObjectId(assignedHub);
     }
 
     const profileData = {
@@ -242,11 +205,10 @@ const createFpoProfile = async (req, res, next) => {
     }
 
     const cleanAddress = sanitizeAddress(address);
-    let finalAssignedHub = sanitizeObjectId(assignedHub);
-
-    // Auto-assign nearest active Hub within 500km if not explicitly assigned
-    if (!finalAssignedHub && cleanAddress) {
-      finalAssignedHub = await autoAssignNearestHub(cleanAddress);
+    // Always compute and assign the nearest active Hub for the FPO's location, even if an older hub exists
+    let finalAssignedHub = cleanAddress ? await autoAssignNearestHub(cleanAddress) : undefined;
+    if (!finalAssignedHub) {
+      finalAssignedHub = sanitizeObjectId(assignedHub);
     }
 
     const profileData = {

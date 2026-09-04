@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { 
   Package, 
@@ -8,6 +8,7 @@ import {
 import IndianRupee from '../../components/icons/IndianRupee';
 import { farmerTranslations } from '../../utils/farmerTranslations';
 import SoldProductsChart from '../../components/farmer/SoldProductsChart';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function FarmerProfile() {
   const context = useOutletContext() || {};
@@ -15,23 +16,99 @@ export default function FarmerProfile() {
   const t = context.t || farmerTranslations[lang] || farmerTranslations.en;
   const navigate = useNavigate();
   
-  // Dynamic stats state
-  const [stats] = useState({
-    totalProducts: 8,
-    activeListingsText: 'Active listings',
-    totalOrders: 24,
-    allTimeOrdersText: 'All time orders',
-    revenue: '₹1,28,400',
-    revenueGrowth: 'Total earnings',
-    averageRating: 4.7,
-    ratingReviewsText: 'From 18 reviews'
+  // Live crops state re-hydrated from localStorage
+  const [liveCrops, setLiveCrops] = useState(() => {
+    try {
+      const saved = localStorage.getItem('khetsetu_farmer_crops');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      console.warn('Failed to load crops from localStorage:', e);
+    }
+    return [];
   });
+
+  // User profile session info
+  const [profileData, setProfileData] = useState(() => {
+    try {
+      const raw = localStorage.getItem('khetsetu_user_profile');
+      if (raw) return JSON.parse(raw);
+    } catch (e) {
+      console.warn(e);
+    }
+    return null;
+  });
+
+  // Backend Dynamic Stats State
+  const [serverStats, setServerStats] = useState(null);
+
+  // Fetch real-time stats from backend API + sync profile
+  useEffect(() => {
+    const loadProfileAndStats = async () => {
+      try {
+        // 1. Fetch live stats from /api/crops/stats
+        const statsRes = await apiFetch('/api/crops/stats');
+        if (statsRes.ok) {
+          const statsJson = await statsRes.json();
+          if (statsJson.success && statsJson.stats) {
+            setServerStats(statsJson.stats);
+          }
+        }
+      } catch (err) {
+        console.warn('Backend stats fetch fallback:', err.message);
+      }
+
+      try {
+        // 2. Fetch full profile from /api/profile/me
+        const profRes = await apiFetch('/api/profile/me');
+        if (profRes.ok) {
+          const profJson = await profRes.json();
+          if (profJson.roleProfile || profJson.user) {
+            setProfileData((prev) => ({
+              ...prev,
+              user: profJson.user,
+              profileData: profJson.roleProfile || prev?.profileData,
+            }));
+          }
+        }
+      } catch (err) {
+        console.warn('Backend profile fetch fallback:', err.message);
+      }
+
+      try {
+        const saved = localStorage.getItem('khetsetu_farmer_crops');
+        if (saved) {
+          setLiveCrops(JSON.parse(saved));
+        }
+      } catch (e) {
+        console.warn(e);
+      }
+    };
+
+    loadProfileAndStats();
+  }, []);
+
+  const farmName =
+    profileData?.profileData?.farmName ||
+    profileData?.profileData?.fpoName ||
+    profileData?.profileData?.fullName ||
+    profileData?.user?.name ||
+    '';
+
+  // Dynamic real-time calculations (Backend API primary, localStorage fallback)
+  const totalProducts = serverStats?.totalProducts ?? liveCrops.length;
+
+  const formattedRevenue = serverStats?.formattedRevenue || '₹0';
+
+  const totalOrders = serverStats?.totalOrders ?? (profileData?.totalOrders || 0);
+
+  const averageRating = serverStats?.averageRating || profileData?.rating || 0;
+  const reviewCount = serverStats?.reviewCount || profileData?.reviewCount || 0;
 
   // Translations / strings mapped cleanly
   const content = {
     en: {
       heading: 'Your Profile',
-      subtitle: "Welcome back! Here's what's happening with your farm.",
+      subtitle: farmName ? `Welcome back, ${farmName}! Here's what's happening with your farm.` : "Welcome back! Here's what's happening with your farm.",
       cards: {
         totalProducts: 'Total Products',
         activeListings: 'Active listings',
@@ -40,12 +117,12 @@ export default function FarmerProfile() {
         revenue: 'Revenue',
         revenueSub: 'Total earnings',
         averageRating: 'Average Rating',
-        ratingSub: 'From 18 reviews',
+        ratingSub: reviewCount > 0 ? `From ${reviewCount} reviews` : 'No reviews yet',
       }
     },
     hi: {
       heading: 'आपकी प्रोफाइल (Your Profile)',
-      subtitle: 'वापसी पर स्वागत है! आपके खेत का हाल यहां है।',
+      subtitle: farmName ? `वापसी पर स्वागत है, ${farmName}! आपके खेत का हाल यहां है।` : 'वापसी पर स्वागत है! आपके खेत का हाल यहां है।',
       cards: {
         totalProducts: 'कुल उत्पाद',
         activeListings: 'सक्रिय सूचियां',
@@ -54,7 +131,7 @@ export default function FarmerProfile() {
         revenue: 'कुल आय (Revenue)',
         revenueSub: 'कुल संचित आय',
         averageRating: 'औसत रेटिंग',
-        ratingSub: '18 समीक्षाओं से',
+        ratingSub: reviewCount > 0 ? `${reviewCount} समीक्षाओं से` : 'अभी तक कोई समीक्षा नहीं',
       }
     }
   };
@@ -73,7 +150,7 @@ export default function FarmerProfile() {
         </p>
       </div>
 
-      {/* 4 STATS METRIC CARDS ROW WITHOUT JITTERY HOVER EFFECTS */}
+      {/* 4 STATS METRIC CARDS ROW */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {/* 1. Total Products */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -87,7 +164,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {stats.totalProducts}
+              {totalProducts}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.activeListings}
@@ -98,7 +175,7 @@ export default function FarmerProfile() {
         {/* 2. Total Orders */}
         <div 
           onClick={() => navigate('/farmer/orders')}
-          className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer"
+          className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs cursor-pointer hover:border-emerald-200 transition-colors"
         >
           <div className="flex items-start justify-between">
             <span className="text-xs sm:text-sm font-semibold text-slate-700">
@@ -110,7 +187,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {stats.totalOrders}
+              {totalOrders}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.allTimeOrders}
@@ -130,7 +207,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {stats.revenue}
+              {formattedRevenue}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.revenueSub}
@@ -150,7 +227,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {stats.averageRating}
+              {averageRating > 0 ? averageRating.toFixed(1) : 'N/A'}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.ratingSub}
@@ -159,8 +236,8 @@ export default function FarmerProfile() {
         </div>
       </div>
 
-      {/* PRODUCTS SOLD RECHARTS ANALYTICS (7 Days & 30 Days) */}
-      <SoldProductsChart lang={lang} t={t} />
+      {/* PRODUCTS SOLD RECHARTS ANALYTICS */}
+      <SoldProductsChart totalOrders={totalOrders} lang={lang} t={t} />
     </div>
   );
 }

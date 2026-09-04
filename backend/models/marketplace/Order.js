@@ -1,0 +1,324 @@
+const mongoose = require('mongoose');
+const addressSchema = require('../logistics/Address');
+
+// ==================================================================
+// SUB-SCHEMA 1: Individual Crop Item (Multi-Listing + Origin Hub + Seller Acceptance)
+// ==================================================================
+const orderItemSchema = new mongoose.Schema({
+  cropListingId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CropListing',
+    required: [true, 'Crop Listing ID is required'],
+  },
+  sellerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required: [true, 'Seller (Farmer/FPO) ID is required'],
+  },
+  sellerRole: {
+    type: String,
+    enum: ['farmer', 'fpo'],
+    required: true,
+  },
+
+  // 📍 Origin Hub (Farmer's local hub for pickup & quality testing)
+  originHubId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Hub',
+    required: [true, 'Origin Hub ID is required'],
+  },
+
+  // Produce Snapshot
+  cropName: { type: String, required: true },
+  variety: { type: String },
+  quantity: {
+    type: Number,
+    required: true,
+    min: [1, 'Quantity must be at least 1'],
+  },
+  unit: {
+    type: String,
+    enum: ['kg', 'quintal', 'ton'],
+    default: 'quintal',
+  },
+
+  // Listed Price & 100% Farmer Subtotal Allocation
+  listedPricePerUnit: {
+    type: Number,
+    required: [true, 'Listed price per unit is required'],
+  },
+  cropSubtotal: {
+    type: Number,
+    required: true, // quantity * listedPricePerUnit
+  },
+
+  // Item Acceptance & Fulfillment Status
+  itemStatus: {
+    type: String,
+    enum: [
+      'placed',
+      'accepted_by_seller',   // ✅ Farmer confirmed stock
+      'declined_by_seller',   // ❌ Farmer declined
+      'received_at_origin_hub',
+      'quality_approved',
+      'in_transit_to_dest_hub',
+      'received_at_dest_hub',
+      'delivered_to_buyer',
+    ],
+    default: 'placed',
+  },
+
+  // Rejection Details (if declined by farmer)
+  declineReason: { type: String },
+  declinedAt: { type: Date },
+
+  // Farmer Payout Track
+  sellerPayoutStatus: {
+    type: String,
+    enum: ['pending', 'escrow_locked', 'released', 'refunded'],
+    default: 'pending',
+  },
+  sellerPayoutTxnId: { type: String },
+  sellerPayoutAt: { type: Date },
+});
+
+// ==================================================================
+// SUB-SCHEMA 2: Multi-Leg Transport & Inter-Hub Drivers (Created after Phase 1)
+// ==================================================================
+const logisticsLegSchema = new mongoose.Schema({
+  legType: {
+    type: String,
+    enum: ['first_mile', 'inter_hub_transfer', 'last_mile'],
+    required: true,
+  },
+  fromHubId: { type: mongoose.Schema.Types.ObjectId, ref: 'Hub' },
+  toHubId: { type: mongoose.Schema.Types.ObjectId, ref: 'Hub' },
+
+  // Driver / Transporter Details
+  driverId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+  },
+  driverName: { type: String },
+  driverPhone: { type: String },
+  vehicleNumber: { type: String, required: true }, // e.g. "MH-14-XY-8899"
+
+  // Items handled in this trip
+  itemsHandled: [{ type: mongoose.Schema.Types.ObjectId }],
+
+  // Leg Audit & Handover Security
+  legStatus: {
+    type: String,
+    enum: ['assigned', 'picked_up', 'in_transit', 'completed', 'failed'],
+    default: 'assigned',
+  },
+  transferOtp: { type: String }, // Code passed between hub manager & driver
+
+  // ⏰ EXACT DATE AND TIME TIMESTAMPS
+  dispatchedAt: { type: Date },       // Full ISO Date + Time when driver departed
+  completedAt: { type: Date },        // Full ISO Date + Time when driver delivered
+
+  // Driver Compensation & Payment Timestamp
+  payoutAmount: { type: Number, required: true },
+  payoutStatus: {
+    type: String,
+    enum: ['pending', 'released', 'failed'],
+    default: 'pending',
+  },
+  payoutReleasedAt: { type: Date },   // Full ISO Date + Time when driver received payment
+  payoutTxnId: { type: String },
+});
+
+// ==================================================================
+// MAIN SCHEMA: Master Order Collection
+// ==================================================================
+const orderSchema = new mongoose.Schema(
+  {
+    orderId: {
+      type: String,
+      required: true,
+      unique: true, // e.g. "ORD-2026-9042"
+    },
+
+    // Buyer Information
+    buyerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'Buyer ID is required'],
+    },
+    buyerRole: {
+      type: String,
+      enum: ['individual_buyer', 'industrial_buyer'],
+      required: true,
+    },
+
+    // 📍 Destination Hub (Buyer's local Hub - Collects payment & consolidates)
+    destinationHubId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Hub',
+      required: [true, 'Destination Hub ID is required'],
+    },
+
+    // 🏬 EXPLICIT HUBS PARTICIPATION TRACKING
+    involvedHubIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Hub',
+      },
+    ],
+    totalHubsInvolved: {
+      type: Number,
+      default: 1, // Number of unique hubs participating
+    },
+    isMultiHubOrder: {
+      type: Boolean,
+      default: false, // true if totalHubsInvolved > 1
+    },
+
+    // MULTI-CROP LISTINGS ARRAY
+    items: {
+      type: [orderItemSchema],
+      validate: [
+        function (val) {
+          return val.length > 0;
+        },
+        'An order must contain at least one crop listing item',
+      ],
+    },
+
+    // MULTI-LEG LOGISTICS & DRIVERS ARRAY (Generated during Phase 2)
+    logisticsLegs: [logisticsLegSchema],
+
+    // FINANCIAL BREAKDOWN (INR ₹)
+    totalFarmersSubtotal: {
+      type: Number,
+      required: true, // Sum of cropSubtotals for accepted items
+    },
+    originHubsFee: { type: Number, default: 0 },
+    destinationHubFee: { type: Number, default: 0 },
+    interHubTransportFee: { type: Number, default: 0 },
+    finalDeliveryFee: { type: Number, default: 0 },
+    platformFee: { type: Number, default: 0 },
+    grandTotal: {
+      type: Number,
+      required: true, // Paid by Buyer to Destination Hub
+    },
+
+    // HUB ESCROW & PAYMENT
+    paymentStatus: {
+      type: String,
+      enum: [
+        'pending',
+        'escrowed_at_dest_hub',
+        'disbursed_to_all',
+        'partially_refunded',
+        'refunded',
+        'failed',
+      ],
+      default: 'pending',
+    },
+    paymentMethod: {
+      type: String,
+      enum: ['upi', 'net_banking', 'escrow', 'cash_on_delivery'],
+      default: 'upi',
+    },
+    transactionId: { type: String },
+    paidAt: { type: Date },
+
+    // TWO-PHASE COMMITMENT ORDER LIFECYCLE STATUS
+    orderStatus: {
+      type: String,
+      enum: [
+        'placed',
+        'pending_seller_confirmations', // ⏳ Phase 1: Waiting for farmers to accept/decline
+        'order_confirmed',              // ✅ Phase 2: All items confirmed, logistics & financials locked
+        'collecting_at_origin_hubs',    // 🚚 Drivers picking up confirmed crops
+        'inter_hub_transit',            // 🚚 Trucks moving crops to Destination Hub
+        'consolidating_at_dest_hub',    // 🏭 Packaging confirmed crops together
+        'out_for_delivery',             // 🛵 Delivering to Buyer
+        'delivered',
+        'completed',
+        'cancelled',
+        'disputed',
+      ],
+      default: 'placed',
+    },
+
+    // LOGISTICS, ADDRESS & EXACT DATE-TIME WINDOW
+    deliveryLocation: addressSchema,
+    deliveryOtp: { type: String }, // 4-digit code given to final driver
+
+    // ⏰ Estimated Delivery Date AND Time
+    estimatedDeliveryTime: { type: Date, required: true }, // Exact ISO Date + Time
+    estimatedDeliveryWindow: {
+      minDate: { type: Date },
+      maxDate: { type: Date },
+      slotLabel: { type: String }, // e.g. "10:00 AM - 02:00 PM"
+    },
+    deliveredAt: { type: Date }, // Exact delivery timestamp
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// ==================================================================
+// PRE-SAVE HOOK: Auto-calculate Confirmed Hub Sets, Counts & Financial Totals
+// ==================================================================
+orderSchema.pre('save', function (next) {
+  if (this.items && this.items.length > 0) {
+    let farmersSum = 0;
+    const hubSet = new Set();
+
+    // 1. Destination Hub
+    if (this.destinationHubId) {
+      hubSet.add(this.destinationHubId.toString());
+    }
+
+    // 2. Iterate items: calculate subtotals & collect Origin Hubs for active/confirmed items
+    this.items.forEach((item) => {
+      item.cropSubtotal = item.quantity * item.listedPricePerUnit;
+      
+      // Exclude declined items from farmers sum and active hubs list
+      if (item.itemStatus !== 'declined_by_seller') {
+        farmersSum += item.cropSubtotal;
+        if (item.originHubId) {
+          hubSet.add(item.originHubId.toString());
+        }
+      }
+    });
+
+    // 3. Set Hub Participation Fields
+    this.involvedHubIds = Array.from(hubSet).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+    this.totalHubsInvolved = hubSet.size;
+    this.isMultiHubOrder = this.totalHubsInvolved > 1;
+
+    // 4. Set Financial Totals
+    this.totalFarmersSubtotal = farmersSum;
+    this.grandTotal =
+      this.totalFarmersSubtotal +
+      (this.originHubsFee || 0) +
+      (this.destinationHubFee || 0) +
+      (this.interHubTransportFee || 0) +
+      (this.finalDeliveryFee || 0) +
+      (this.platformFee || 0);
+  }
+  next();
+});
+
+// ==================================================================
+// INDEXES FOR FAST QUERYING
+// ==================================================================
+orderSchema.index({ orderId: 1 }, { unique: true });
+orderSchema.index({ buyerId: 1, createdAt: -1 });
+orderSchema.index({ destinationHubId: 1, orderStatus: 1 });
+orderSchema.index({ involvedHubIds: 1, orderStatus: 1 });
+orderSchema.index({ isMultiHubOrder: 1 });
+orderSchema.index({ 'items.originHubId': 1, orderStatus: 1 });
+orderSchema.index({ 'items.sellerId': 1, createdAt: -1 });
+orderSchema.index({ 'logisticsLegs.driverId': 1 });
+
+module.exports = mongoose.model('Order', orderSchema);

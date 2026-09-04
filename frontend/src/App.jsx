@@ -42,9 +42,17 @@ function App() {
             <Route path="orders" element={<OrderStatus />} />
           </Route>
 
-          {/* Alias for FPO to direct to the same unified agricultural portal */}
+          {/* Aliases for roles to direct to unified agricultural portal */}
           <Route path="/fpo" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/fpo/*" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/dealer" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/dealer/*" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/transporter" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/transporter/*" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/hub" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/hub/*" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/buyer" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/buyer/*" element={<Navigate to="/farmer/profile" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />

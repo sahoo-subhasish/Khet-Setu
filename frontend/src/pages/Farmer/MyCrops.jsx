@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   X,
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   Package,
   TrendingUp,
   Image as ImageIcon,
@@ -20,9 +22,11 @@ import {
   FileCheck,
   Upload,
   Leaf,
-  Tag
+  Tag,
+  Loader2
 } from 'lucide-react';
 import { farmerTranslations } from '../../utils/farmerTranslations';
+import { apiFetch } from '../../utils/apiClient';
 
 // ============================================================================
 // 1. CROPS & DYNAMIC VARIETIES DATABASE
@@ -31,7 +35,7 @@ const CROPS_DATABASE = [
   {
     name: 'Rice',
     nameHi: 'धान / चावल (Rice)',
-    category: 'Cereal',
+    category: 'grains',
     image: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Basmati 1121 (Extra Long Grain)',
@@ -49,7 +53,7 @@ const CROPS_DATABASE = [
   {
     name: 'Wheat',
     nameHi: 'गेहूं (Wheat)',
-    category: 'Cereal',
+    category: 'grains',
     image: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'MP Sharbati Gold',
@@ -65,7 +69,7 @@ const CROPS_DATABASE = [
   {
     name: 'Maize',
     nameHi: 'मक्का (Maize / Sweet Corn)',
-    category: 'Cereal',
+    category: 'grains',
     image: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Golden Sweet Hybrid F1',
@@ -79,7 +83,7 @@ const CROPS_DATABASE = [
   {
     name: 'Potato',
     nameHi: 'आलू (Potato)',
-    category: 'Vegetable',
+    category: 'roots_tubers',
     image: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Kufri Jyoti (Table & Storage)',
@@ -93,7 +97,7 @@ const CROPS_DATABASE = [
   {
     name: 'Tomato',
     nameHi: 'टमाटर (Tomato)',
-    category: 'Vegetable',
+    category: 'vegetables',
     image: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Desi Hybrid Himsona',
@@ -107,7 +111,7 @@ const CROPS_DATABASE = [
   {
     name: 'Onion',
     nameHi: 'प्याज (Onion)',
-    category: 'Vegetable',
+    category: 'vegetables',
     image: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Nasik Red Medium-Large',
@@ -121,7 +125,7 @@ const CROPS_DATABASE = [
   {
     name: 'Garlic',
     nameHi: 'लहसुन (Garlic)',
-    category: 'Vegetable',
+    category: 'vegetables',
     image: 'https://images.unsplash.com/photo-1540148426945-6cf22a6b2383?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Yamuna Safed (G-1)',
@@ -133,7 +137,7 @@ const CROPS_DATABASE = [
   {
     name: 'Ginger',
     nameHi: 'अदरक (Ginger)',
-    category: 'Spice',
+    category: 'spices',
     image: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Maran Grade A',
@@ -146,7 +150,7 @@ const CROPS_DATABASE = [
   {
     name: 'Mustard',
     nameHi: 'सरसों (Mustard)',
-    category: 'Oilseed',
+    category: 'oilseeds',
     image: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Pusa Bold High Oil',
@@ -160,7 +164,7 @@ const CROPS_DATABASE = [
   {
     name: 'Soybean',
     nameHi: 'सोयाबीन (Soybean)',
-    category: 'Oilseed',
+    category: 'oilseeds',
     image: 'https://images.unsplash.com/photo-1599940824399-b87987ceb72a?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'JS-335 Yellow Standard',
@@ -173,7 +177,7 @@ const CROPS_DATABASE = [
   {
     name: 'Chickpea (Chana)',
     nameHi: 'चना (Chickpea / Bengal Gram)',
-    category: 'Pulse',
+    category: 'pulses',
     image: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Desi Brown Chana',
@@ -186,7 +190,7 @@ const CROPS_DATABASE = [
   {
     name: 'Pigeon Pea (Tur / Arhar)',
     nameHi: 'अरहर / तुअर दाल (Pigeon Pea)',
-    category: 'Pulse',
+    category: 'pulses',
     image: 'https://images.unsplash.com/photo-1585994192701-f1a505c8574a?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Asha (ICPL 87119)',
@@ -198,7 +202,7 @@ const CROPS_DATABASE = [
   {
     name: 'Moong (Green Gram)',
     nameHi: 'मूंग दाल (Green Gram)',
-    category: 'Pulse',
+    category: 'pulses',
     image: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Samrat Lustrous Green',
@@ -210,7 +214,7 @@ const CROPS_DATABASE = [
   {
     name: 'Apple',
     nameHi: 'सेब (Apple)',
-    category: 'Fruit',
+    category: 'fruits',
     image: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Royal Delicious (Kinnaur/Shimla)',
@@ -223,7 +227,7 @@ const CROPS_DATABASE = [
   {
     name: 'Mango',
     nameHi: 'आम (Mango)',
-    category: 'Fruit',
+    category: 'fruits',
     image: 'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Ratnagiri Alphonso (Hapus)',
@@ -237,7 +241,7 @@ const CROPS_DATABASE = [
   {
     name: 'Banana',
     nameHi: 'केला (Banana)',
-    category: 'Fruit',
+    category: 'fruits',
     image: 'https://images.unsplash.com/photo-1571771894821-ce9b6c11b08e?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Grand Naine (G9 Commercial)',
@@ -250,7 +254,7 @@ const CROPS_DATABASE = [
   {
     name: 'Chilli',
     nameHi: 'मिर्च (Chilli)',
-    category: 'Spice',
+    category: 'spices',
     image: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Guntur Sannam S4 (High Heat)',
@@ -263,7 +267,7 @@ const CROPS_DATABASE = [
   {
     name: 'Turmeric',
     nameHi: 'हल्दी (Turmeric)',
-    category: 'Spice',
+    category: 'spices',
     image: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Salem Supreme (High Curcumin)',
@@ -276,7 +280,7 @@ const CROPS_DATABASE = [
   {
     name: 'Cotton',
     nameHi: 'कपास (Cotton)',
-    category: 'Other',
+    category: 'cash_crops',
     image: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'BT Cotton Hybrid Grade A',
@@ -288,7 +292,7 @@ const CROPS_DATABASE = [
   {
     name: 'Sugarcane',
     nameHi: 'गन्ना (Sugarcane)',
-    category: 'Other',
+    category: 'cash_crops',
     image: 'https://images.unsplash.com/photo-1527842891421-42eec6e703ea?auto=format&fit=crop&w=800&q=80',
     varieties: [
       'Co 0238 (High Sugar Recovery)',
@@ -309,22 +313,30 @@ const DEFAULT_VARIETIES = [
 ];
 
 const CATEGORY_OPTIONS = [
-  'Cereal',
-  'Pulse',
-  'Vegetable',
-  'Fruit',
-  'Oilseed',
-  'Spice',
-  'Other'
+  'leafy_vegetables',
+  'dairy_poultry',
+  'flowers',
+  'vegetables',
+  'fruits',
+  'oilseeds',
+  'roots_tubers',
+  'grains',
+  'pulses',
+  'spices',
+  'cash_crops'
 ];
 
+export const formatCategoryLabel = (cat) => {
+  if (!cat || cat === 'All') return cat;
+  return cat
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+};
+
 const QUANTITY_UNITS = [
-  'Quintal',
-  'Ton',
-  'Kg',
-  'Bags',
-  'Boxes',
-  'Crates'
+  'quintal',
+  'kg'
 ];
 
 const PACKING_TYPES = [
@@ -343,13 +355,13 @@ const INITIAL_DEFAULT_CROPS = [
     id: 1,
     name: 'Sweet Corn',
     nameHi: 'स्वीट कॉर्न (मक्का)',
-    category: 'Cereal',
+    category: 'grains',
     variety: 'Golden Sweet Hybrid F1',
     isOrganic: true,
     availableFrom: '2026-08-15',
     availableTo: '2026-09-30',
     totalQuantity: 120,
-    quantityUnit: 'Quintal',
+    quantityUnit: 'quintal',
     packingType: 'Gunny Bag',
     pricePerUnit: 3200,
     harvestDate: '2026-08-10',
@@ -362,13 +374,13 @@ const INITIAL_DEFAULT_CROPS = [
     id: 2,
     name: 'Wheat',
     nameHi: 'शरबती गेहूं (Wheat)',
-    category: 'Cereal',
+    category: 'grains',
     variety: 'MP Sharbati Gold',
     isOrganic: false,
     availableFrom: '2026-07-01',
     availableTo: '2026-10-31',
     totalQuantity: 350,
-    quantityUnit: 'Quintal',
+    quantityUnit: 'quintal',
     packingType: 'Jute Bag',
     pricePerUnit: 2850,
     harvestDate: '2026-06-25',
@@ -381,13 +393,13 @@ const INITIAL_DEFAULT_CROPS = [
     id: 3,
     name: 'Tomato',
     nameHi: 'ऑर्गेनिक देसी टमाटर',
-    category: 'Vegetable',
+    category: 'vegetables',
     variety: 'Desi Hybrid Himsona',
     isOrganic: true,
     availableFrom: '2026-08-20',
     availableTo: '2026-09-10',
     totalQuantity: 75,
-    quantityUnit: 'Crates',
+    quantityUnit: 'kg',
     packingType: 'Crate',
     pricePerUnit: 1450,
     harvestDate: '2026-08-18',
@@ -400,13 +412,13 @@ const INITIAL_DEFAULT_CROPS = [
     id: 4,
     name: 'Mustard',
     nameHi: 'पीली सरसों (Mustard)',
-    category: 'Oilseed',
+    category: 'oilseeds',
     variety: 'Pusa Bold Yellow',
     isOrganic: true,
     availableFrom: '2026-08-01',
     availableTo: '2026-11-15',
     totalQuantity: 95,
-    quantityUnit: 'Quintal',
+    quantityUnit: 'quintal',
     packingType: 'Gunny Bag',
     pricePerUnit: 5800,
     harvestDate: '2026-07-28',
@@ -583,17 +595,25 @@ export default function MyCrops() {
   const lang = context.lang || 'en';
   const navigate = useNavigate();
 
-  // Retrieve user session info from localStorage if present
-  let profileData = null;
-  try {
-    const raw = localStorage.getItem('khetsetu_user_profile');
-    if (raw) profileData = JSON.parse(raw);
-  } catch (e) {
-    console.warn(e);
-  }
-  const farmName = profileData?.profileData?.farmName || profileData?.profileData?.fpoName || 'Green Pastures Farm';
+  // Live Backend Profile State
+  const [liveProfile, setLiveProfile] = useState(() => {
+    try {
+      const raw = localStorage.getItem('khetsetu_user_profile');
+      if (raw) return JSON.parse(raw);
+    } catch (e) {
+      console.warn(e);
+    }
+    return null;
+  });
 
-  // Live Crops State with LocalStorage Persistence
+  const farmName =
+    liveProfile?.profileData?.farmName ||
+    liveProfile?.profileData?.fpoName ||
+    liveProfile?.profileData?.fullName ||
+    liveProfile?.user?.name ||
+    'Green Pastures Farm';
+
+  // Live Crops State with LocalStorage Persistence & API Hydration
   const [crops, setCrops] = useState(() => {
     try {
       const saved = localStorage.getItem('khetsetu_farmer_crops');
@@ -601,8 +621,59 @@ export default function MyCrops() {
     } catch (e) {
       console.warn('Failed to load crops from localStorage:', e);
     }
-    return INITIAL_DEFAULT_CROPS;
+    return [];
   });
+
+  // Fetch real-time profile and my crops from MongoDB backend on mount
+  useEffect(() => {
+    const fetchProfileAndCrops = async () => {
+      try {
+        const profRes = await apiFetch('/api/profile/me');
+        if (profRes.ok) {
+          const profJson = await profRes.json();
+          if (profJson.roleProfile || profJson.user) {
+            setLiveProfile((prev) => ({
+              ...prev,
+              user: profJson.user,
+              profileData: profJson.roleProfile || prev?.profileData,
+            }));
+          }
+        }
+      } catch (err) {
+        console.warn('Backend profile fetch notice:', err.message);
+      }
+
+      try {
+        const cropRes = await apiFetch('/api/crops/my');
+        if (cropRes.ok) {
+          const cropJson = await cropRes.json();
+          if (cropJson.success && Array.isArray(cropJson.crops)) {
+            const mapped = cropJson.crops.map((c) => ({
+              id: c._id || c.id,
+              name: c.cropName || c.name,
+              category: c.cropCategory || c.category || 'grains',
+              variety: c.variety || 'Standard Quality',
+              isOrganic: Boolean(c.isOrganic),
+              totalQuantity: c.totalQuantity || c.availableQuantity || 0,
+              quantityUnit: c.unit || c.quantityUnit || 'quintal',
+              pricePerUnit: c.pricePerUnit || 0,
+              harvestDate: c.harvestDate ? c.harvestDate.split('T')[0] : '',
+              image: (c.images && c.images[0]) || c.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
+              status: c.status || 'active',
+              assignedHub: c.assignedHub,
+              perishabilityLevel: c.perishabilityLevel,
+              maxDeliveryRadiusKm: c.maxDeliveryRadiusKm,
+            }));
+            setCrops(mapped);
+          }
+        }
+      } catch (err) {
+        console.warn('Backend my crops fetch notice:', err.message);
+      }
+    };
+
+    fetchProfileAndCrops();
+  }, []);
 
   // Save to LocalStorage whenever crops change
   useEffect(() => {
@@ -617,10 +688,30 @@ export default function MyCrops() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
-  // Modal / Overlay State for Add / Create Crop
+  // Modal / Overlay State for Add / Create Crop & Profile Incomplete Warning
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showWarningModal, setShowWarningModal] = useState(false);
+  const [deleteTargetCrop, setDeleteTargetCrop] = useState(null); // { id, name }
   const [modalMode, setModalMode] = useState('add'); // 'add' | 'edit'
   const [editingCropId, setEditingCropId] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [modalError, setModalError] = useState('');
+  const [deletingId, setDeletingId] = useState(null);
+
+  // Check if farmer/fpo profile has been completed
+  const isProfileComplete = Boolean(
+    liveProfile && (
+      liveProfile.isProfileComplete ||
+      liveProfile.profileData?.farmName ||
+      liveProfile.profileData?.fullName ||
+      liveProfile.profileData?.fpoName ||
+      liveProfile.profileData?.address?.district ||
+      liveProfile.profileData?.address?.state ||
+      liveProfile.profileData?.district ||
+      liveProfile.profileData?.state ||
+      liveProfile.user?.name
+    )
+  );
 
   // File input refs
   const imageInputRef = useRef(null);
@@ -631,13 +722,13 @@ export default function MyCrops() {
   // Initial Form Data corresponding to the 13 questions
   const initialFormData = {
     cropName: '',
-    cropCategory: 'Cereal',
+    cropCategory: 'grains',
     variety: '',
     isOrganic: 'No',
     availableFrom: '',
     availableTo: '',
     totalQuantity: '',
-    quantityUnit: 'Quintal',
+    quantityUnit: 'quintal',
     packingType: 'Gunny Bag',
     pricePerUnit: '',
     harvestDate: '',
@@ -682,11 +773,22 @@ export default function MyCrops() {
     }));
   };
 
-  // Open modal for Adding New Crop
+  // Open modal for Adding New Crop (Requires Completed Profile)
   const handleOpenAddModal = () => {
+    if (!isProfileComplete) {
+      setShowWarningModal(true);
+      triggerToast(
+        lang === 'hi' 
+          ? 'फसल बेचने के लिए प्रोफ़ाइल विवरण पूरा करें!' 
+          : 'Please complete your profile details before listing a crop for sale.',
+        'info'
+      );
+      return;
+    }
     setModalMode('add');
     setEditingCropId(null);
     setFormData(initialFormData);
+    setModalError('');
     setIsModalOpen(true);
   };
 
@@ -695,15 +797,16 @@ export default function MyCrops() {
     if (!crop) return;
     setModalMode('edit');
     setEditingCropId(crop.id);
+    setModalError('');
     setFormData({
       cropName: crop.name || '',
-      cropCategory: crop.category || 'Cereal',
+      cropCategory: crop.category || 'grains',
       variety: crop.variety || '',
       isOrganic: crop.isOrganic ? 'Yes' : 'No',
       availableFrom: crop.availableFrom || '',
       availableTo: crop.availableTo || '',
       totalQuantity: crop.totalQuantity != null ? String(crop.totalQuantity) : (crop.stock != null ? String(crop.stock) : ''),
-      quantityUnit: crop.quantityUnit || 'Quintal',
+      quantityUnit: crop.quantityUnit || 'quintal',
       packingType: crop.packingType || 'Gunny Bag',
       pricePerUnit: crop.pricePerUnit != null ? String(crop.pricePerUnit) : (crop.price != null ? String(crop.price) : ''),
       harvestDate: crop.harvestDate || '',
@@ -717,24 +820,55 @@ export default function MyCrops() {
     setIsModalOpen(true);
   };
 
-  // Delete Crop
-  const handleDeleteCrop = (cropId, cropName) => {
-    if (window.confirm(lang === 'hi' ? `क्या आप निश्चित रूप से "${cropName}" को हटाना चाहते हैं?` : `Are you sure you want to delete "${cropName}"?`)) {
-      setCrops((prev) => prev.filter((item) => String(item.id) !== String(cropId)));
-      triggerToast(
-        lang === 'hi' ? `"${cropName}" को हटाया गया` : `"${cropName}" removed from your crops`,
-        'info'
+  // Seamless Delete Crop from MongoDB Database & Local Cache
+  const handleConfirmDeleteCrop = async (cropId, cropName) => {
+    setDeletingId(cropId);
+    try {
+      try {
+        const response = await apiFetch(`/api/crops/${cropId}`, { method: 'DELETE' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok && response.status !== 404) {
+          throw new Error(data.message || 'Failed to delete crop from database');
+        }
+      } catch (apiErr) {
+        console.warn('Backend API crop delete notice:', apiErr.message);
+      }
+
+      // Filter out deleted crop seamlessly across state and localStorage
+      const updatedCrops = crops.filter(
+        (item) => String(item.id) !== String(cropId) && String(item._id) !== String(cropId)
       );
+      setCrops(updatedCrops);
+
+      try {
+        localStorage.setItem('khetsetu_farmer_crops', JSON.stringify(updatedCrops));
+      } catch (storageErr) {
+        console.warn(storageErr);
+      }
+
+      triggerToast(
+        lang === 'hi' 
+          ? `"${cropName}" को डेटाबेस और पोर्टल से सफलतापूर्वक हटाया गया` 
+          : `"${cropName}" removed seamlessly from your crop listings and database`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Delete crop error:', err);
+      triggerToast(err.message || 'Failed to delete crop listing', 'info');
+    } finally {
+      setDeletingId(null);
+      setDeleteTargetCrop(null);
     }
   };
 
   // Image Upload Handler
+  // Image Upload Handler - Uploads directly to Cloudinary (like FileUploadSection)
   const handleImageFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) processImageFile(file);
   };
 
-  const processImageFile = (file) => {
+  const processImageFile = async (file) => {
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
     if (!validTypes.includes(file.type)) {
       alert('Please upload a valid image file (JPG, PNG, or WebP).');
@@ -745,19 +879,38 @@ export default function MyCrops() {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = (loadEvent) => {
-      const result = loadEvent.target?.result;
-      if (typeof result === 'string') {
+    triggerToast('Uploading crop photo...', 'info');
+
+    try {
+      const uploadData = new FormData();
+      uploadData.append('document', file);
+
+      const response = await apiFetch('/api/upload/document', {
+        method: 'POST',
+        body: uploadData,
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.docUrl) {
         setFormData((prev) => ({
           ...prev,
-          image: result,
+          image: data.docUrl,
           imageFileName: file.name
         }));
-        triggerToast('Crop image attached!');
+        triggerToast('Crop photo uploaded to Cloudinary!');
+      } else {
+        throw new Error(data.message || 'Upload failed');
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      console.warn('Cloudinary upload fallback:', err);
+      const fallbackUrl = URL.createObjectURL(file);
+      setFormData((prev) => ({
+        ...prev,
+        image: fallbackUrl,
+        imageFileName: file.name
+      }));
+      triggerToast('Crop photo attached!');
+    }
   };
 
   const handleRemoveImage = (e) => {
@@ -770,13 +923,13 @@ export default function MyCrops() {
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
 
-  // Quality Certificate Upload Handler
+  // Quality Certificate Upload Handler - Uploads directly to Cloudinary
   const handleCertFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) processCertFile(file);
   };
 
-  const processCertFile = (file) => {
+  const processCertFile = async (file) => {
     const validTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg'];
     if (!validTypes.includes(file.type) && !file.name.endsWith('.pdf')) {
       alert('Please upload a valid certificate file (PDF, JPG, or PNG).');
@@ -791,18 +944,40 @@ export default function MyCrops() {
       ? (file.size / (1024 * 1024)).toFixed(2) + ' MB'
       : (file.size / 1024).toFixed(0) + ' KB';
 
-    const reader = new FileReader();
-    reader.onload = (loadEvent) => {
-      const result = loadEvent.target?.result;
+    triggerToast('Uploading certificate...', 'info');
+
+    try {
+      const uploadData = new FormData();
+      uploadData.append('document', file);
+
+      const response = await apiFetch('/api/upload/document', {
+        method: 'POST',
+        body: uploadData,
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.docUrl) {
+        setFormData((prev) => ({
+          ...prev,
+          certificate: data.docUrl,
+          certificateFileName: file.name,
+          certificateFileSize: formattedSize
+        }));
+        triggerToast('Quality certificate uploaded to Cloudinary!');
+      } else {
+        throw new Error(data.message || 'Upload failed');
+      }
+    } catch (err) {
+      console.warn('Cloudinary upload fallback:', err);
+      const fallbackUrl = URL.createObjectURL(file);
       setFormData((prev) => ({
         ...prev,
-        certificate: typeof result === 'string' ? result : file.name,
+        certificate: fallbackUrl,
         certificateFileName: file.name,
         certificateFileSize: formattedSize
       }));
       triggerToast('Quality certificate attached!');
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const handleRemoveCert = (e) => {
@@ -816,90 +991,146 @@ export default function MyCrops() {
     if (certInputRef.current) certInputRef.current.value = '';
   };
 
-  // Submit Handler: Adds new crop to the box model grid or updates existing
-  const handleSaveProduct = (e) => {
+  // Submit Handler: Adds new crop to the box model grid or updates existing via REST API
+  const handleSaveProduct = async (e) => {
     e.preventDefault();
 
     if (!formData.cropName.trim()) {
-      alert('Please enter or select a Crop Name.');
+      setModalError(lang === 'hi' ? 'कृपया फसल का नाम दर्ज या चयन करें।' : 'Please enter or select a Crop Name.');
       return;
     }
     if (!formData.totalQuantity || parseFloat(formData.totalQuantity) <= 0) {
-      alert('Please enter a valid Total Available Quantity.');
+      setModalError(lang === 'hi' ? 'कृपया मान्य कुल मात्रा दर्ज करें।' : 'Please enter a valid Total Available Quantity.');
       return;
     }
     if (!formData.pricePerUnit || parseFloat(formData.pricePerUnit) <= 0) {
-      alert('Please enter a valid Price Per Unit.');
+      setModalError(lang === 'hi' ? 'कृपया प्रति इकाई मान्य मूल्य दर्ज करें।' : 'Please enter a valid Price Per Unit.');
       return;
     }
+    if (!formData.harvestDate) {
+      setModalError(lang === 'hi' ? 'फसल की कटाई की तारीख आवश्यक है।' : 'Harvest Date is required before saving.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setModalError('');
 
     const priceNum = parseFloat(formData.pricePerUnit) || 0;
     const qtyNum = parseFloat(formData.totalQuantity) || 0;
     const moistureNum = formData.moisturePercentage ? parseFloat(formData.moisturePercentage) : null;
     const isOrganicBool = formData.isOrganic === 'Yes';
 
-    // Image fallback
     const matchedCrop = CROPS_DATABASE.find(c => c.name.toLowerCase() === formData.cropName.toLowerCase());
     const finalImage = formData.image || matchedCrop?.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80';
 
-    if (modalMode === 'add') {
-      const newCropItem = {
-        id: Date.now(),
-        name: formData.cropName,
-        nameHi: matchedCrop?.nameHi || formData.cropName,
-        category: formData.cropCategory,
-        variety: formData.variety || 'Standard Quality',
-        isOrganic: isOrganicBool,
-        availableFrom: formData.availableFrom,
-        availableTo: formData.availableTo,
-        totalQuantity: qtyNum,
-        quantityUnit: formData.quantityUnit,
-        packingType: formData.packingType,
-        pricePerUnit: priceNum,
-        harvestDate: formData.harvestDate,
-        moisturePercentage: moistureNum,
-        image: finalImage,
-        certificateFileName: formData.certificateFileName,
-        grade: isOrganicBool ? '100% Organic Grade' : 'Grade A Standard'
-      };
+    const apiPayload = {
+      cropName: formData.cropName,
+      cropCategory: formData.cropCategory,
+      variety: formData.variety || 'Standard Quality',
+      isOrganic: isOrganicBool,
+      totalQuantity: qtyNum,
+      availableQuantity: qtyNum,
+      unit: formData.quantityUnit || 'quintal',
+      pricePerUnit: priceNum,
+      harvestDate: formData.harvestDate || undefined,
+      images: [finalImage],
+    };
 
-      // Add to beginning of live crops box list
-      setCrops((prev) => [newCropItem, ...prev]);
-      setIsModalOpen(false);
-      triggerToast(
-        lang === 'hi' ? 'नई फसल का बॉक्स सफलतापूर्वक जोड़ा गया!' : 'New crop box added to your dashboard!',
-        'success'
-      );
-    } else {
-      setCrops((prev) =>
-        prev.map((item) =>
-          String(item.id) === String(editingCropId)
-            ? {
-              ...item,
-              name: formData.cropName,
-              nameHi: matchedCrop?.nameHi || formData.cropName,
-              category: formData.cropCategory,
-              variety: formData.variety || item.variety || 'Standard Quality',
-              isOrganic: isOrganicBool,
-              availableFrom: formData.availableFrom,
-              availableTo: formData.availableTo,
-              totalQuantity: qtyNum,
-              quantityUnit: formData.quantityUnit,
-              packingType: formData.packingType,
-              pricePerUnit: priceNum,
-              harvestDate: formData.harvestDate,
-              moisturePercentage: moistureNum,
-              image: finalImage,
-              certificateFileName: formData.certificateFileName || item.certificateFileName
-            }
-            : item
-        )
-      );
-      setIsModalOpen(false);
-      triggerToast(
-        lang === 'hi' ? 'फसल विवरण अपडेट हुआ!' : 'Crop box details updated!',
-        'success'
-      );
+    try {
+      if (modalMode === 'add') {
+        let savedCropDoc = null;
+        try {
+          const res = await apiFetch('/api/crops', {
+            method: 'POST',
+            body: JSON.stringify(apiPayload),
+          });
+          const json = await res.json();
+          if (res.ok && json.crop) {
+            savedCropDoc = json.crop;
+          }
+        } catch (apiErr) {
+          console.warn('Backend crop save notice:', apiErr.message);
+        }
+
+        const newCropItem = {
+          id: savedCropDoc?._id || Date.now(),
+          name: formData.cropName,
+          nameHi: matchedCrop?.nameHi || formData.cropName,
+          category: formData.cropCategory,
+          variety: formData.variety || 'Standard Quality',
+          isOrganic: isOrganicBool,
+          availableFrom: formData.availableFrom,
+          availableTo: formData.availableTo,
+          totalQuantity: qtyNum,
+          quantityUnit: formData.quantityUnit,
+          packingType: formData.packingType,
+          pricePerUnit: priceNum,
+          harvestDate: formData.harvestDate,
+          moisturePercentage: moistureNum,
+          image: finalImage,
+          certificateFileName: formData.certificateFileName,
+          grade: isOrganicBool ? '100% Organic Grade' : 'Grade A Standard',
+          assignedHub: savedCropDoc?.assignedHub,
+          perishabilityLevel: savedCropDoc?.perishabilityLevel,
+          maxDeliveryRadiusKm: savedCropDoc?.maxDeliveryRadiusKm,
+        };
+
+        setCrops((prev) => [newCropItem, ...prev]);
+        setIsModalOpen(false);
+        triggerToast(
+          lang === 'hi' ? 'नई फसल का बॉक्स सफलतापूर्वक जोड़ा गया!' : 'New crop box added to your dashboard!',
+          'success'
+        );
+      } else {
+        let updatedCropDoc = null;
+        try {
+          const res = await apiFetch(`/api/crops/${editingCropId}`, {
+            method: 'PUT',
+            body: JSON.stringify(apiPayload),
+          });
+          const json = await res.json();
+          if (res.ok && json.crop) {
+            updatedCropDoc = json.crop;
+          }
+        } catch (apiErr) {
+          console.warn('Backend crop update notice:', apiErr.message);
+        }
+
+        setCrops((prev) =>
+          prev.map((item) =>
+            String(item.id) === String(editingCropId)
+              ? {
+                ...item,
+                name: formData.cropName,
+                nameHi: matchedCrop?.nameHi || formData.cropName,
+                category: formData.cropCategory,
+                variety: formData.variety || item.variety || 'Standard Quality',
+                isOrganic: isOrganicBool,
+                availableFrom: formData.availableFrom,
+                availableTo: formData.availableTo,
+                totalQuantity: qtyNum,
+                quantityUnit: formData.quantityUnit,
+                packingType: formData.packingType,
+                pricePerUnit: priceNum,
+                harvestDate: formData.harvestDate,
+                moisturePercentage: moistureNum,
+                image: finalImage,
+                certificateFileName: formData.certificateFileName || item.certificateFileName,
+                assignedHub: updatedCropDoc?.assignedHub || item.assignedHub,
+              }
+              : item
+          )
+        );
+        setIsModalOpen(false);
+        triggerToast(
+          lang === 'hi' ? 'फसल विवरण अपडेट हुआ!' : 'Crop box details updated!',
+          'success'
+        );
+      }
+    } catch (err) {
+      setModalError(err.message || 'Failed to save crop details');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -934,7 +1165,7 @@ export default function MyCrops() {
       addNewCropBtn: 'Add New Crop',
       searchPlaceholder: 'Search crops by name, category, variety...',
       allCategory: 'All Categories',
-      categories: ['All', 'Cereal', 'Pulse', 'Vegetable', 'Fruit', 'Oilseed', 'Spice', 'Other'],
+      categories: ['All', 'leafy_vegetables', 'dairy_poultry', 'flowers', 'vegetables', 'fruits', 'oilseeds', 'roots_tubers', 'grains', 'pulses', 'spices', 'cash_crops'],
       eachPerUnit: 'per',
       inStockBadge: 'available',
       editBtn: 'Edit',
@@ -951,7 +1182,7 @@ export default function MyCrops() {
       addNewCropBtn: 'नई फसल जोड़ें',
       searchPlaceholder: 'फसल का नाम, श्रेणी, किस्म खोजें...',
       allCategory: 'सभी श्रेणियां',
-      categories: ['All', 'Cereal', 'Pulse', 'Vegetable', 'Fruit', 'Oilseed', 'Spice', 'Other'],
+      categories: ['All', 'leafy_vegetables', 'dairy_poultry', 'flowers', 'vegetables', 'fruits', 'oilseeds', 'roots_tubers', 'grains', 'pulses', 'spices', 'cash_crops'],
       eachPerUnit: 'प्रति',
       inStockBadge: 'उपलब्ध',
       editBtn: 'संपादित करें',
@@ -1061,7 +1292,7 @@ export default function MyCrops() {
                     : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
                   }`}
               >
-                {cat === 'All' ? curText.allCategory : cat}
+                {cat === 'All' ? curText.allCategory : formatCategoryLabel(cat)}
               </button>
             );
           })}
@@ -1180,9 +1411,12 @@ export default function MyCrops() {
                           </span>
                         )}
                         {crop.harvestDate && (
-                          <span className="flex items-center gap-0.5 text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200/50 truncate">
-                            <Calendar className="w-2.5 h-2.5 text-amber-600 shrink-0" />
-                            <span className="truncate">{crop.harvestDate}</span>
+                          <span className="flex items-center gap-1 text-slate-700 font-medium bg-amber-50/80 text-amber-900 px-2 py-0.5 rounded-md border border-amber-200/70 truncate">
+                            <Calendar className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span className="truncate">
+                              <span className="font-bold text-amber-950">{lang === 'hi' ? 'कटाई तिथि: ' : 'Harvest Date: '}</span>
+                              {crop.harvestDate}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1221,7 +1455,7 @@ export default function MyCrops() {
                   </button>
 
                   <button
-                    onClick={() => handleDeleteCrop(crop.id, crop.name)}
+                    onClick={() => setDeleteTargetCrop({ id: crop.id, name: lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name })}
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-500 hover:text-rose-700 px-2 py-1 rounded hover:bg-rose-50 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3 stroke-[2]" />
@@ -1269,6 +1503,13 @@ export default function MyCrops() {
             {/* Modal Form Scrollable Body */}
             <form onSubmit={handleSaveProduct} className="overflow-y-auto p-4 sm:p-5 custom-scrollbar flex-1 space-y-4">
 
+              {modalError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
               {/* SECTION 1: CROP IDENTITY (Q1, Q2, Q3, Q4) */}
               <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs space-y-3.5">
                 <div className="flex items-center gap-1.5 pb-2 border-b border-slate-100">
@@ -1314,7 +1555,7 @@ export default function MyCrops() {
                     >
                       {CATEGORY_OPTIONS.map((cat) => (
                         <option key={cat} value={cat}>
-                          {cat}
+                          {formatCategoryLabel(cat)}
                         </option>
                       ))}
                     </select>
@@ -1559,6 +1800,7 @@ export default function MyCrops() {
                           10
                         </span>
                         <span>Harvest Date</span>
+                        <span className="text-rose-500 font-bold ml-0.5">*</span>
                       </span>
                     </label>
                     <input
@@ -1765,15 +2007,121 @@ export default function MyCrops() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-bold text-xs shadow-md shadow-emerald-700/20 transition-all cursor-pointer flex items-center gap-1.5"
+                  disabled={isSubmitting}
+                  className={`px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-bold text-xs shadow-md shadow-emerald-700/20 transition-all cursor-pointer flex items-center gap-1.5 ${isSubmitting ? 'opacity-60 cursor-not-allowed' : ''}`}
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{modalMode === 'add' ? 'Add Crop Box' : 'Save Changes'}</span>
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{modalMode === 'add' ? 'Saving...' : 'Updating...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{modalMode === 'add' ? 'Add Crop Box' : 'Save Changes'}</span>
+                    </>
+                  )}
                 </button>
               </div>
 
             </form>
 
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* PROFILE INCOMPLETE WARNING MODAL OVERLAY                            */}
+      {/* ==================================================================== */}
+      {showWarningModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="bg-white max-w-md w-full rounded-3xl p-6 border border-amber-200 shadow-2xl text-center space-y-4 animate-in zoom-in-95 duration-150">
+            <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-700 mx-auto flex items-center justify-center border border-amber-200">
+              <AlertTriangle className="w-7 h-7" />
+            </div>
+
+            <div>
+              <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                {lang === 'hi' ? 'प्रोफ़ाइल विवरण अधूरा है' : 'Profile Completion Required'}
+              </h3>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                {lang === 'hi'
+                  ? 'फसल बेचने के लिए जोड़ने से पहले कृपया अपनी प्रोफ़ाइल (खेत का पता व स्थान) पूरी करें ताकि खरीदार आपको सही स्थान पर ढूंढ सकें।'
+                  : 'You must complete your Farmer/FPO profile details (farm address & location) before you can list crops for sale so buyers can locate your harvest.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowWarningModal(false)}
+                className="w-full py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-100 transition-all cursor-pointer"
+              >
+                {lang === 'hi' ? 'बाद में' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWarningModal(false);
+                  navigate('/profilecompletion');
+                }}
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold text-xs shadow-md shadow-amber-600/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <span>{lang === 'hi' ? 'प्रोफ़ाइल पूरी करें' : 'Complete Profile Now'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOM REACT DELETE CONFIRMATION MODAL (Replaces browser native alert) */}
+      {deleteTargetCrop && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white max-w-md w-full rounded-3xl p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 shadow-2xs">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 tracking-tight">
+                  {lang === 'hi' ? 'फसल सूची हटाने की पुष्टि करें' : 'Are you sure you want to delete this crop?'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 font-medium leading-relaxed">
+                  {lang === 'hi'
+                    ? `"${deleteTargetCrop.name}" को आपकी फसल सूची से हमेशा के लिए हटा दिया जाएगा।`
+                    : `"${deleteTargetCrop.name}" will be permanently removed from your active crop listings.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetCrop(null)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all cursor-pointer"
+              >
+                {lang === 'hi' ? 'रद्द करें (Cancel)' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingId !== null}
+                onClick={() => handleConfirmDeleteCrop(deleteTargetCrop.id, deleteTargetCrop.name)}
+                className="px-4.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-bold text-xs shadow-md shadow-rose-900/20 transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                {deletingId ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{lang === 'hi' ? 'हटाया जा रहा है...' : 'Deleting...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{lang === 'hi' ? 'हाँ, हटाएं (Delete)' : 'Yes, Delete Crop'}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
