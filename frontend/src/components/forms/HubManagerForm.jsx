@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import { 
-  Warehouse, 
-  Phone, 
-  Hash, 
-  Boxes, 
-  Snowflake, 
-  Scale, 
-  Microscope, 
-  Package, 
-  CheckCircle2, 
-  Plus, 
-  X, 
+import {
+  Warehouse,
+  Phone,
+  Hash,
+  Boxes,
+  Snowflake,
+  Scale,
+  Microscope,
+  Package,
+  CheckCircle2,
+  Plus,
+  X,
   Activity,
   AlertCircle,
   Building
@@ -105,7 +105,7 @@ export default function HubManagerForm({
     <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
       {/* LEFT COLUMN: Hub Details, Storage Capacities & Facilities */}
       <div className="lg:col-span-6 lg:pr-8 lg:border-r lg:border-slate-200/80 space-y-6">
-        
+
         {/* 1. Hub Credentials & Basic Info */}
         <div className="space-y-4">
           <div className="flex items-center gap-2.5 pb-2 border-b border-slate-200/80">
@@ -325,15 +325,13 @@ export default function HubManagerForm({
                 <div
                   key={facility.id}
                   onClick={() => toggleFacility(facility.id)}
-                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border-2 cursor-pointer transition-all duration-150 select-none ${
-                    isSelected
+                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border-2 cursor-pointer transition-all duration-150 select-none ${isSelected
                       ? 'bg-emerald-50 border-[#2e7d32] text-emerald-900 shadow-2xs'
                       : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300'
-                  }`}
+                    }`}
                 >
-                  <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                    isSelected ? 'bg-[#2e7d32] border-[#2e7d32] text-white' : 'border-slate-300 bg-white'
-                  }`}>
+                  <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${isSelected ? 'bg-[#2e7d32] border-[#2e7d32] text-white' : 'border-slate-300 bg-white'
+                    }`}>
                     {isSelected && <CheckCircle2 className="w-3 h-3" />}
                   </div>
                   <FacilityIcon className={`w-3.5 h-3.5 ${isSelected ? 'text-emerald-700' : 'text-slate-500'}`} />
@@ -349,7 +347,7 @@ export default function HubManagerForm({
 
       {/* RIGHT COLUMN: Standard Address & Served Pincodes */}
       <div className="lg:col-span-6 lg:pl-2 space-y-6">
-        
+
         {/* Standardized Address */}
         <AddressFormSection
           address={formData.address || {}}

@@ -23,14 +23,14 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
 
           {/* Profile Completion & Role Specific Forms Route */}
-          <Route 
-            path="/profile-completion" 
-            element={<ProfileCompletion onProfileSubmit={handleProfileSubmit} accountName="KhetSetu" />} 
+          <Route
+            path="/profile-completion"
+            element={<ProfileCompletion onProfileSubmit={handleProfileSubmit} accountName="KhetSetu" />}
           />
           {/* Fallback alias route */}
-          <Route 
-            path="/role-selection" 
-            element={<ProfileCompletion onProfileSubmit={handleProfileSubmit} accountName="KhetSetu" />} 
+          <Route
+            path="/role-selection"
+            element={<ProfileCompletion onProfileSubmit={handleProfileSubmit} accountName="KhetSetu" />}
           />
 
           {/* Farmer & FPO Dashboard Routes with Sidebar Navigation */}

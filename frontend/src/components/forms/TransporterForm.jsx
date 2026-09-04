@@ -257,12 +257,12 @@ export default function TransporterForm({
                     </div>
                     <p className="text-[10px] text-emerald-800 font-medium mt-0.5 leading-snug">
                       {hasGps
-                        ? (lang === 'hi' 
-                            ? `आपके बेस GPS (${formData.address.location.coordinates[1].toFixed(2)}°N, ${formData.address.location.coordinates[0].toFixed(2)}°E) से निकटतम हब स्वतः असाइन होगा।`
-                            : `Automatically assigned using base GPS (${formData.address.location.coordinates[1].toFixed(2)}°N, ${formData.address.location.coordinates[0].toFixed(2)}°E).`)
+                        ? (lang === 'hi'
+                          ? `आपके बेस GPS (${formData.address.location.coordinates[1].toFixed(2)}°N, ${formData.address.location.coordinates[0].toFixed(2)}°E) से निकटतम हब स्वतः असाइन होगा।`
+                          : `Automatically assigned using base GPS (${formData.address.location.coordinates[1].toFixed(2)}°N, ${formData.address.location.coordinates[0].toFixed(2)}°E).`)
                         : (lang === 'hi'
-                            ? 'आपके बेस पते व लाइव GPS निर्देशांकों के आधार पर निकटतम लॉजिस्टिक्स हब स्वतः लिंक होगा।'
-                            : 'Logistics hub dynamically allocated based on base GPS & Pincode.')}
+                          ? 'आपके बेस पते व लाइव GPS निर्देशांकों के आधार पर निकटतम लॉजिस्टिक्स हब स्वतः लिंक होगा।'
+                          : 'Logistics hub dynamically allocated based on base GPS & Pincode.')}
                     </p>
                   </div>
                 </div>

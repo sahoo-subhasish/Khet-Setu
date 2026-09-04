@@ -53,7 +53,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const handlePhoneSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
-    
+
     const cleanPhone = phoneNumber.replace(/\D/g, '');
     if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
       setErrorMessage(currentLang === 'hi' ? 'कृपया 6-9 से शुरू होने वाला 10-अंकीय मान्य मोबाइल नंबर दर्ज करें' : 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9');
@@ -205,7 +205,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   };
 
   // Formatted masked phone number
-  const formattedPhone = phoneNumber.length === 10 
+  const formattedPhone = phoneNumber.length === 10
     ? `+91 ${phoneNumber.slice(0, 5)} ${phoneNumber.slice(5)}`
     : `+91 ${phoneNumber || '98765 43210'}`;
 
@@ -225,7 +225,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
 
       {/* Main Full-Bleed Layout: 2 Columns on Desktop/Laptop, 1 Column on Mobile */}
       <div className="w-full h-full min-h-screen lg:min-h-0 grid grid-cols-1 lg:grid-cols-2">
-        
+
         {/* LEFT COLUMN: Agricultural Hero Banner (Visible on Laptop / Desktop screens) */}
         <div className="hidden lg:block w-full h-full relative overflow-hidden">
           <HeroIllustration t={t} currentLang={currentLang} />
@@ -233,7 +233,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
 
         {/* RIGHT COLUMN: Clean Auth & Login Screen (Full width on mobile, right 50% on laptop) */}
         <div className="w-full h-full min-h-screen lg:min-h-0 flex flex-col justify-between p-6 sm:p-10 lg:p-10 xl:p-14 bg-white relative overflow-y-auto custom-scrollbar">
-          
+
           {/* Top Bar: Custom Language Selection Dropdown aligned to the top right */}
           <div className="w-full flex items-center justify-end">
             <LanguageSelect
@@ -385,11 +385,10 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                         onChange={(e) => handleOtpChange(index, e.target.value)}
                         onKeyDown={(e) => handleKeyDown(index, e)}
                         onFocus={(e) => e.target.select()}
-                        className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${
-                          digit
+                        className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${digit
                             ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
                             : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'
-                        } focus:border-[#2e7d32] focus:ring-4 focus:ring-emerald-600/15`}
+                          } focus:border-[#2e7d32] focus:ring-4 focus:ring-emerald-600/15`}
                         aria-label={`OTP Digit ${index + 1}`}
                       />
                     ))}

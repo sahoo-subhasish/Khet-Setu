@@ -2,11 +2,11 @@ import React, { useState, useRef } from 'react';
 import { MapPin, Navigation, CheckCircle2, AlertCircle, Map } from 'lucide-react';
 import LocationPickerMap from './LocationPickerMap';
 
-export default function AddressFormSection({ 
-  address = {}, 
-  onChange, 
+export default function AddressFormSection({
+  address = {},
+  onChange,
   errors = {},
-  lang = 'en' 
+  lang = 'en'
 }) {
   const [isLocating, setIsLocating] = useState(false);
   const [isGeocoding, setIsGeocoding] = useState(false);
@@ -98,7 +98,7 @@ export default function AddressFormSection({
       const road = addr.road || addr.pedestrian || addr.suburb || addr.neighbourhood || '';
       const houseNumber = addr.house_number || '';
       const street = [houseNumber, road].filter(Boolean).join(', ');
-      
+
       const villageName = addr.village || addr.suburb || addr.town || addr.city_district || addr.city || '';
       const talukaName = addr.subdistrict || addr.tehsil || addr.county || '';
       const districtName = addr.state_district || addr.district || addr.county || addr.city || '';
@@ -228,11 +228,10 @@ export default function AddressFormSection({
           <button
             type="button"
             onClick={() => setShowMap(!showMap)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
-              showMap
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${showMap
                 ? 'bg-slate-900 text-white'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
-            }`}
+              }`}
           >
             <Map className="w-3.5 h-3.5" />
             <span>{showMap ? (lang === 'hi' ? 'मानचित्र बंद करें' : 'Hide Map') : (lang === 'hi' ? 'नक्शे पर चुनें' : 'Pin on Map')}</span>
@@ -242,19 +241,18 @@ export default function AddressFormSection({
             type="button"
             onClick={handleGetLocation}
             disabled={isLocating}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
-              hasCoords || locationSuccess
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${hasCoords || locationSuccess
                 ? 'bg-[#2e7d32] text-white shadow-2xs'
                 : 'bg-emerald-50 text-[#2e7d32] border border-emerald-200 hover:bg-emerald-100'
-            }`}
+              }`}
           >
             <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : ''}`} />
             <span>
               {isLocating
                 ? (lang === 'hi' ? 'स्थान खोज रहे हैं...' : 'Detecting GPS...')
                 : hasCoords
-                ? `GPS: ${address.location.coordinates[1].toFixed(2)}°N, ${address.location.coordinates[0].toFixed(2)}°E ✓`
-                : (lang === 'hi' ? 'GPS स्थान जोड़ें' : 'Auto-detect GPS')}
+                  ? `GPS: ${address.location.coordinates[1].toFixed(2)}°N, ${address.location.coordinates[0].toFixed(2)}°E ✓`
+                  : (lang === 'hi' ? 'GPS स्थान जोड़ें' : 'Auto-detect GPS')}
             </span>
           </button>
         </div>

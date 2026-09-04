@@ -1,16 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
-import { 
-  Sprout, 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  Search, 
-  CheckCircle2, 
-  X, 
-  AlertCircle, 
-  Package, 
-  TrendingUp, 
+import {
+  Sprout,
+  Plus,
+  Edit3,
+  Trash2,
+  Search,
+  CheckCircle2,
+  X,
+  AlertCircle,
+  Package,
+  TrendingUp,
   Image as ImageIcon,
   Calendar,
   Percent,
@@ -420,13 +420,13 @@ const INITIAL_DEFAULT_CROPS = [
 // ============================================================================
 // SEARCHABLE DROPDOWN REUSABLE COMPONENT
 // ============================================================================
-function SearchableSelect({ 
-  label, 
-  questionNum, 
-  value, 
-  onChange, 
-  options = [], 
-  placeholder = 'Select or search...', 
+function SearchableSelect({
+  label,
+  questionNum,
+  value,
+  onChange,
+  options = [],
+  placeholder = 'Select or search...',
   allowCustom = true,
   helperText = '',
   required = false
@@ -481,11 +481,10 @@ function SearchableSelect({
 
       <div
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full flex items-center justify-between px-3 py-2 bg-white border rounded-xl cursor-pointer transition-all text-xs ${
-          isOpen 
-            ? 'border-emerald-600 ring-2 ring-emerald-500/20 shadow-xs' 
+        className={`w-full flex items-center justify-between px-3 py-2 bg-white border rounded-xl cursor-pointer transition-all text-xs ${isOpen
+            ? 'border-emerald-600 ring-2 ring-emerald-500/20 shadow-xs'
             : 'border-slate-200 hover:border-slate-300'
-        }`}
+          }`}
       >
         <span className={`font-semibold truncate ${value ? 'text-slate-900' : 'text-slate-400'}`}>
           {value || placeholder}
@@ -536,11 +535,10 @@ function SearchableSelect({
                     key={idx}
                     type="button"
                     onClick={() => handleSelect(itemVal)}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
-                      isSelected 
-                        ? 'bg-emerald-50 text-emerald-800 font-bold' 
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${isSelected
+                        ? 'bg-emerald-50 text-emerald-800 font-bold'
                         : 'text-slate-700 hover:bg-slate-100'
-                    }`}
+                      }`}
                   >
                     <div className="truncate">
                       <span>{itemVal}</span>
@@ -694,6 +692,7 @@ export default function MyCrops() {
 
   // Open modal for Editing Crop
   const handleOpenEditModal = (crop) => {
+    if (!crop) return;
     setModalMode('edit');
     setEditingCropId(crop.id);
     setFormData({
@@ -703,17 +702,17 @@ export default function MyCrops() {
       isOrganic: crop.isOrganic ? 'Yes' : 'No',
       availableFrom: crop.availableFrom || '',
       availableTo: crop.availableTo || '',
-      totalQuantity: crop.totalQuantity !== undefined ? crop.totalQuantity.toString() : (crop.stock ? crop.stock.toString() : ''),
+      totalQuantity: crop.totalQuantity != null ? String(crop.totalQuantity) : (crop.stock != null ? String(crop.stock) : ''),
       quantityUnit: crop.quantityUnit || 'Quintal',
       packingType: crop.packingType || 'Gunny Bag',
-      pricePerUnit: crop.pricePerUnit !== undefined ? crop.pricePerUnit.toString() : (crop.price ? crop.price.toString() : ''),
+      pricePerUnit: crop.pricePerUnit != null ? String(crop.pricePerUnit) : (crop.price != null ? String(crop.price) : ''),
       harvestDate: crop.harvestDate || '',
-      moisturePercentage: crop.moisturePercentage !== undefined ? crop.moisturePercentage.toString() : '',
+      moisturePercentage: crop.moisturePercentage != null ? String(crop.moisturePercentage) : '',
       image: crop.image || '',
-      imageFileName: crop.image ? 'Attached Photo' : '',
+      imageFileName: crop.image ? (crop.imageFileName || 'Attached Photo') : '',
       certificate: crop.certificate || '',
       certificateFileName: crop.certificateFileName || '',
-      certificateFileSize: ''
+      certificateFileSize: crop.certificateFileSize || ''
     });
     setIsModalOpen(true);
   };
@@ -721,7 +720,7 @@ export default function MyCrops() {
   // Delete Crop
   const handleDeleteCrop = (cropId, cropName) => {
     if (window.confirm(lang === 'hi' ? `क्या आप निश्चित रूप से "${cropName}" को हटाना चाहते हैं?` : `Are you sure you want to delete "${cropName}"?`)) {
-      setCrops((prev) => prev.filter((item) => item.id !== cropId));
+      setCrops((prev) => prev.filter((item) => String(item.id) !== String(cropId)));
       triggerToast(
         lang === 'hi' ? `"${cropName}" को हटाया गया` : `"${cropName}" removed from your crops`,
         'info'
@@ -788,8 +787,8 @@ export default function MyCrops() {
       return;
     }
 
-    const formattedSize = file.size > 1024 * 1024 
-      ? (file.size / (1024 * 1024)).toFixed(2) + ' MB' 
+    const formattedSize = file.size > 1024 * 1024
+      ? (file.size / (1024 * 1024)).toFixed(2) + ' MB'
       : (file.size / 1024).toFixed(0) + ' KB';
 
     const reader = new FileReader();
@@ -874,25 +873,25 @@ export default function MyCrops() {
     } else {
       setCrops((prev) =>
         prev.map((item) =>
-          item.id === editingCropId
+          String(item.id) === String(editingCropId)
             ? {
-                ...item,
-                name: formData.cropName,
-                nameHi: matchedCrop?.nameHi || formData.cropName,
-                category: formData.cropCategory,
-                variety: formData.variety,
-                isOrganic: isOrganicBool,
-                availableFrom: formData.availableFrom,
-                availableTo: formData.availableTo,
-                totalQuantity: qtyNum,
-                quantityUnit: formData.quantityUnit,
-                packingType: formData.packingType,
-                pricePerUnit: priceNum,
-                harvestDate: formData.harvestDate,
-                moisturePercentage: moistureNum,
-                image: finalImage,
-                certificateFileName: formData.certificateFileName || item.certificateFileName
-              }
+              ...item,
+              name: formData.cropName,
+              nameHi: matchedCrop?.nameHi || formData.cropName,
+              category: formData.cropCategory,
+              variety: formData.variety || item.variety || 'Standard Quality',
+              isOrganic: isOrganicBool,
+              availableFrom: formData.availableFrom,
+              availableTo: formData.availableTo,
+              totalQuantity: qtyNum,
+              quantityUnit: formData.quantityUnit,
+              packingType: formData.packingType,
+              pricePerUnit: priceNum,
+              harvestDate: formData.harvestDate,
+              moisturePercentage: moistureNum,
+              image: finalImage,
+              certificateFileName: formData.certificateFileName || item.certificateFileName
+            }
             : item
         )
       );
@@ -907,13 +906,13 @@ export default function MyCrops() {
   // Filter crops
   const filteredCrops = crops.filter((crop) => {
     const q = searchQuery.toLowerCase();
-    const matchesSearch = 
+    const matchesSearch =
       crop.name.toLowerCase().includes(q) ||
       (crop.nameHi && crop.nameHi.toLowerCase().includes(q)) ||
       crop.category.toLowerCase().includes(q) ||
       (crop.variety && crop.variety.toLowerCase().includes(q)) ||
       (crop.packingType && crop.packingType.toLowerCase().includes(q));
-    
+
     const matchesCategory = selectedCategory === 'All' || crop.category === selectedCategory;
 
     return matchesSearch && matchesCategory;
@@ -970,16 +969,15 @@ export default function MyCrops() {
     <div className="space-y-6 pb-12 font-sans text-slate-800">
       {/* SUCCESS / INFO TOAST NOTIFICATION */}
       {toast.show && (
-        <div className={`fixed top-20 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl border backdrop-blur-md animate-in fade-in slide-in-from-top-4 duration-300 ${
-          toast.type === 'info' 
-            ? 'bg-slate-900/90 text-white border-slate-700' 
+        <div className={`fixed top-20 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl border backdrop-blur-md animate-in fade-in slide-in-from-top-4 duration-300 ${toast.type === 'info'
+            ? 'bg-slate-900/90 text-white border-slate-700'
             : 'bg-emerald-900/90 text-white border-emerald-400/40'
-        }`}>
+          }`}>
           <div className={`p-1 rounded-full text-white ${toast.type === 'info' ? 'bg-slate-600' : 'bg-emerald-500'}`}>
             {toast.type === 'info' ? <AlertCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
           </div>
           <p className="text-xs font-bold">{toast.message}</p>
-          <button 
+          <button
             onClick={() => setToast({ show: false, message: '', type: 'success' })}
             className="ml-2 text-slate-300 hover:text-white"
           >
@@ -1058,11 +1056,10 @@ export default function MyCrops() {
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap cursor-pointer text-xs ${
-                  isSelected
+                className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap cursor-pointer text-xs ${isSelected
                     ? 'bg-emerald-700 text-white shadow-xs font-bold'
                     : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                }`}
+                  }`}
               >
                 {cat === 'All' ? curText.allCategory : cat}
               </button>
@@ -1124,7 +1121,7 @@ export default function MyCrops() {
                       }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    
+
                     {/* Image Top Overlay Badges */}
                     <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1 pointer-events-none">
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/95 backdrop-blur-md text-emerald-900 border border-white/50 shadow-2xs">
@@ -1165,7 +1162,7 @@ export default function MyCrops() {
                     <h3 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-emerald-700 transition-colors truncate">
                       {lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name}
                     </h3>
-                    
+
                     {crop.variety && (
                       <p className="text-[11px] text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
                         <Tag className="w-2.5 h-2.5 text-slate-400 shrink-0" />
@@ -1243,7 +1240,7 @@ export default function MyCrops() {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150">
           <div className="bg-[#f8fafc] w-full max-w-3xl rounded-3xl border border-slate-200/90 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col my-auto animate-in zoom-in-95 duration-150">
-            
+
             {/* Modal Top Header */}
             <div className="px-5 py-3.5 bg-white border-b border-slate-100 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
@@ -1271,7 +1268,7 @@ export default function MyCrops() {
 
             {/* Modal Form Scrollable Body */}
             <form onSubmit={handleSaveProduct} className="overflow-y-auto p-4 sm:p-5 custom-scrollbar flex-1 space-y-4">
-              
+
               {/* SECTION 1: CROP IDENTITY (Q1, Q2, Q3, Q4) */}
               <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs space-y-3.5">
                 <div className="flex items-center gap-1.5 pb-2 border-b border-slate-100">
@@ -1352,11 +1349,10 @@ export default function MyCrops() {
                   <div className="grid grid-cols-2 gap-2.5 max-w-sm">
                     <label
                       onClick={() => setFormData({ ...formData, isOrganic: 'Yes' })}
-                      className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${
-                        formData.isOrganic === 'Yes'
+                      className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${formData.isOrganic === 'Yes'
                           ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900 ring-2 ring-emerald-500/20'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         <input
@@ -1377,11 +1373,10 @@ export default function MyCrops() {
 
                     <label
                       onClick={() => setFormData({ ...formData, isOrganic: 'No' })}
-                      className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${
-                        formData.isOrganic === 'No'
+                      className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${formData.isOrganic === 'No'
                           ? 'border-slate-800 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         <input
@@ -1645,11 +1640,10 @@ export default function MyCrops() {
                         if (f) processImageFile(f);
                       }}
                       onClick={() => imageInputRef.current?.click()}
-                      className={`border-2 border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
-                        isImageDragging
+                      className={`border-2 border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isImageDragging
                           ? 'border-emerald-500 bg-emerald-50/50'
                           : 'border-slate-200 hover:border-emerald-400/80 bg-slate-50/40 hover:bg-emerald-50/20'
-                      }`}
+                        }`}
                     >
                       {formData.image ? (
                         <div className="w-full flex items-center gap-2.5 p-1.5 bg-white rounded-lg border border-slate-200">
@@ -1717,11 +1711,10 @@ export default function MyCrops() {
                         if (f) processCertFile(f);
                       }}
                       onClick={() => certInputRef.current?.click()}
-                      className={`border-2 border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
-                        isCertDragging
+                      className={`border-2 border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isCertDragging
                           ? 'border-indigo-500 bg-indigo-50/50'
                           : 'border-slate-200 hover:border-indigo-400/80 bg-slate-50/40 hover:bg-indigo-50/20'
-                      }`}
+                        }`}
                     >
                       {formData.certificateFileName ? (
                         <div className="w-full flex items-center gap-2.5 p-1.5 bg-white rounded-lg border border-slate-200">

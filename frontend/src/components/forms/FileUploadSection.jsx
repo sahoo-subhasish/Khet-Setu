@@ -132,15 +132,14 @@ export default function FileUploadSection({
             onDragLeave={(e) => { e.preventDefault(); setDragActive(false); }}
             onDragOver={(e) => { e.preventDefault(); }}
             onDrop={handleDrop}
-            className={`relative border-2 border-dashed rounded-xl p-4 text-center transition-all cursor-pointer ${
-              docError
+            className={`relative border-2 border-dashed rounded-xl p-4 text-center transition-all cursor-pointer ${docError
                 ? 'border-red-400 bg-red-50/40'
                 : dragActive
-                ? 'border-emerald-600 bg-emerald-50'
-                : verification.docUrl
-                ? 'border-emerald-500 bg-emerald-50/40'
-                : 'border-slate-300 hover:border-emerald-500 bg-slate-50/60 hover:bg-emerald-50/20'
-            }`}
+                  ? 'border-emerald-600 bg-emerald-50'
+                  : verification.docUrl
+                    ? 'border-emerald-500 bg-emerald-50/40'
+                    : 'border-slate-300 hover:border-emerald-500 bg-slate-50/60 hover:bg-emerald-50/20'
+              }`}
           >
             <input
               type="file"
