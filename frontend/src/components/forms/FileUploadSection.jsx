@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Upload, FileText, CheckCircle, X, ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function FileUploadSection({
   docTypeOptions = [],
@@ -30,7 +31,7 @@ export default function FileUploadSection({
       const formData = new FormData();
       formData.append('document', file);
 
-      const response = await fetch('/api/upload/document', {
+      const response = await apiFetch('/api/upload/document', {
         method: 'POST',
         body: formData,
       });

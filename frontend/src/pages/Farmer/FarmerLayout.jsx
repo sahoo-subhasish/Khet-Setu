@@ -334,13 +334,20 @@ export default function FarmerLayout() {
               <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white"></span>
             </button>
 
-            {/* User Mini Profile Badge */}
-            <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-7 h-7 rounded-full bg-emerald-700 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+            {/* User Mini Profile Badge (Clickable to Edit/View Profile Details) */}
+            <button
+              onClick={() => navigate('/profile-completion')}
+              className="flex items-center gap-2 pl-2 sm:border-l border-slate-200 hover:opacity-85 transition-all cursor-pointer group"
+              title={lang === 'hi' ? 'अपनी प्रोफ़ाइल देखें और संपादित करें' : 'View & Edit Profile Details'}
+            >
+              <div className="w-7.5 h-7.5 sm:w-8 sm:h-8 rounded-full bg-emerald-700 text-white flex items-center justify-center font-bold text-xs shadow-xs group-hover:bg-emerald-800 transition-colors shrink-0">
                 {userName.charAt(0).toUpperCase()}
               </div>
-              <span className="text-xs font-bold text-slate-800 truncate max-w-[120px]">{userName}</span>
-            </div>
+              <div className="hidden sm:flex flex-col text-left">
+                <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">{userName}</span>
+                <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{lang === 'hi' ? 'प्रोफ़ाइल संपादित करें' : 'Edit Profile'}</span>
+              </div>
+            </button>
           </div>
         </header>
 

@@ -93,7 +93,7 @@ const cropListingSchema = new mongoose.Schema(
     },
     unit: {
       type: String,
-      enum: ['kg', 'quintal', 'ton', 'bag', 'crate'],
+      enum: ['kg', 'quintal'],
       default: 'quintal',
     },
     minOrderQuantity: {

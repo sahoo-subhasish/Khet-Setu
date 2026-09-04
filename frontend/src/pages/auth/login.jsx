@@ -6,6 +6,7 @@ import LanguageSelect from '../../components/LanguageSelect';
 import HeroIllustration from '../../components/HeroIllustration';
 import HelpModal from '../../components/HelpModal';
 import { translations } from '../../utils/translations';
+import { apiFetch, getAuthToken } from '../../utils/apiClient';
 
 export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const navigate = useNavigate();
@@ -156,6 +157,8 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
     otpInputsRef.current[0]?.focus();
   };
 
+
+
   // Submit OTP Verification
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
@@ -182,13 +185,76 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         throw new Error(data.message || authT.errors.incorrectOtp || `Error: ${res.status}`);
       }
 
+      if (data.token) {
+        try {
+          localStorage.setItem('khetsetu_auth_token', data.token);
+        } catch (err) {
+          console.warn('Token storage error:', err);
+        }
+      }
+
+      // Query /api/profile/me to verify if user has already completed their profile
+      let targetRedirect = '/profile-completion';
+      try {
+        const profileRes = await apiFetch('/api/profile/me');
+        if (profileRes.ok) {
+          const profileJson = await profileRes.json();
+          const roleProfile = profileJson.roleProfile;
+          const userRole = profileJson.user?.role || 'farmer';
+
+          const feRole =
+            userRole === 'industrial_buyer' || userRole === 'individual_buyer'
+              ? 'dealer'
+              : userRole === 'delivery_agent'
+                ? 'transporter'
+                : userRole === 'hub'
+                  ? 'hub'
+                  : userRole;
+
+          const hasProfileBuilt = Boolean(
+            roleProfile && (
+              roleProfile.fullName ||
+              roleProfile.farmName ||
+              roleProfile.fpoName ||
+              roleProfile.companyName ||
+              roleProfile.hubName ||
+              roleProfile.drivingLicenseNumber ||
+              roleProfile.address?.district ||
+              roleProfile.address?.state
+            )
+          );
+
+          if (hasProfileBuilt) {
+            targetRedirect = `/${feRole}/profile`;
+            try {
+              localStorage.setItem('khetsetu_user_profile', JSON.stringify({
+                phone: phoneNumber,
+                frontendRole: feRole,
+                role: userRole,
+                profileCompleted: true,
+                profileData: roleProfile,
+              }));
+            } catch (storageErr) {
+              console.warn('Storage warning:', storageErr);
+            }
+          }
+        }
+      } catch (pErr) {
+        console.warn('Profile fetch check warning:', pErr.message);
+      }
+
       showToast(authT.toasts.loginSuccess, 'success');
       if (onLoginSuccess) {
         onLoginSuccess({ phoneNumber, currentLang, userData: data });
       }
-      navigate('/profile-completion', {
-        state: { phoneNumber, language: currentLang, userData: data }
-      });
+
+      if (targetRedirect === '/profile-completion') {
+        navigate('/profile-completion', {
+          state: { phoneNumber, language: currentLang, userData: data }
+        });
+      } else {
+        navigate(targetRedirect);
+      }
     } catch (err) {
       console.error('Verify OTP Error:', err);
       setErrorMessage(err.message || authT.errors.incorrectOtp || 'Invalid or expired OTP. Please try again.');

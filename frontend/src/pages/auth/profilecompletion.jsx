@@ -24,6 +24,7 @@ import TransporterForm from '../../components/forms/TransporterForm';
 import HubManagerForm from '../../components/forms/HubManagerForm';
 import { translations } from '../../utils/translations';
 import { mapRoleToBackend } from '../../utils/roleMapper';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function ProfileCompletion({
   onProfileSubmit,
@@ -50,7 +51,7 @@ export default function ProfileCompletion({
   useEffect(() => {
     const fetchExistingProfile = async () => {
       try {
-        const res = await fetch('/api/profile/me', { credentials: 'include' });
+        const res = await apiFetch('/api/profile/me');
         if (!res.ok) return;
         const data = await res.json();
 
@@ -73,6 +74,11 @@ export default function ProfileCompletion({
           const rawName = data.user?.name || '';
           const isPlaceholderName = !rawName || /^User\s*\d*$/i.test(rawName) || rawName === 'KhetSetu User';
           const validName = isPlaceholderName ? '' : rawName;
+
+          // Automatically advance to Step 2 (Form) if editing an existing profile
+          if (data.roleProfile) {
+            setCurrentStep(2);
+          }
 
           setFormData((prev) => ({
             ...prev,
@@ -423,10 +429,8 @@ export default function ProfileCompletion({
 
     try {
       // 1. Update user role in MongoDB
-      const roleRes = await fetch('/api/profile/role', {
+      const roleRes = await apiFetch('/api/profile/role', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({ role: backendRole }),
       });
       const roleData = await roleRes.json().catch(() => ({}));
@@ -435,10 +439,8 @@ export default function ProfileCompletion({
       }
 
       // 2. Save complete role document in MongoDB Atlas
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify(roleSpecificData),
       });
 
