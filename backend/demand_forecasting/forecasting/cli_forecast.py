@@ -16,9 +16,15 @@ import pyarrow.dataset as pa_ds
 
 from .series import SeriesKey, SeriesConfig
 from .dataset import build_dataset, GapConfig, daily_vs_weekly_summary, format_sparsity_report
+from .demand_pressure import build_demand_pressure
 from .features import add_features
 from .evaluation import temporal_split, walk_forward_evaluate
 from .readiness import assess_series, rank_benchmark_series
+from .walk_forward import default_windows, evaluate_window, summarize
+from .intervals import (  # noqa: E402
+    calibrate_from_residuals, evaluate_calibration_oos, price_oos_residuals,
+    save_calibration,
+)
 
 
 def setup_logging(verbose: bool = False):
@@ -327,6 +333,86 @@ def cmd_forecast_predict(args):
     print(f"Predicted {cfg.target}: {pred:.2f}")
 
 
+def cmd_forecast_walk_forward(args):
+    """Walk-forward / rolling-backtest evaluation of the demand-pressure system."""
+    setup_logging(args.verbose)
+    import json as _json
+    cfg = _make_config(args)
+    gap_cfg = GapConfig(short_gap_max=args.short_gap_max, method=args.gap_method)
+    base = build_dataset(cfg, db_path=args.db, gap_cfg=gap_cfg)
+    ratio_dpi = build_demand_pressure(base, variant="ratio")
+    log_dpi = build_demand_pressure(base, variant="log")
+    windows = default_windows(tuple(int(y) for y in args.test_years.split(",")))
+    horizons = tuple(int(h) for h in args.horizons.split(","))
+    ratio_feats = add_features(ratio_dpi, horizons=list(horizons),
+                               include_arrivals=False)
+    log_feats = add_features(log_dpi, horizons=list(horizons),
+                             include_arrivals=False)
+    rows = []
+    for w in windows:
+        print(f"window {w.name}: train<={w.train_end} test {w.test_start}..{w.test_end}",
+              flush=True)
+        rows.extend(evaluate_window(ratio_feats, log_feats, w,
+                                    horizons=list(horizons)))
+    summary = summarize(rows)
+    report = {
+        "series": cfg.key.label(), "target": cfg.target,
+        "windows": [w.as_dict() for w in windows],
+        "disclaimer": ("Demand Pressure is an ESTIMATED PROXY target; arrivals "
+                       "are SUPPLY, not demand."),
+        "summary": summary, "rows": rows,
+    }
+    with open(args.output, "w", encoding="utf-8") as f:
+        _json.dump(report, f, indent=2, default=str)
+    print(f"\nSaved walk-forward report: {args.output}")
+
+
+def cmd_forecast_calibrate(args):
+    """Build/persist a per-horizon empirical price-interval calibration, and
+    report out-of-sample coverage/width. No model artifacts are retrained."""
+    setup_logging(args.verbose)
+    import json as _json
+    cfg = _make_config(args)
+    gap_cfg = GapConfig(short_gap_max=args.short_gap_max, method=args.gap_method)
+    base = build_dataset(cfg, db_path=args.db, gap_cfg=gap_cfg)
+    horizons = tuple(int(h) for h in args.horizons.split(","))
+    residuals = price_oos_residuals(base, horizons=horizons,
+                                    n_folds=args.n_folds,
+                                    include_arrivals=not args.no_arrivals,
+                                    seed=int(args.seed))
+    cals = calibrate_from_residuals(residuals,
+                                    quantiles=tuple(float(q) for q in
+                                                    args.quantiles.split(",")))
+    if args.output:
+        save_calibration(cals, args.output)
+    oos = evaluate_calibration_oos(base, horizons=horizons,
+                                   n_folds=args.n_folds,
+                                   include_arrivals=not args.no_arrivals,
+                                   seed=int(args.seed),
+                                   quantiles=tuple(float(q) for q in
+                                                   args.quantiles.split(",")))
+    report = {
+        "series": cfg.key.label(),
+        "quantiles": [float(q) for q in args.quantiles.split(",")],
+        "per_horizon": {str(h): {**cals[h].metadata(),
+                                 "oos": oos.get(h, {})}
+                        for h in sorted(horizons) if h in cals},
+    }
+    if args.eval_output:
+        with open(args.eval_output, "w", encoding="utf-8") as f:
+            _json.dump(report, f, indent=2, default=str)
+        print(f"\nSaved interval report: {args.eval_output}")
+    for h in sorted(horizons):
+        c = cals.get(h)
+        o = oos.get(h, {})
+        if c is None:
+            continue
+        print(f"  h={h}d n_cal={c.n} lo_p={c.lo_percentile:.2f} "
+              f"hi_p={c.hi_percentile:.2f} | OOS n={o.get('n_eval')} "
+              f"coverage={o.get('coverage_rate')} "
+              f"mean_width={o.get('mean_width')}")
+
+
 def register_forecast_commands(subparsers):
     """Attach forecast-* subcommands to the existing collector CLI parser."""
     p_build = subparsers.add_parser(
@@ -412,6 +498,43 @@ def register_forecast_commands(subparsers):
     p_spars.add_argument("--gap-method", type=str, default="ffill",
                          choices=["ffill", "none"])
     p_spars.add_argument("--verbose", "-v", action="store_true")
+
+    p_wf = subparsers.add_parser(
+        "forecast-walk-forward",
+        help="Walk-forward / rolling-backtest evaluation of the DPI models vs baselines")
+    _add_series_args(p_wf)
+    p_wf.add_argument("--target", type=str, default="modal_price",
+                      choices=["modal_price", "arrival_quantity"])
+    p_wf.add_argument("--test-years", type=str, default="2023,2024,2025",
+                      help="Comma-separated calendar years to use as test windows")
+    p_wf.add_argument("--horizons", type=str, default="1,3,7")
+    p_wf.add_argument("--short-gap-max", type=int, default=7)
+    p_wf.add_argument("--gap-method", type=str, default="ffill",
+                      choices=["ffill", "none"])
+    p_wf.add_argument("--output", "-o", type=str,
+                      default="data/walk_forward_report.json")
+    p_wf.add_argument("--verbose", "-v", action="store_true")
+
+    p_cal = subparsers.add_parser(
+        "forecast-calibrate",
+        help="Build per-horizon empirical price prediction intervals (OOS residuals)")
+    _add_series_args(p_cal)
+    p_cal.add_argument("--target", type=str, default="modal_price",
+                       choices=["modal_price", "arrival_quantity"])
+    p_cal.add_argument("--horizons", type=str, default="1,3,7")
+    p_cal.add_argument("--quantiles", type=str, default="0.10,0.90",
+                       help="Comma-separated lo,hi residual quantiles")
+    p_cal.add_argument("--n-folds", type=int, default=4)
+    p_cal.add_argument("--seed", type=int, default=42)
+    p_cal.add_argument("--no-arrivals", action="store_true")
+    p_cal.add_argument("--short-gap-max", type=int, default=7)
+    p_cal.add_argument("--gap-method", type=str, default="ffill",
+                       choices=["ffill", "none"])
+    p_cal.add_argument("--output", "-o", type=str,
+                       default="data/price_interval_calibration.json")
+    p_cal.add_argument("--eval-output", type=str,
+                       default="data/price_interval_report.json")
+    p_cal.add_argument("--verbose", "-v", action="store_true")
 
     p_bench = subparsers.add_parser(
         "forecast-benchmarks",

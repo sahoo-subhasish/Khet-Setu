@@ -34,6 +34,7 @@ import pandas as pd
 from .dataset import GapConfig, build_dataset
 from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
 from .features import add_features
+from .intervals import IntervalCalibration, load_calibration
 from .model_gbt import load_model
 from .readiness import assess_series
 from .series import DEFAULT_DB_PATH, SeriesConfig, SeriesKey
@@ -132,9 +133,16 @@ class ForecastPoint:
     target_date: str
     predicted_value: float
     model_path: str
+    lower_bound: Optional[float] = None
+    upper_bound: Optional[float] = None
+    interval_method: Optional[str] = None
+    interval_quantiles: Optional[List[float]] = None
+    calibration_sample_size: Optional[int] = None
+    interval_is_empirical: bool = True
 
     def to_dict(self) -> dict:
-        return dict(self.__dict__)
+        d = dict(self.__dict__)
+        return d
 
 
 @dataclass
@@ -243,7 +251,8 @@ class ForecastService:
                  dpi_model_fmt: str = DEFAULT_DPI_MODEL_FMT,
                  gap_cfg: Optional[GapConfig] = None,
                  model_source: str = "ceda",
-                 max_staleness_days: int = 7) -> None:
+                 max_staleness_days: int = 7,
+                 interval_calibration_path: Optional[str] = None) -> None:
         self.db_path = db_path
         self.price_model_fmt = price_model_fmt
         self.dpi_model_fmt = dpi_model_fmt
@@ -254,8 +263,29 @@ class ForecastService:
         # A model whose inference state is older than this many days relative
         # to the latest available market data is reported as stale.
         self.max_staleness_days = max_staleness_days
+        # Optional path to a persisted per-horizon empirical calibration
+        # artifact (see forecasting/intervals.py). None disables intervals.
+        self.interval_calibration_path = interval_calibration_path
+        self._interval_cache: Dict[int, IntervalCalibration] | None = None
 
     # ------------------------------------------------------------ internals
+    def _intervals(self) -> Dict[int, IntervalCalibration]:
+        """Loads (and caches) the per-horizon prediction calibration.
+
+        If no calibration artifact is configured or present, returns {} so the
+        service degrades gracefully to point forecasts (no interval metadata).
+        """
+        if self.interval_calibration_path is None:
+            return {}
+        if self._interval_cache is None:
+            try:
+                self._interval_cache = load_calibration(self.interval_calibration_path)
+            except FileNotFoundError:
+                logger.warning("No interval calibration artifact at %r; "
+                               "serving point forecasts without ranges",
+                               self.interval_calibration_path)
+                self._interval_cache = {}
+        return self._interval_cache
     def _load_artifact(self, path_fmt: str, horizon: int,
                        target: str) -> Tuple[Any, bool]:
         path = path_fmt.format(h=horizon)
@@ -434,19 +464,34 @@ class ForecastService:
 
         points: List[ForecastPoint] = []
         prov: List[Provenance] = []
+        calib = self._intervals()
         for h in sorted(set(int(x) for x in horizons)):
             artifact, inc_arr = self._load_artifact(
                 self.price_model_fmt, h, "modal_price")
             self._check_series(artifact, ident)
             feats = add_features(base, horizons=[h], include_arrivals=inc_arr)
             pred = float(artifact.predict_matrix(feats.iloc[[-1]])[0])
+            lo = hi = None
+            method = qs = n_cal = None
+            cal = calib.get(h)
+            if cal is not None:
+                bounds = cal.apply(pred)
+                lo, hi = bounds["lower_bound"], bounds["upper_bound"]
+                m = cal.metadata()
+                method, qs, n_cal = m["interval_method"], m["interval_quantiles"], \
+                    m["calibration_sample_size"]
             points.append(ForecastPoint(
                 horizon_days=h, target="modal_price",
                 as_of_date=str(pd.Timestamp(as_of).date()),
                 target_date=str(pd.Timestamp(as_of).date()
                                 + pd.Timedelta(days=h)),
                 predicted_value=round(pred, 2),
-                model_path=self.price_model_fmt.format(h=h)))
+                model_path=self.price_model_fmt.format(h=h),
+                lower_bound=lo, upper_bound=hi,
+                interval_method=method, interval_quantiles=qs,
+                calibration_sample_size=n_cal,
+                interval_is_empirical=(cal.interval_is_empirical
+                                       if cal else True)))
             prov.append(self._provenance(ident, artifact,
                                          self.price_model_fmt.format(h=h)))
         return ForecastResponse(

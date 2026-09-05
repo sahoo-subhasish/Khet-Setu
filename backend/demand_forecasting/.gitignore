@@ -28,3 +28,10 @@ __pycache__/
 # --- Generated debug / live-check output files ---
 scripts/*_output.txt
 scripts/probe_err.txt
+
+data/datagov_hist_*.csv
+data/stitched_price_*.csv
+
+# Stitched-price experiment artifacts (local, not committed)
+data/_gbt_stitched_h*.joblib
+data/stitched_retrain_report.json

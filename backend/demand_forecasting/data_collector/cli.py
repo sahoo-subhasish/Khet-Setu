@@ -357,6 +357,8 @@ def main():
             "forecast-sparsity": fc.cmd_forecast_sparsity,
             "forecast-train": fc.cmd_forecast_train,
             "forecast-predict": fc.cmd_forecast_predict,
+            "forecast-walk-forward": fc.cmd_forecast_walk_forward,
+            "forecast-calibrate": fc.cmd_forecast_calibrate,
         }[args.command]
         handler(args)
     else:
