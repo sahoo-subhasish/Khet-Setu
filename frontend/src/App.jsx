@@ -7,6 +7,11 @@ import FarmerProfile from './pages/Farmer/FarmerProfile';
 import MyCrops from './pages/Farmer/MyCrops';
 import DemandForecast from './pages/Farmer/DemandForecast';
 import OrderStatus from './pages/Farmer/OrderStatus';
+import DealerLayout from './pages/Dealer/DealerLayout';
+import DealerProducts from './pages/Dealer/DealerProducts';
+import DealerProductDetail from './pages/Dealer/DealerProductDetail';
+import DealerCheckout from './pages/Dealer/DealerCheckout';
+import DealerOrders from './pages/Dealer/DealerOrders';
 
 function App() {
   // Callback when profile is completed and submitted
@@ -42,17 +47,25 @@ function App() {
             <Route path="orders" element={<OrderStatus />} />
           </Route>
 
+          {/* Dealer & Buyer Dashboard Routes (2 Options: Products & My Orders) */}
+          <Route path="/dealer" element={<DealerLayout />}>
+            <Route index element={<Navigate to="/dealer/products" replace />} />
+            <Route path="products" element={<DealerProducts />} />
+            <Route path="product-detail" element={<DealerProductDetail />} />
+            <Route path="checkout" element={<DealerCheckout />} />
+            <Route path="orders" element={<DealerOrders />} />
+            <Route path="profile" element={<Navigate to="/dealer/products" replace />} />
+          </Route>
+
           {/* Aliases for roles to direct to unified agricultural portal */}
           <Route path="/fpo" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/fpo/*" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/dealer" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/dealer/*" element={<Navigate to="/farmer/profile" replace />} />
+          <Route path="/buyer" element={<Navigate to="/dealer/products" replace />} />
+          <Route path="/buyer/*" element={<Navigate to="/dealer/products" replace />} />
           <Route path="/transporter" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/transporter/*" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/hub" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/hub/*" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/buyer" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/buyer/*" element={<Navigate to="/farmer/profile" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />
