@@ -225,7 +225,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
           );
 
           if (hasProfileBuilt) {
-            targetRedirect = `/${feRole}/profile`;
+            targetRedirect = feRole === 'dealer' ? '/dealer/products' : `/${feRole}/profile`;
             try {
               localStorage.setItem('khetsetu_user_profile', JSON.stringify({
                 phone: phoneNumber,

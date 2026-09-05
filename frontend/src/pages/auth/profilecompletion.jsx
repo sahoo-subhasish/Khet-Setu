@@ -47,61 +47,6 @@ export default function ProfileCompletion({
   const [submitError, setSubmitError] = useState('');
   const [submittedPayload, setSubmittedPayload] = useState(null);
 
-  // Auto-fetch & pre-populate existing profile data if logging in with an existing phone number
-  useEffect(() => {
-    const fetchExistingProfile = async () => {
-      try {
-        const res = await apiFetch('/api/profile/me');
-        if (!res.ok) return;
-        const data = await res.json();
-
-        if (data.user && data.user.role) {
-          const feRole =
-            data.user.role === 'individual_buyer' || data.user.role === 'industrial_buyer'
-              ? 'dealer'
-              : data.user.role === 'delivery_agent'
-                ? 'transporter'
-                : data.user.role === 'hub'
-                  ? 'hubManager'
-                  : data.user.role;
-
-          setSelectedRole(feRole);
-        }
-
-        if (data.roleProfile || data.savedFields || data.user) {
-          const profile = data.roleProfile || {};
-          const saved = data.savedFields || {};
-          const rawName = data.user?.name || '';
-          const isPlaceholderName = !rawName || /^User\s*\d*$/i.test(rawName) || rawName === 'KhetSetu User';
-          const validName = isPlaceholderName ? '' : rawName;
-
-          // Automatically advance to Step 2 (Form) if editing an existing profile
-          if (data.roleProfile) {
-            setCurrentStep(2);
-          }
-
-          setFormData((prev) => ({
-            ...prev,
-            ...profile,
-            fullName: profile.fullName || validName,
-            aadhaarNumber: profile.aadhaarNumber || saved.aadhaarNumber || prev.aadhaarNumber,
-            gstin: profile.gstin || saved.gstin || prev.gstin,
-            registrationNumber: profile.registrationNumber || saved.registrationNumber || prev.registrationNumber,
-            dealerType: profile.buyerType === 'industrial' ? 'industrial' : 'individual',
-            address: {
-              ...prev.address,
-              ...(saved.address || profile.address || {}),
-            },
-          }));
-        }
-      } catch (err) {
-        console.warn('Could not auto-populate profile:', err);
-      }
-    };
-
-    fetchExistingProfile();
-  }, []);
-
   // Unified form state with 100% field coverage across all backend Mongoose schemas
   const [formData, setFormData] = useState({
     // Standard Address (applied across all schemas)
@@ -174,6 +119,61 @@ export default function ProfileCompletion({
       status: 'pending'
     }
   });
+
+  // Auto-fetch & pre-populate existing profile data if logging in with an existing phone number
+  useEffect(() => {
+    const fetchExistingProfile = async () => {
+      try {
+        const res = await apiFetch('/api/profile/me');
+        if (!res.ok) return;
+        const data = await res.json();
+
+        if (data.user && data.user.role) {
+          const feRole =
+            data.user.role === 'individual_buyer' || data.user.role === 'industrial_buyer'
+              ? 'dealer'
+              : data.user.role === 'delivery_agent'
+                ? 'transporter'
+                : data.user.role === 'hub'
+                  ? 'hubManager'
+                  : data.user.role;
+
+          setSelectedRole(feRole);
+        }
+
+        if (data.roleProfile || data.savedFields || data.user) {
+          const profile = data.roleProfile || {};
+          const saved = data.savedFields || {};
+          const rawName = data.user?.name || '';
+          const isPlaceholderName = !rawName || /^User\s*\d*$/i.test(rawName) || rawName === 'KhetSetu User';
+          const validName = isPlaceholderName ? '' : rawName;
+
+          // Automatically advance to Step 2 (Form) if editing an existing profile
+          if (data.roleProfile) {
+            setCurrentStep(2);
+          }
+
+          setFormData((prev) => ({
+            ...prev,
+            ...profile,
+            fullName: profile.fullName || validName,
+            aadhaarNumber: profile.aadhaarNumber || saved.aadhaarNumber || prev.aadhaarNumber,
+            gstin: profile.gstin || saved.gstin || prev.gstin,
+            registrationNumber: profile.registrationNumber || saved.registrationNumber || prev.registrationNumber,
+            dealerType: profile.buyerType === 'industrial' ? 'industrial' : 'individual',
+            address: {
+              ...prev.address,
+              ...(saved.address || profile.address || {}),
+            },
+          }));
+        }
+      } catch (err) {
+        console.warn('Could not auto-populate profile:', err);
+      }
+    };
+
+    fetchExistingProfile();
+  }, []);
 
   const t = translations[lang] || translations.hi;
   const roleT = t.roleSelection || translations.hi.roleSelection;
@@ -756,6 +756,8 @@ export default function ProfileCompletion({
             onClick={() => {
               if (selectedRole === 'farmer' || selectedRole === 'fpo') {
                 navigate('/farmer/profile');
+              } else if (selectedRole === 'dealer') {
+                navigate('/dealer/products');
               } else {
                 navigate('/');
               }
