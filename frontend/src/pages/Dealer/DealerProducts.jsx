@@ -1,13 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import {
   Search,
   Store,
-  Filter,
   ArrowLeft,
-  ArrowUpDown,
   ShoppingBag,
-  Sparkles,
   MapPin,
   X,
   Plus,
@@ -18,18 +15,18 @@ import {
   ChevronRight,
   ShieldCheck,
   Warehouse,
-  Truck,
   Users,
-  Sprout
+  ShoppingCart,
+  Tag
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { dealerTranslations } from '../../utils/dealerTranslations';
 
 // ============================================================================
-// COMPREHENSIVE PRODUCT CATALOG WITH MULTI-SELLER LISTINGS
+// COMPREHENSIVE PRODUCT CATALOG WITH MULTI-SELLER LISTINGS & VERIFIED IMAGES
 // ============================================================================
 const PRODUCT_CATALOG = [
-  // 🍅 1. FRESH RED TOMATOES (5 Distinct Sellers)
+  // 1. FRESH RED TOMATOES (5 Distinct Sellers)
   {
     id: 'fresh-tomato',
     name: 'Fresh Red Tomato',
@@ -58,7 +55,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'tom-seller-2',
         sellerName: 'Lasalgaon Kisan Collective FPO',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1546094096-0df4bcaaa337?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1561136594-7f68413baa99?auto=format&fit=crop&w=800&q=80',
         variety: 'Abhinav Semi-Determinate Firm',
         location: { district: 'Nashik', state: 'Maharashtra' },
         originHub: 'Lasalgaon Mandi Hub',
@@ -73,7 +70,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'tom-seller-3',
         sellerName: 'Chittoor Progressive Farmers Cluster',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1561136594-7f68413baa99?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1518977822534-7049a61ee0c2?auto=format&fit=crop&w=800&q=80',
         variety: 'Vaishali Hybrid Rich Red',
         location: { district: 'Chittoor', state: 'Andhra Pradesh' },
         originHub: 'Chittoor Mandi Terminal Hub',
@@ -88,7 +85,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'tom-seller-4',
         sellerName: 'Madanapalle Organic Producers',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977822534-7049a61ee0c2?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
         variety: 'Pusa Ruby Open-Pollinated',
         location: { district: 'Annamayya', state: 'Andhra Pradesh' },
         originHub: 'Madanapalle Collection Hub',
@@ -103,7 +100,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'tom-seller-5',
         sellerName: 'Pune Fresh Agro Cooperative',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1582284540020-8acbe03f4924?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1546094096-0df4bcaaa337?auto=format&fit=crop&w=800&q=80',
         variety: 'Roma Processing Grade',
         location: { district: 'Pune', state: 'Maharashtra' },
         originHub: 'Pune Agro Terminal Hub',
@@ -117,7 +114,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌾 2. BASMATI RICE (5 Distinct Sellers)
+  // 2. BASMATI RICE (5 Distinct Sellers)
   {
     id: 'basmati-rice',
     name: 'Basmati Rice 1121',
@@ -176,7 +173,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'rice-seller-4',
         sellerName: 'Dehradun Valley Organics',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1596040033229-a9821ebd058d?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
         variety: 'Pusa Basmati 1401 Silky',
         location: { district: 'Dehradun', state: 'Uttarakhand' },
         originHub: 'Dehradun Agro Hub',
@@ -191,7 +188,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'rice-seller-5',
         sellerName: 'Taraori Rice Farmers Cluster',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1536304929831-ee1ca9d44906?auto=format&fit=crop&w=800&q=80',
         variety: 'Sharbati Paddy Milled',
         location: { district: 'Karnal', state: 'Haryana' },
         originHub: 'Taraori Mandi Hub',
@@ -205,7 +202,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌾 3. SHARBATI WHEAT (5 Distinct Sellers)
+  // 3. SHARBATI WHEAT (5 Distinct Sellers)
   {
     id: 'sharbati-wheat',
     name: 'Sharbati Wheat',
@@ -249,7 +246,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'wheat-seller-3',
         sellerName: 'Narmada Valley Farmers Cluster',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1535914254981-b5012eebbd15?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
         variety: 'HD-2967 High Yield Certified',
         location: { district: 'Narmadapuram', state: 'Madhya Pradesh' },
         originHub: 'Hoshangabad Agro Terminal',
@@ -264,7 +261,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'wheat-seller-4',
         sellerName: 'Raisen Organic Wheat Collective',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=800&q=80',
         variety: 'Khapli Emmer Diabetic Wheat',
         location: { district: 'Raisen', state: 'Madhya Pradesh' },
         originHub: 'Raisen Mandi Hub',
@@ -279,7 +276,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'wheat-seller-5',
         sellerName: 'Harda Kisan Sangh',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1627735483794-55444cf8d80c?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
         variety: 'GW-496 Super Clean',
         location: { district: 'Harda', state: 'Madhya Pradesh' },
         originHub: 'Harda Agro Hub',
@@ -293,7 +290,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🧅 4. RED ONIONS (5 Distinct Sellers)
+  // 4. RED ONIONS (5 Distinct Sellers)
   {
     id: 'red-onion',
     name: 'Red Onion (Nasik)',
@@ -337,7 +334,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'onion-seller-3',
         sellerName: 'Yeola Onion Growers Cluster',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
         variety: 'Nasik Medium Red Round',
         location: { district: 'Nashik', state: 'Maharashtra' },
         originHub: 'Yeola Mandi Hub',
@@ -352,7 +349,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'onion-seller-4',
         sellerName: 'Solapur Red Onion Union',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1587049352846-4a222e784d38?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1580201092675-a0a6a6cafbb1?auto=format&fit=crop&w=800&q=80',
         variety: 'Solapur Deep Pungent Red',
         location: { district: 'Solapur', state: 'Maharashtra' },
         originHub: 'Solapur Agro Hub',
@@ -367,7 +364,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'onion-seller-5',
         sellerName: 'Dindori Agro Cooperative',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977822534-7049a61ee0c2?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
         variety: 'White Dehydration Export Onion',
         location: { district: 'Nashik', state: 'Maharashtra' },
         originHub: 'Dindori Mandi Hub',
@@ -381,7 +378,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🥔 5. POTATOES (5 Distinct Sellers)
+  // 5. POTATOES (5 Distinct Sellers)
   {
     id: 'potato',
     name: 'Potato (Aloo)',
@@ -410,7 +407,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'pot-seller-2',
         sellerName: 'Farrukhabad Aloo Mandi Sangh',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508313880080-c4bef0730395?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
         variety: 'Kufri Pukhraj Early Table',
         location: { district: 'Farrukhabad', state: 'Uttar Pradesh' },
         originHub: 'Farrukhabad Agro Hub',
@@ -425,7 +422,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'pot-seller-3',
         sellerName: 'Indore Malwa Potato Producers',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1568584711075-3d021a7c3ca3?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
         variety: 'Lady Rosetta Crisping Grade',
         location: { district: 'Indore', state: 'Madhya Pradesh' },
         originHub: 'Indore Cold Storage Hub',
@@ -440,7 +437,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'pot-seller-4',
         sellerName: 'Doaba Seed & Potato Growers',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1592394533824-9440e5d68530?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
         variety: 'Kufri Jyoti Table Grade',
         location: { district: 'Jalandhar', state: 'Punjab' },
         originHub: 'Jalandhar Agro Hub',
@@ -455,7 +452,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'pot-seller-5',
         sellerName: 'Hassan Hill Potato Cooperative',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
         variety: 'Desi Red Skin Potato (Lal Aloo)',
         location: { district: 'Hassan', state: 'Karnataka' },
         originHub: 'Hassan Agro Hub',
@@ -469,7 +466,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌽 6. SWEET CORN / MAIZE (4 Distinct Sellers)
+  // 6. SWEET CORN / MAIZE (4 Distinct Sellers)
   {
     id: 'sweet-corn',
     name: 'Sweet Corn (Maize)',
@@ -498,7 +495,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'corn-seller-2',
         sellerName: 'Davanagere Maize Producers FPO',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1627735483794-55444cf8d80c?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
         variety: 'Pioneer 30V92 Yellow Grain',
         location: { district: 'Davanagere', state: 'Karnataka' },
         originHub: 'Davanagere Mandi Hub',
@@ -513,7 +510,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'corn-seller-3',
         sellerName: 'Karimnagar Agro Farmers Collective',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
         variety: 'HQPM-1 Protein Maize',
         location: { district: 'Karimnagar', state: 'Telangana' },
         originHub: 'Karimnagar Agro Hub',
@@ -528,7 +525,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'corn-seller-4',
         sellerName: 'Nabarangpur Tribal Maize FPO',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1535914254981-b5012eebbd15?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
         variety: 'Golden Sweet Cob',
         location: { district: 'Nabarangpur', state: 'Odisha' },
         originHub: 'Nabarangpur Agro Hub',
@@ -542,7 +539,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌻 7. YELLOW MUSTARD (4 Distinct Sellers)
+  // 7. YELLOW MUSTARD (4 Distinct Sellers)
   {
     id: 'yellow-mustard',
     name: 'Yellow Mustard (Sarson)',
@@ -550,13 +547,13 @@ const PRODUCT_CATALOG = [
     category: 'oilseeds',
     categoryLabel: 'Oilseeds',
     categoryLabelHi: 'तिलहन',
-    coverImage: 'https://images.unsplash.com/photo-1508746829417-e6f548d8d6ed?auto=format&fit=crop&w=800&q=80',
+    coverImage: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
     sellers: [
       {
         sellerListingId: 'mus-seller-1',
         sellerName: 'Baldev Singh Dhillon',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508746829417-e6f548d8d6ed?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
         variety: 'Pusa Bold High Oil (42%)',
         location: { district: 'Alwar', state: 'Rajasthan' },
         originHub: 'Alwar Agro Logistics Hub',
@@ -571,7 +568,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'mus-seller-2',
         sellerName: 'Bharatpur Oilseeds Collective',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588668214407-6ea9a6d8c272?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
         variety: 'NRCHB-101 Certified',
         location: { district: 'Bharatpur', state: 'Rajasthan' },
         originHub: 'Bharatpur Mandi Hub',
@@ -586,7 +583,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'mus-seller-3',
         sellerName: 'Chambal Agro Mustard FPO',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
         variety: 'Pusa Jagannath High Pungency',
         location: { district: 'Morena', state: 'Madhya Pradesh' },
         originHub: 'Morena Mandi Hub',
@@ -601,7 +598,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'mus-seller-4',
         sellerName: 'Gwalior Progressive Oil Seeds',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
         variety: 'Yellow Sarson Organic',
         location: { district: 'Gwalior', state: 'Madhya Pradesh' },
         originHub: 'Gwalior Agro Hub',
@@ -615,7 +612,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🥣 8. TOOR DAL / PULSES (4 Distinct Sellers)
+  // 8. TOOR DAL / PULSES (4 Distinct Sellers)
   {
     id: 'toor-dal',
     name: 'Yellow Toor Dal (Pigeon Pea)',
@@ -623,13 +620,13 @@ const PRODUCT_CATALOG = [
     category: 'pulses',
     categoryLabel: 'Pulses & Legumes',
     categoryLabelHi: 'दालें',
-    coverImage: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
+    coverImage: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
     sellers: [
       {
         sellerListingId: 'toor-seller-1',
         sellerName: 'Gulbarga Red Gram Producers',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
         variety: 'GI Tagged Kalaburagi Red Gram',
         location: { district: 'Kalaburagi', state: 'Karnataka' },
         originHub: 'Kalaburagi Mandi Hub',
@@ -659,7 +656,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'toor-seller-3',
         sellerName: 'Akola Pulse Producers Co.',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1596040033229-a9821ebd058d?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
         variety: 'Desi Whole Toor Arhar',
         location: { district: 'Akola', state: 'Maharashtra' },
         originHub: 'Akola Agro Hub',
@@ -674,7 +671,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'toor-seller-4',
         sellerName: 'Tandur Red Gram Collective',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588668214407-6ea9a6d8c272?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
         variety: 'Tandur GI Certified Toor',
         location: { district: 'Vikarabad', state: 'Telangana' },
         originHub: 'Tandur Mandi Hub',
@@ -688,7 +685,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🍊 9. NAGPUR ORANGE (4 Distinct Sellers)
+  // 9. NAGPUR ORANGE (4 Distinct Sellers)
   {
     id: 'nagpur-orange',
     name: 'Nagpur Orange (Santra)',
@@ -717,7 +714,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'org-seller-2',
         sellerName: 'Amravati Orange Orchards',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1582979512210-99b6a53386f9?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
         variety: 'Nagpur Table Mandarin',
         location: { district: 'Amravati', state: 'Maharashtra' },
         originHub: 'Amravati Fruit Hub',
@@ -732,7 +729,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'org-seller-3',
         sellerName: 'Morshi Citrus Producers Association',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1611080626919-7cf5a9dbab5b?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
         variety: 'Export Packed Mandarin',
         location: { district: 'Amravati', state: 'Maharashtra' },
         originHub: 'Morshi Cold Chain Hub',
@@ -761,7 +758,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🍎 10. KASHMIR APPLE (4 Distinct Sellers)
+  // 10. KASHMIR APPLE (4 Distinct Sellers)
   {
     id: 'kashmir-apple',
     name: 'Royal Delicious Apple',
@@ -790,7 +787,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'app-seller-2',
         sellerName: 'Shopian High Altitude Orchards',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1576179635662-9d1983e97e1e?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
         variety: 'Maharaji Deep Red Sweet',
         location: { district: 'Shopian', state: 'Jammu & Kashmir' },
         originHub: 'Shopian Fruit Hub',
@@ -805,7 +802,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'app-seller-3',
         sellerName: 'Kinnaur Apple Growers Collective',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1567306226416-28f0efdc88ce?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
         variety: 'Kinnauri Golden Delicious',
         location: { district: 'Kinnaur', state: 'Himachal Pradesh' },
         originHub: 'Shimla Cold Chain Hub',
@@ -820,7 +817,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'app-seller-4',
         sellerName: 'Kotgarh Valley Cooperative',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1570913149827-d2ac84ab3f9a?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
         variety: 'Rich Red American',
         location: { district: 'Shimla', state: 'Himachal Pradesh' },
         originHub: 'Solan Fruit Logistics Hub',
@@ -834,7 +831,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌶️ 11. GUNTUR RED CHILLI (4 Distinct Sellers)
+  // 11. GUNTUR RED CHILLI (4 Distinct Sellers)
   {
     id: 'red-chilli',
     name: 'Dry Red Chilli (Guntur)',
@@ -863,7 +860,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'chl-seller-2',
         sellerName: 'Khammam Spice Farmers Union',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1565557623262-b51c2513a641?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
         variety: 'Byadagi Color Rich Mild',
         location: { district: 'Khammam', state: 'Telangana' },
         originHub: 'Khammam Spices Hub',
@@ -893,7 +890,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'chl-seller-4',
         sellerName: 'Kurnool Chilli Producers',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1565557623262-b51c2513a641?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
         variety: 'Armoor Red Long',
         location: { district: 'Kurnool', state: 'Andhra Pradesh' },
         originHub: 'Kurnool Spices Hub',
@@ -907,7 +904,7 @@ const PRODUCT_CATALOG = [
     ]
   },
 
-  // 🌿 12. RAW COTTON (4 Distinct Sellers)
+  // 12. RAW COTTON (4 Distinct Sellers)
   {
     id: 'raw-cotton',
     name: 'Raw Cotton (Kapas)',
@@ -915,13 +912,13 @@ const PRODUCT_CATALOG = [
     category: 'cash_crops',
     categoryLabel: 'Cash Crops',
     categoryLabelHi: 'नकदी फसलें',
-    coverImage: 'https://images.unsplash.com/photo-1594297120760-49658ca0bc49?auto=format&fit=crop&w=800&q=80',
+    coverImage: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
     sellers: [
       {
         sellerListingId: 'cot-seller-1',
         sellerName: 'Saurashtra Cotton FPO',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1594297120760-49658ca0bc49?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
         variety: 'Shankar-6 Long Staple (29mm+)',
         location: { district: 'Rajkot', state: 'Gujarat' },
         originHub: 'Rajkot Cotton Yard Hub',
@@ -936,7 +933,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'cot-seller-2',
         sellerName: 'Khandesh Cotton Producers',
         sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
         variety: 'BT Cotton 28mm Staple',
         location: { district: 'Jalgaon', state: 'Maharashtra' },
         originHub: 'Jalgaon Mandi Hub',
@@ -951,7 +948,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'cot-seller-3',
         sellerName: 'Adilabad Cotton Farmers Union',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1594297120760-49658ca0bc49?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
         variety: 'Brahma Extra Long Staple',
         location: { district: 'Adilabad', state: 'Telangana' },
         originHub: 'Adilabad Cotton Yard',
@@ -966,7 +963,7 @@ const PRODUCT_CATALOG = [
         sellerListingId: 'cot-seller-4',
         sellerName: 'Abohar Cotton Growers',
         sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
+        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
         variety: 'American Cotton 29mm',
         location: { district: 'Fazilka', state: 'Punjab' },
         originHub: 'Abohar Mandi Hub',
@@ -1000,7 +997,7 @@ export default function DealerProducts() {
   const [selectedProduct, setSelectedProduct] = useState(null);
 
   // Catalog Filter & Search States
-  const [catalog, setCatalog] = useState(PRODUCT_CATALOG);
+  const [catalog] = useState(PRODUCT_CATALOG);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('all');
 
@@ -1017,14 +1014,14 @@ export default function DealerProducts() {
 
   // Filter Type Options for Main Catalog
   const typeFilterOptions = [
-    { id: 'all', label: lang === 'hi' ? 'सभी उत्पाद (All)' : 'All Products' },
-    { id: 'grains', label: lang === 'hi' ? 'अनाज (Grains & Cereals)' : 'Grains & Cereals' },
-    { id: 'veggies', label: lang === 'hi' ? 'सब्ज़ियाँ (Fresh Veggies)' : 'Fresh Veggies' },
-    { id: 'pulses', label: lang === 'hi' ? 'दालें (Pulses & Legumes)' : 'Pulses & Legumes' },
-    { id: 'fruits', label: lang === 'hi' ? 'फल (Fruits)' : 'Fresh Fruits' },
-    { id: 'oilseeds', label: lang === 'hi' ? 'तिलहन (Oilseeds)' : 'Oilseeds' },
-    { id: 'spices', label: lang === 'hi' ? 'मसाले (Spices)' : 'Spices' },
-    { id: 'cash_crops', label: lang === 'hi' ? 'नकदी फसलें (Cash Crops)' : 'Cash Crops' },
+    { id: 'all', label: lang === 'hi' ? 'सभी उत्पाद' : 'All Products' },
+    { id: 'grains', label: lang === 'hi' ? 'अनाज' : 'Grains & Cereals' },
+    { id: 'veggies', label: lang === 'hi' ? 'सब्ज़ियाँ' : 'Fresh Veggies' },
+    { id: 'pulses', label: lang === 'hi' ? 'दालें' : 'Pulses & Legumes' },
+    { id: 'fruits', label: lang === 'hi' ? 'फल' : 'Fresh Fruits' },
+    { id: 'oilseeds', label: lang === 'hi' ? 'तिलहन' : 'Oilseeds' },
+    { id: 'spices', label: lang === 'hi' ? 'मसाले' : 'Spices' },
+    { id: 'cash_crops', label: lang === 'hi' ? 'नकदी फसलें' : 'Cash Crops' },
   ];
 
   // Filtered Catalog
@@ -1081,7 +1078,7 @@ export default function DealerProducts() {
   const calculatedTax = Math.round(calculatedCropSubtotal * 0.025);
   const calculatedTotal = calculatedCropSubtotal + calculatedHubFee + calculatedLogistics + calculatedTax;
 
-  // Submit Order Process for this specific seller
+  // Submit Order Process
   const handlePlaceOrder = () => {
     if (!selectedSellerListing) return;
     setIsSubmittingOrder(true);
@@ -1133,48 +1130,48 @@ export default function DealerProducts() {
       trackingTimeline: [
         {
           step: 'placed',
-          title: t.ordersPage.timeline.placed,
-          desc: t.ordersPage.timeline.placedDesc,
+          title: t.ordersPage?.timeline?.placed || 'Order Placed',
+          desc: t.ordersPage?.timeline?.placedDesc || 'Order registered on KhetSetu network',
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           completed: true,
           current: true
         },
         {
           step: 'seller_accepted',
-          title: t.ordersPage.timeline.sellerAccepted,
-          desc: t.ordersPage.timeline.sellerAcceptedDesc,
+          title: t.ordersPage?.timeline?.sellerAccepted || 'Farmer Confirmed',
+          desc: t.ordersPage?.timeline?.sellerAcceptedDesc || 'Expected within 2 hrs',
           timestamp: 'Expected within 2 hrs',
           completed: false,
           current: false
         },
         {
           step: 'origin_hub_received',
-          title: t.ordersPage.timeline.originHubReceived,
-          desc: t.ordersPage.timeline.originHubReceivedDesc,
+          title: t.ordersPage?.timeline?.originHubReceived || 'Origin Hub Received',
+          desc: t.ordersPage?.timeline?.originHubReceivedDesc || 'Scheduled today',
           timestamp: 'Scheduled today',
           completed: false,
           current: false
         },
         {
           step: 'quality_approved',
-          title: t.ordersPage.timeline.qualityApproved,
-          desc: t.ordersPage.timeline.qualityApprovedDesc,
+          title: t.ordersPage?.timeline?.qualityApproved || 'Quality Approved',
+          desc: t.ordersPage?.timeline?.qualityApprovedDesc || 'Pending testing',
           timestamp: 'Pending testing',
           completed: false,
           current: false
         },
         {
           step: 'in_transit',
-          title: t.ordersPage.timeline.inTransit,
-          desc: t.ordersPage.timeline.inTransitDesc,
+          title: t.ordersPage?.timeline?.inTransit || 'In Transit',
+          desc: t.ordersPage?.timeline?.inTransitDesc || 'Pending dispatch',
           timestamp: 'Pending dispatch',
           completed: false,
           current: false
         },
         {
           step: 'delivered',
-          title: t.ordersPage.timeline.delivered,
-          desc: t.ordersPage.timeline.deliveredDesc,
+          title: t.ordersPage?.timeline?.delivered || 'Delivered',
+          desc: t.ordersPage?.timeline?.deliveredDesc || 'Estimated 24-48 hrs',
           timestamp: 'Estimated 24-48 hrs',
           completed: false,
           current: false
@@ -1182,7 +1179,6 @@ export default function DealerProducts() {
       ]
     };
 
-    // Save to localStorage
     setTimeout(() => {
       try {
         const existingRaw = localStorage.getItem('khetsetu_dealer_orders');
@@ -1199,12 +1195,12 @@ export default function DealerProducts() {
   };
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-6 pb-12 font-sans text-slate-800">
       {/* ========================================================================= */}
-      {/* SCENARIO A: SPECIFIC PRODUCT DRILL-DOWN (LISTING OF DIFFERENT SELLERS) */}
+      {/* SCENARIO A: SPECIFIC PRODUCT DRILL-DOWN (LISTING OF DIFFERENT SELLERS)    */}
       {/* ========================================================================= */}
       {selectedProduct ? (
-        <div className="space-y-6 animate-in fade-in slide-in-from-left-2 duration-200">
+        <div className="space-y-6 animate-in fade-in duration-200">
           {/* Back Navigation Bar */}
           <div className="flex items-center justify-between">
             <button
@@ -1213,80 +1209,160 @@ export default function DealerProducts() {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 hover:text-emerald-800 font-bold text-xs sm:text-sm shadow-2xs transition-all cursor-pointer group"
             >
               <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-              <span>{t.productsPage.backToProducts || 'Back to All Products'}</span>
+              <span>{t.productsPage?.backToProducts || 'Back to All Products'}</span>
             </button>
 
-            <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold">
-              {selectedProduct.sellers.length} {t.productsPage.sellersCount || 'Sellers Available'}
+            <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-900 text-xs font-bold">
+              {selectedProduct.sellers.length} {t.productsPage?.sellersCount || 'Sellers Available'}
             </span>
           </div>
 
           {/* Product Header Banner */}
-          <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col sm:flex-row items-center gap-5">
+          <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row items-center sm:items-start gap-5">
             <img
               src={selectedProduct.coverImage}
               alt={selectedProduct.name}
+              onError={(e) => {
+                e.currentTarget.src = 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+              }}
               className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-slate-200 shrink-0 shadow-xs"
             />
-            <div className="space-y-1.5 text-center sm:text-left flex-1 min-w-0">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-[10px] font-extrabold uppercase tracking-wider border border-emerald-200/60">
-                {lang === 'hi' ? selectedProduct.categoryLabelHi : selectedProduct.categoryLabel}
-              </span>
-              <h2 className="text-lg sm:text-xl font-black text-slate-900 leading-snug">
+            <div className="space-y-2 text-center sm:text-left flex-1 min-w-0">
+              <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[11px] font-bold border border-emerald-200/70">
+                  {lang === 'hi' ? selectedProduct.categoryLabelHi : selectedProduct.categoryLabel}
+                </span>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                  {selectedProduct.sellers.length} {lang === 'hi' ? 'सत्यापित विक्रेता' : 'Verified Sellers'}
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 leading-snug">
                 {lang === 'hi' ? selectedProduct.nameHi : selectedProduct.name}
               </h2>
-              <p className="text-xs text-slate-500 font-medium">
-                {lang === 'hi' ? 'विभिन्न विक्रेताओं से उपलब्ध' : 'Available from multiple verified sellers'}
-              </p>
+              <div className="flex items-center justify-center sm:justify-start gap-4 text-xs text-slate-500 font-medium flex-wrap">
+                <span className="flex items-center gap-1">
+                  <Warehouse className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    {lang === 'hi' ? 'कुल उपलब्ध:' : 'Total Mandi Stock:'}{' '}
+                    <strong className="text-slate-800">
+                      {selectedProduct.sellers.reduce((acc, s) => acc + s.availableQuantity, 0).toLocaleString()} Qtl
+                    </strong>
+                  </span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <IndianRupee className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    {lang === 'hi' ? 'न्यूनतम भाव:' : 'Best Mandi Price:'}{' '}
+                    <strong className="text-emerald-700">
+                      ₹{Math.min(...selectedProduct.sellers.map((s) => s.pricePerUnit)).toLocaleString('en-IN')}/Qtl
+                    </strong>
+                  </span>
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* GRID OF SELLERS' BOXES (ONLY PHOTO, PRODUCT NAME, SELLER NAME, AND PRICE) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+          {/* GRID OF SELLERS' LISTING CARDS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-5">
             {selectedProduct.sellers.map((seller) => (
               <div
                 key={seller.sellerListingId}
-                onClick={() => navigate('/dealer/product-detail', { state: { product: selectedProduct, seller } })}
-                className="bg-white rounded-3xl border border-slate-200 hover:border-emerald-500 shadow-2xs hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col justify-between cursor-pointer group"
+                className="bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-400/80 shadow-2xs hover:shadow-sm transition-all duration-200 overflow-hidden flex flex-col justify-between"
               >
-                {/* Seller Uploaded Photo */}
-                <div className="relative aspect-4/3 w-full bg-slate-100 overflow-hidden shrink-0">
-                  <img
-                    src={seller.sellerPhoto}
-                    alt={seller.sellerName}
-                    className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                  />
-                </div>
+                <div>
+                  {/* Seller Photo / Crop Batch */}
+                  <div className="relative aspect-[16/10] w-full bg-slate-100 overflow-hidden shrink-0">
+                    <img
+                      src={seller.sellerPhoto}
+                      alt={seller.sellerName}
+                      onError={(e) => {
+                        e.currentTarget.src = selectedProduct.coverImage;
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute top-2.5 left-2.5">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/95 backdrop-blur-md text-emerald-950 border border-white/60 shadow-2xs flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                        <span>{seller.sellerRole === 'fpo' ? 'Registered FPO' : 'Verified Farmer'}</span>
+                      </span>
+                    </div>
 
-                {/* Card Content (Product Name, Seller Name, Price Only) */}
-                <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                  <div className="space-y-1">
-                    {/* Product Name */}
-                    <h3 className="font-extrabold text-sm sm:text-base text-slate-900 leading-snug">
-                      {lang === 'hi' ? selectedProduct.nameHi : selectedProduct.name}
-                    </h3>
-
-                    {/* Seller Name */}
-                    <p className="text-xs font-semibold text-slate-600 truncate">
-                      {seller.sellerName}
-                    </p>
-                  </div>
-
-                  {/* Price */}
-                  <div className="pt-2 border-t border-slate-100 flex items-baseline justify-between">
-                    <div>
-                      <div className="flex items-baseline gap-0.5 text-emerald-900">
-                        <span className="text-xs font-bold">₹</span>
-                        <span className="text-xl font-black">{seller.pricePerUnit.toLocaleString('en-IN')}</span>
-                        <span className="text-[11px] font-semibold text-slate-500">/Qtl</span>
-                      </div>
-                      <span className="text-[10px] text-slate-400 block font-medium">
-                        (₹{(seller.pricePerUnit / 100).toFixed(1)}/kg)
+                    <div className="absolute top-2.5 right-2.5">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/85 backdrop-blur-md text-white shadow-2xs">
+                        {seller.availableQuantity} Qtl in Stock
                       </span>
                     </div>
                   </div>
 
+                  {/* Card Content Body */}
+                  <div className="p-4 space-y-3">
+                    <div>
+                      <h3 className="font-bold text-base text-slate-900 leading-snug truncate">
+                        {seller.sellerName}
+                      </h3>
+                      <p className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
+                        <Tag className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="truncate">{seller.variety}</span>
+                      </p>
+                    </div>
 
+                    {/* Origin Hub & Location */}
+                    <div className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/70 text-xs space-y-1">
+                      <div className="flex items-center gap-1.5 text-slate-700 font-medium truncate">
+                        <Warehouse className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span className="truncate">{seller.originHub}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-slate-500 text-[11px] truncate">
+                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="truncate">{seller.location.district}, {seller.location.state}</span>
+                      </div>
+                    </div>
+
+                    {/* Quality Grade & Minimum Order */}
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 font-medium pt-1">
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 font-bold border border-emerald-200/60">
+                        {seller.qualityGrade}
+                      </span>
+                      <span className="text-slate-500">
+                        Min: <strong>{seller.minOrderQuantity} Qtl</strong>
+                      </span>
+                    </div>
+
+                    {/* Price Block */}
+                    <div className="pt-2 border-t border-slate-100 flex items-baseline justify-between">
+                      <div>
+                        <div className="flex items-baseline gap-0.5 text-emerald-800">
+                          <span className="text-base font-bold">₹</span>
+                          <span className="text-2xl font-black">{seller.pricePerUnit.toLocaleString('en-IN')}</span>
+                          <span className="text-xs font-bold text-slate-500">/Qtl</span>
+                        </div>
+                        <span className="text-[11px] text-slate-400 block font-medium">
+                          (₹{(seller.pricePerUnit / 100).toFixed(1)}/kg)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card Action Buttons */}
+                <div className="p-3 bg-slate-50/70 border-t border-slate-100 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddToCart(selectedProduct, seller)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 hover:border-emerald-300 font-bold text-xs transition-all shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>{lang === 'hi' ? 'कार्ट में जोड़ें' : 'Add to Cart'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenOrder(selectedProduct, seller)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>{lang === 'hi' ? 'सीधा खरीदें' : 'Buy Now'}</span>
+                  </button>
                 </div>
               </div>
             ))}
@@ -1294,82 +1370,41 @@ export default function DealerProducts() {
         </div>
       ) : (
         /* ========================================================================= */
-        /* SCENARIO B: MAIN PRODUCTS CATALOG (CLEAN PHOTO + NAME CARDS) */
+        /* SCENARIO B: MAIN PRODUCTS CATALOG (CLEAN COMMODITY CARDS)                 */
         /* ========================================================================= */
-        <div className="space-y-6">
-          {/* Header Area */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                {t.productsPage.title}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
-                {lang === 'hi' ? 'फसल पर क्लिक करके सभी सत्यापित विक्रेताओं की तुलना करें' : 'Click on any crop to explore all verified sellers and origin hubs'}
-              </p>
+        <div className="space-y-5">
+          {/* FILTER & SEARCH CONTROLS (CLEAN SEARCH BAR WITHOUT DROPDOWN) */}
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={lang === 'hi' ? 'उत्पाद खोजें (उदा. टमाटर, बासमती, गेहूं, प्याज)...' : 'Search products by name (e.g. Tomato, Basmati, Wheat, Onion)...'}
+                className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400 shadow-2xs font-medium"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            {/* Counter Badge */}
-            <div className="self-start sm:self-auto px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-1.5">
-              <Store className="w-4 h-4 text-emerald-600" />
-              <span>{filteredCatalog.length} {lang === 'hi' ? 'उत्पाद श्रेणियां' : 'Produce Items'}</span>
-            </div>
-          </div>
-
-          {/* SEARCH BAR & TYPE FILTER */}
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs space-y-3.5">
-            <div className="flex flex-col md:flex-row items-center gap-3">
-              {/* Search Bar */}
-              <div className="relative flex-1 w-full">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={lang === 'hi' ? 'उत्पाद का नाम खोजें (उदा. टमाटर, बासमती, गेहूं, प्याज)...' : 'Search products by name (e.g. Tomato, Basmati, Wheat, Onion)...'}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/20 text-xs sm:text-sm font-medium text-slate-800 transition-all outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Type Filter Dropdown */}
-              <div className="relative shrink-0 w-full sm:w-auto">
-                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1">
-                  <Filter className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <select
-                    value={selectedType}
-                    onChange={(e) => setSelectedType(e.target.value)}
-                    aria-label="Filter by Product Type"
-                    className="w-full sm:w-auto py-1.5 pr-2 bg-transparent text-xs sm:text-sm font-bold text-slate-700 outline-none cursor-pointer"
-                  >
-                    {typeFilterOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Filter Type Pills */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full text-xs font-semibold custom-scrollbar">
               {typeFilterOptions.map((opt) => {
                 const isSelected = selectedType === opt.id;
                 return (
                   <button
                     key={opt.id}
                     onClick={() => setSelectedType(opt.id)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap cursor-pointer text-xs ${
                       isSelected
-                        ? 'bg-emerald-700 text-white shadow-xs'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        ? 'bg-emerald-700 text-white shadow-xs font-bold'
+                        : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
                     }`}
                   >
                     {opt.label}
@@ -1379,64 +1414,142 @@ export default function DealerProducts() {
             </div>
           </div>
 
-          {/* MAIN PRODUCT CARDS (PHOTO + NAME ONLY) */}
+          {/* SUBHEADER WITH ACTIVE FILTER INFO */}
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                {lang === 'hi' ? 'उपलब्ध कृषि उत्पाद' : 'Available Produce Catalog'}
+              </h2>
+              <span className="text-xs text-slate-500 font-medium">
+                ({filteredCatalog.length} {filteredCatalog.length === 1 ? 'commodity' : 'commodities'})
+              </span>
+            </div>
+
+            {(searchQuery || selectedType !== 'all') && (
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedType('all');
+                }}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+              >
+                {lang === 'hi' ? 'सभी फ़िल्टर साफ़ करें' : 'Reset filters'}
+              </button>
+            )}
+          </div>
+
+          {/* MAIN PRODUCT CARDS GRID */}
           {filteredCatalog.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto">
-              <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-4">
-                <Store className="w-8 h-8" />
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center max-w-md mx-auto space-y-3">
+              <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                <Store className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-slate-900">
                 {lang === 'hi' ? 'कोई उत्पाद नहीं मिला' : 'No products found'}
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                {lang === 'hi' ? 'कृपया अपनी खोज या फ़िल्टर बदल कर देखें।' : 'Try changing your search term or select another category.'}
+              <p className="text-xs text-slate-500">
+                {lang === 'hi' ? 'कृपया अपनी खोज या श्रेणी बदल कर देखें।' : 'Try changing your search term or select another category.'}
               </p>
               <button
                 onClick={() => {
                   setSearchQuery('');
                   setSelectedType('all');
                 }}
-                className="mt-4 px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
               >
                 {lang === 'hi' ? 'सभी फ़िल्टर रीसेट करें' : 'Reset All Filters'}
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-5">
-              {filteredCatalog.map((product) => (
-                <div
-                  key={product.id}
-                  onClick={() => setSelectedProduct(product)}
-                  className="group bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-500 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col overflow-hidden select-none"
-                >
-                  {/* Product Photo */}
-                  <div className="relative aspect-square w-full bg-slate-100 overflow-hidden shrink-0">
-                    <img
-                      src={product.coverImage}
-                      alt={product.name}
-                      className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-300"
-                      loading="lazy"
-                    />
-                    <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-slate-900/80 backdrop-blur-xs text-white text-[9px] font-bold">
-                      {product.sellers.length} {lang === 'hi' ? 'विक्रेता' : 'Sellers'}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+              {filteredCatalog.map((product) => {
+                const minPrice = Math.min(...product.sellers.map((s) => s.pricePerUnit));
+                const totalStock = product.sellers.reduce((acc, s) => acc + s.availableQuantity, 0);
+                const uniqueHubs = [...new Set(product.sellers.map((s) => s.originHub.split(' ')[0]))].slice(0, 2).join(', ');
+
+                return (
+                  <div
+                    key={product.id}
+                    onClick={() => setSelectedProduct(product)}
+                    className="group bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-400/80 shadow-2xs hover:shadow-sm transition-all duration-200 cursor-pointer flex flex-col justify-between overflow-hidden"
+                  >
+                    <div>
+                      {/* Product Photo */}
+                      <div className="relative aspect-[16/10] w-full bg-slate-100 overflow-hidden shrink-0">
+                        <img
+                          src={product.coverImage}
+                          alt={product.name}
+                          onError={(e) => {
+                            e.currentTarget.src = 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+                          }}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                        <div className="absolute top-2.5 left-2.5">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/95 backdrop-blur-md text-emerald-950 border border-white/60 shadow-2xs">
+                            {lang === 'hi' ? product.categoryLabelHi : product.categoryLabel}
+                          </span>
+                        </div>
+
+                        <div className="absolute top-2.5 right-2.5">
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/85 backdrop-blur-md text-white shadow-2xs flex items-center gap-1">
+                            <Users className="w-3 h-3 text-emerald-400" />
+                            <span>{product.sellers.length} {lang === 'hi' ? 'विक्रेता' : 'Sellers'}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Product Details Body */}
+                      <div className="p-3.5 space-y-2.5">
+                        <h3 className="font-bold text-sm sm:text-base text-slate-900 group-hover:text-emerald-700 transition-colors leading-snug truncate">
+                          {lang === 'hi' ? product.nameHi : product.name}
+                        </h3>
+
+                        {/* Mandi Volume & Origin Hubs */}
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium pt-1">
+                          <span className="inline-flex items-center gap-1">
+                            <Package className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{totalStock.toLocaleString()} Qtl available</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-slate-400 truncate max-w-[120px]">
+                            <Warehouse className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{uniqueHubs}</span>
+                          </span>
+                        </div>
+
+                        {/* Starting Price */}
+                        <div className="pt-2 border-t border-slate-100 flex items-baseline justify-between">
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                              {lang === 'hi' ? 'न्यूनतम भाव' : 'Starting From'}
+                            </span>
+                            <div className="flex items-baseline gap-0.5 text-emerald-800">
+                              <span className="text-base font-black">₹{minPrice.toLocaleString('en-IN')}</span>
+                              <span className="text-[10px] font-bold text-slate-500">/Qtl</span>
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-400">
+                            (₹{(minPrice / 100).toFixed(1)}/kg)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card Footer CTA */}
+                    <div className="px-3.5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-emerald-800 group-hover:text-emerald-900">
+                      <span>{lang === 'hi' ? `${product.sellers.length} विक्रेता देखें` : `Explore ${product.sellers.length} Sellers`}</span>
+                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                     </div>
                   </div>
-
-                  {/* Product Name Only */}
-                  <div className="p-3 text-center flex-1 flex flex-col justify-center bg-white">
-                    <h3 className="font-extrabold text-xs sm:text-sm text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
-                      {lang === 'hi' ? product.nameHi : product.name}
-                    </h3>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* SPECIFIC SELLER BUY / PROCUREMENT ORDER MODAL */}
+      {/* SPECIFIC SELLER BUY / PROCUREMENT ORDER MODAL                             */}
       {/* ========================================================================= */}
       {orderModalOpen && selectedSellerListing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
@@ -1485,15 +1598,15 @@ export default function DealerProducts() {
                 {/* Order Summary Box */}
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 text-left text-xs space-y-2 max-w-md mx-auto">
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.ordersPage.card.orderId}:</span>
+                    <span>{t.ordersPage?.card?.orderId || 'Order ID'}:</span>
                     <span className="font-mono font-bold text-slate-900">{lastPlacedOrder?.orderId}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.ordersPage.card.seller}:</span>
+                    <span>{t.ordersPage?.card?.seller || 'Seller'}:</span>
                     <span className="font-bold text-slate-800">{selectedSellerListing.sellerName}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.ordersPage.card.originHub}:</span>
+                    <span>{t.ordersPage?.card?.originHub || 'Origin Hub'}:</span>
                     <span className="font-semibold text-emerald-800">{selectedSellerListing.originHub}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
@@ -1501,7 +1614,7 @@ export default function DealerProducts() {
                     <span className="font-bold text-slate-800">{orderQuantity} Quintals</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.productsPage.orderModal.totalPayable}:</span>
+                    <span>{t.productsPage?.orderModal?.totalPayable || 'Total Payable'}:</span>
                     <span className="font-black text-emerald-800 text-sm">₹{calculatedTotal.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
@@ -1516,7 +1629,7 @@ export default function DealerProducts() {
                     }}
                     className="py-3 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <span>{t.productsPage.orderModal.viewOrdersBtn}</span>
+                    <span>{t.productsPage?.orderModal?.viewOrdersBtn || 'View Orders'}</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                   <button
@@ -1524,7 +1637,7 @@ export default function DealerProducts() {
                     onClick={() => setOrderModalOpen(false)}
                     className="py-3 px-5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                   >
-                    <span>{t.productsPage.orderModal.continueShopping}</span>
+                    <span>{t.productsPage?.orderModal?.continueShopping || 'Continue Shopping'}</span>
                   </button>
                 </div>
               </div>
@@ -1535,6 +1648,9 @@ export default function DealerProducts() {
                   <img
                     src={selectedSellerListing.sellerPhoto}
                     alt={selectedSellerListing.sellerName}
+                    onError={(e) => {
+                      e.currentTarget.src = 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+                    }}
                     className="w-16 h-16 rounded-xl object-cover border border-emerald-300"
                   />
                   <div className="flex-1 min-w-0">
@@ -1554,7 +1670,7 @@ export default function DealerProducts() {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <label className="font-extrabold text-slate-800">
-                      {t.productsPage.orderModal.quantityLabel}
+                      {t.productsPage?.orderModal?.quantityLabel || 'Procurement Quantity (Quintals)'}
                     </label>
                     <span className="text-slate-500">
                       Min: <strong>{selectedSellerListing.minOrderQuantity} Qtl</strong> | Max: <strong>{selectedSellerListing.availableQuantity} Qtl</strong>
@@ -1595,7 +1711,7 @@ export default function DealerProducts() {
                 {/* Delivery Address Selector */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <label className="font-extrabold text-slate-800 text-xs">
-                    {t.productsPage.orderModal.deliveryAddress}
+                    {t.productsPage?.orderModal?.deliveryAddress || 'Delivery Destination Address'}
                   </label>
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
@@ -1608,7 +1724,7 @@ export default function DealerProducts() {
                           : 'border-slate-200 bg-white text-slate-600'
                       }`}
                     >
-                      <span>{t.productsPage.orderModal.useProfileAddress}</span>
+                      <span>{t.productsPage?.orderModal?.useProfileAddress || 'Use Profile Address'}</span>
                     </button>
 
                     <button
@@ -1620,7 +1736,7 @@ export default function DealerProducts() {
                           : 'border-slate-200 bg-white text-slate-600'
                       }`}
                     >
-                      <span>{t.productsPage.orderModal.customAddress}</span>
+                      <span>{t.productsPage?.orderModal?.customAddress || 'Custom Address'}</span>
                     </button>
                   </div>
 
@@ -1629,7 +1745,7 @@ export default function DealerProducts() {
                       rows={2}
                       value={customAddress}
                       onChange={(e) => setCustomAddress(e.target.value)}
-                      placeholder={t.productsPage.orderModal.addressPlaceholder}
+                      placeholder={t.productsPage?.orderModal?.addressPlaceholder || 'Enter delivery address...'}
                       className="w-full p-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none"
                     />
                   )}
@@ -1637,20 +1753,20 @@ export default function DealerProducts() {
 
                 {/* Price Breakdown */}
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
-                  <p className="font-extrabold text-slate-900 mb-1">{t.productsPage.orderModal.priceBreakdown}</p>
+                  <p className="font-extrabold text-slate-900 mb-1">{t.productsPage?.orderModal?.priceBreakdown || 'Price Breakdown'}</p>
                   
                   <div className="flex justify-between text-slate-600">
-                    <span>{t.productsPage.orderModal.cropSubtotal} ({orderQuantity} Qtl × ₹{selectedSellerListing.pricePerUnit}):</span>
+                    <span>{t.productsPage?.orderModal?.cropSubtotal || 'Produce Subtotal'} ({orderQuantity} Qtl × ₹{selectedSellerListing.pricePerUnit}):</span>
                     <span className="font-semibold text-slate-800">₹{calculatedCropSubtotal.toLocaleString('en-IN')}</span>
                   </div>
 
                   <div className="flex justify-between text-slate-600">
-                    <span>{t.productsPage.orderModal.hubHandlingFee} + Transport:</span>
+                    <span>{t.productsPage?.orderModal?.hubHandlingFee || 'Hub Inspection'} + Transport:</span>
                     <span className="font-semibold text-slate-800">₹{(calculatedHubFee + calculatedLogistics).toLocaleString('en-IN')}</span>
                   </div>
 
                   <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-sm font-black text-slate-900">
-                    <span>{t.productsPage.orderModal.totalPayable}:</span>
+                    <span>{t.productsPage?.orderModal?.totalPayable || 'Total Payable'}:</span>
                     <span className="text-emerald-800 text-base">₹{calculatedTotal.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
@@ -1660,27 +1776,12 @@ export default function DealerProducts() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (context.addToCart) {
-                        context.addToCart({
-                          id: selectedSellerListing.sellerListingId,
-                          cropName: `${selectedSellerListing.productName} (${selectedSellerListing.variety})`,
-                          cropNameHi: `${selectedSellerListing.productNameHi} (${selectedSellerListing.variety})`,
-                          image: selectedSellerListing.sellerPhoto,
-                          category: selectedSellerListing.productCategory,
-                          pricePerUnit: selectedSellerListing.pricePerUnit,
-                          sellerName: selectedSellerListing.sellerName,
-                          sellerRole: selectedSellerListing.sellerRole,
-                          originHub: selectedSellerListing.originHub,
-                          originHubCode: selectedSellerListing.originHubCode,
-                          unit: selectedSellerListing.unit || 'quintal',
-                          quantity: orderQuantity
-                        }, orderQuantity);
-                      }
+                      handleAddToCart(selectedProduct, selectedSellerListing);
                       setOrderModalOpen(false);
                     }}
                     className="w-full sm:w-1/2 py-3 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <ShoppingBag className="w-4 h-4 text-emerald-700" />
+                    <ShoppingCart className="w-4 h-4 text-emerald-700" />
                     <span>{lang === 'hi' ? 'कार्ट में जोड़ें' : 'Add to Cart'}</span>
                   </button>
 

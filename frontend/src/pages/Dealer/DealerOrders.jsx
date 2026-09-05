@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
@@ -13,12 +13,14 @@ import {
   ChevronRight,
   Package,
   Calendar,
-  Sparkles,
   MapPin,
   X,
   Download,
-  AlertCircle,
-  ExternalLink,
+  Search,
+  RotateCcw,
+  Tag,
+  Building,
+  User,
   ArrowRight
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
@@ -34,6 +36,8 @@ const DEFAULT_DEALER_ORDERS = [
     status: 'in_transit',
     statusLabel: 'In Inter-Hub Transit',
     statusLabelHi: 'रास्ते में (अंतर-हब परिवहन)',
+    deliveryEstimate: 'Estimated delivery by Tomorrow, 04:00 PM',
+    deliveryEstimateHi: 'अनुमानित डिलीवरी: कल शाम 4:00 बजे तक',
     seller: {
       name: 'Rameshwar Patidar (Kisan Samriddhi)',
       role: 'farmer',
@@ -46,7 +50,7 @@ const DEFAULT_DEALER_ORDERS = [
       deliveryAddress: 'Plot #42, Industrial Area Phase-2, Okhla, New Delhi - 110020'
     },
     item: {
-      cropId: 'crop-101',
+      cropId: 'basmati-rice',
       cropName: 'Basmati Rice 1121',
       cropNameHi: 'बासमती चावल 1121',
       variety: 'Extra Long Aromatic Grain',
@@ -85,6 +89,8 @@ const DEFAULT_DEALER_ORDERS = [
     status: 'delivered',
     statusLabel: 'Delivered & Escrow Settled',
     statusLabelHi: 'डिलीवर व संपन्न',
+    deliveryEstimate: 'Delivered on 03 Sep 2026',
+    deliveryEstimateHi: '03 सितंबर 2026 को सफलतापूर्वक डिलीवर',
     seller: {
       name: 'Sehore Kisan Producer Co. (FPO)',
       role: 'fpo',
@@ -97,7 +103,7 @@ const DEFAULT_DEALER_ORDERS = [
       deliveryAddress: 'Plot #42, Industrial Area Phase-2, Okhla, New Delhi - 110020'
     },
     item: {
-      cropId: 'crop-102',
+      cropId: 'sharbati-wheat',
       cropName: 'Sharbati Gold Wheat',
       cropNameHi: 'शरबती गोल्ड गेहूं',
       variety: 'C-306 Desi Premium',
@@ -119,7 +125,7 @@ const DEFAULT_DEALER_ORDERS = [
       name: 'Rakesh Yadav',
       phone: '+91 94250 88712',
       vehicleNumber: 'MP-04-HE-9104',
-      vehicleType: 'Heavy Truck'
+      vehicleType: 'Heavy Mandi Truck'
     },
     trackingTimeline: [
       { step: 'placed', title: 'Order Placed', desc: 'Order registered', timestamp: '02 Sep, 10:15 AM', completed: true },
@@ -139,13 +145,12 @@ export default function DealerOrders() {
   const navigate = useNavigate();
 
   // Orders State
-  const [orders, setOrders] = useState(() => {
+  const [orders] = useState(() => {
     try {
       const saved = localStorage.getItem('khetsetu_dealer_orders');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Merge with default seed orders avoiding duplicate orderIds
           const map = new Map();
           [...parsed, ...DEFAULT_DEALER_ORDERS].forEach((item) => {
             if (!map.has(item.orderId)) map.set(item.orderId, item);
@@ -160,89 +165,107 @@ export default function DealerOrders() {
   });
 
   const [activeTab, setActiveTab] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState(null);
   const [invoiceModalOrder, setInvoiceModalOrder] = useState(null);
 
-  // Tab Filtering
-  const filteredOrders = orders.filter((order) => {
-    if (activeTab === 'all') return true;
-    if (activeTab === 'placed' && order.status === 'placed') return true;
-    if (activeTab === 'testing' && (order.status === 'seller_accepted' || order.status === 'origin_hub_received' || order.status === 'quality_approved')) return true;
-    if (activeTab === 'transit' && order.status === 'in_transit') return true;
-    if (activeTab === 'delivered' && order.status === 'delivered') return true;
-    return false;
-  });
+  // Filtered Orders calculation (Status tab + Search Query)
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      // 1. Tab Status Filter
+      if (activeTab === 'placed' && order.status !== 'placed') return false;
+      if (activeTab === 'testing' && !['seller_accepted', 'origin_hub_received', 'quality_approved'].includes(order.status)) return false;
+      if (activeTab === 'transit' && order.status !== 'in_transit') return false;
+      if (activeTab === 'delivered' && order.status !== 'delivered') return false;
 
-  // Calculate Metrics
-  const totalVolumeSpent = orders.reduce((sum, o) => sum + (o.costs?.totalAmount || 0), 0);
-  const totalQuintals = orders.reduce((sum, o) => sum + (o.item?.quantity || 0), 0);
-  const activeCount = orders.filter(o => o.status !== 'delivered').length;
-  const deliveredCount = orders.filter(o => o.status === 'delivered').length;
+      // 2. Search Query Filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchesId = (order.orderId || '').toLowerCase().includes(q);
+        const matchesCrop = (order.item?.cropName || '').toLowerCase().includes(q);
+        const matchesCropHi = (order.item?.cropNameHi || '').toLowerCase().includes(q);
+        const matchesSeller = (order.seller?.name || '').toLowerCase().includes(q);
+        const matchesHub = (order.seller?.originHub || '').toLowerCase().includes(q);
+        if (!matchesId && !matchesCrop && !matchesCropHi && !matchesSeller && !matchesHub) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [orders, activeTab, searchQuery]);
+
+  // Tab definitions
+  const tabs = [
+    { id: 'all', label: lang === 'hi' ? 'सभी ऑर्डर्स' : 'All Orders', count: orders.length },
+    { id: 'transit', label: lang === 'hi' ? 'रास्ते में (In-Transit)' : 'In Transit', count: orders.filter((o) => o.status === 'in_transit').length },
+    { id: 'placed', label: lang === 'hi' ? 'पुष्टि प्रतीक्षित' : 'Pending Confirmation', count: orders.filter((o) => o.status === 'placed').length },
+    { id: 'testing', label: lang === 'hi' ? 'हब परीक्षण' : 'Hub Quality Testing', count: orders.filter((o) => ['seller_accepted', 'origin_hub_received', 'quality_approved'].includes(o.status)).length },
+    { id: 'delivered', label: lang === 'hi' ? 'डिलीवर व संपन्न' : 'Delivered & Settled', count: orders.filter((o) => o.status === 'delivered').length }
+  ];
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Top Banner & Procurement Stats */}
-      <div className="rounded-3xl bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-700/60 border border-emerald-400/30 text-emerald-200 text-xs font-bold tracking-wide">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-              <span>{t.productsPage.stats.escrowSecured}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {t.ordersPage.title}
+    <div className="space-y-5 pb-16 font-sans text-slate-800">
+      {/* ========================================================================= */}
+      {/* TOP HEADER: TITLE & SEARCH (AMAZON / FLIPKART STYLE)                      */}
+      {/* ========================================================================= */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+              {lang === 'hi' ? 'आपके ऑर्डर्स' : 'Your Orders'}
             </h1>
-            <p className="text-emerald-100/90 text-xs sm:text-sm leading-relaxed max-w-xl">
-              {t.ordersPage.subtitle}
-            </p>
+            <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+              {orders.length} {lang === 'hi' ? 'ऑर्डर्स' : 'Orders'}
+            </span>
           </div>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            {lang === 'hi' ? 'अपने सभी कृषि उपज प्रेषण और रसीदों को ट्रैक करें' : 'Track live agricultural dispatches, view invoices, and manage deliveries'}
+          </p>
+        </div>
 
-          {/* Stats Badges */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3 text-center">
-              <p className="text-[11px] font-medium text-emerald-200">{t.ordersPage.stats.totalOrders}</p>
-              <p className="text-xl sm:text-2xl font-black text-white mt-0.5">{orders.length}</p>
-            </div>
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3 text-center">
-              <p className="text-[11px] font-medium text-emerald-200">{t.ordersPage.stats.activeDispatches}</p>
-              <p className="text-xl sm:text-2xl font-black text-amber-300 mt-0.5">{activeCount}</p>
-            </div>
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3 text-center">
-              <p className="text-[11px] font-medium text-emerald-200">{t.ordersPage.stats.completedOrders}</p>
-              <p className="text-xl sm:text-2xl font-black text-emerald-300 mt-0.5">{deliveredCount}</p>
-            </div>
-            <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-3 text-center">
-              <p className="text-[11px] font-medium text-emerald-200">{t.ordersPage.stats.totalSpent}</p>
-              <p className="text-lg sm:text-xl font-black text-white mt-0.5">₹{(totalVolumeSpent / 100000).toFixed(2)}L</p>
-            </div>
-          </div>
+        {/* Search Bar */}
+        <div className="relative w-full sm:w-80 md:w-96">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={lang === 'hi' ? 'ऑर्डर आईडी, फसल या विक्रेता खोजें...' : 'Search all orders by crop, seller, ID...'}
+            className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400 shadow-2xs font-medium"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* FILTER TABS */}
-      <div className="bg-white rounded-2xl p-2 border border-slate-200/80 shadow-xs flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
-        {[
-          { id: 'all', label: t.ordersPage.tabs.all, count: orders.length },
-          { id: 'placed', label: t.ordersPage.tabs.placed, count: orders.filter(o => o.status === 'placed').length },
-          { id: 'testing', label: t.ordersPage.tabs.testing, count: orders.filter(o => ['seller_accepted', 'origin_hub_received', 'quality_approved'].includes(o.status)).length },
-          { id: 'transit', label: t.ordersPage.tabs.transit, count: orders.filter(o => o.status === 'in_transit').length },
-          { id: 'delivered', label: t.ordersPage.tabs.delivered, count: orders.filter(o => o.status === 'delivered').length }
-        ].map((tab) => {
+      {/* ========================================================================= */}
+      {/* FILTER TABS (CLEAN PILLS)                                                 */}
+      {/* ========================================================================= */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full text-xs font-semibold custom-scrollbar border-b border-slate-200/80">
+        {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-t-xl transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer text-xs border-b-2 ${
                 isActive
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'border-emerald-700 text-emerald-800 font-bold bg-white shadow-2xs'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium'
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
-                isActive ? 'bg-emerald-800 text-emerald-100' : 'bg-slate-100 text-slate-600'
-              }`}>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
+                  isActive ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
                 {tab.count}
               </span>
             </button>
@@ -250,25 +273,42 @@ export default function DealerOrders() {
         })}
       </div>
 
-      {/* ORDERS LIST */}
+      {/* ========================================================================= */}
+      {/* ORDERS LIST (AMAZON / FLIPKART STYLE CARD STACK)                          */}
+      {/* ========================================================================= */}
       {filteredOrders.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto">
-          <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-4">
-            <ClipboardList className="w-8 h-8" />
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-md mx-auto space-y-3">
+          <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+            <ClipboardList className="w-7 h-7" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">
-            {t.ordersPage.card.emptyOrders}
+          <h3 className="text-sm font-bold text-slate-900">
+            {lang === 'hi' ? 'कोई मेल खाता ऑर्डर नहीं मिला' : 'No matching orders found'}
           </h3>
-          <p className="text-xs text-slate-500 mt-1">
-            {lang === 'hi' ? 'आप सीधे मंडी उत्पाद ब्राउज़ करके नए ऑर्डर दे सकते हैं।' : 'You can place new orders by exploring fresh produce in the marketplace.'}
+          <p className="text-xs text-slate-500">
+            {lang === 'hi'
+              ? 'कृपया अपनी खोज या फ़िल्टर बदलकर पुनः प्रयास करें।'
+              : 'Try changing your search term or select another filter tab.'}
           </p>
-          <button
-            onClick={() => navigate('/dealer/products')}
-            className="mt-4 px-4 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 transition-colors inline-flex items-center gap-2 cursor-pointer shadow-sm"
-          >
-            <Store className="w-4 h-4" />
-            <span>{t.ordersPage.card.browseMarketplace}</span>
-          </button>
+          <div className="pt-2 flex justify-center gap-2">
+            {(searchQuery || activeTab !== 'all') && (
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveTab('all');
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer"
+              >
+                {lang === 'hi' ? 'फ़िल्टर साफ़ करें' : 'Clear Filters'}
+              </button>
+            )}
+            <button
+              onClick={() => navigate('/dealer/products')}
+              className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>{lang === 'hi' ? 'मंडी उत्पाद देखें' : 'Browse Marketplace'}</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -277,134 +317,236 @@ export default function DealerOrders() {
             const isInTransit = order.status === 'in_transit';
             const isPending = order.status === 'placed';
 
+            const formattedDate = new Date(order.createdAt).toLocaleDateString('en-IN', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric'
+            });
+
             return (
               <div
                 key={order.orderId}
-                className="bg-white rounded-3xl border border-slate-200/90 shadow-xs hover:shadow-md transition-all p-5 sm:p-6 space-y-4"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-xs transition-all overflow-hidden"
               >
-                {/* Order Top Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shrink-0">
-                      <Package className="w-5 h-5" />
-                    </div>
+                {/* ------------------------------------------------------------- */}
+                {/* 1. AMAZON-STYLE TOP STRIP HEADER                              */}
+                {/* ------------------------------------------------------------- */}
+                <div className="bg-slate-50/90 border-b border-slate-200/80 px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-y-2 gap-x-4 text-xs">
+                  {/* Left Metadata Columns */}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-extrabold text-sm text-slate-900">{order.orderId}</span>
-                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide ${
-                          isDelivered
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                            : isInTransit
-                              ? 'bg-blue-100 text-blue-800 border border-blue-300'
-                              : 'bg-amber-100 text-amber-800 border border-amber-300'
-                        }`}>
-                          {lang === 'hi' ? order.statusLabelHi || order.statusLabel : order.statusLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
-                        <Calendar className="w-3 h-3" />
-                        <span>{new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-                      </p>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        {lang === 'hi' ? 'ऑर्डर की तिथि' : 'Order Placed'}
+                      </span>
+                      <span className="font-bold text-slate-800 text-xs sm:text-[13px]">{formattedDate}</span>
                     </div>
-                  </div>
 
-                  {/* Actions & Price */}
-                  <div className="flex items-center gap-3 self-end sm:self-auto">
-                    <div className="text-right">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase block">{t.ordersPage.card.totalAmount}</span>
-                      <span className="text-base sm:text-lg font-black text-emerald-800">
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        {lang === 'hi' ? 'कुल राशि' : 'Total'}
+                      </span>
+                      <span className="font-black text-slate-900 text-xs sm:text-[13px]">
                         ₹{(order.costs?.totalAmount || 0).toLocaleString('en-IN')}
                       </span>
                     </div>
-                  </div>
-                </div>
 
-                {/* Order Content Grid */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-                  {/* Item Summary */}
-                  <div className="lg:col-span-4 flex items-center gap-3.5">
-                    <img
-                      src={order.item?.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80'}
-                      alt={order.item?.cropName}
-                      className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="font-extrabold text-slate-900 text-sm truncate">
-                        {lang === 'hi' ? order.item?.cropNameHi || order.item?.cropName : order.item?.cropName}
-                      </h4>
-                      <p className="text-xs text-slate-500 truncate">{order.item?.variety}</p>
-                      <p className="text-xs font-bold text-slate-800 mt-1">
-                        {order.item?.quantity} {order.item?.unit || 'Quintals'} × ₹{order.item?.pricePerUnit}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Seller & Origin Hub Info */}
-                  <div className="lg:col-span-4 space-y-1 text-xs border-y lg:border-y-0 lg:border-x border-slate-100 py-3 lg:py-0 lg:px-4">
-                    <div className="flex items-center justify-between text-slate-500">
-                      <span>{t.ordersPage.card.seller}:</span>
-                      <span className="font-bold text-slate-800 truncate max-w-[160px]">{order.seller?.name}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-500">
-                      <span>{t.ordersPage.card.originHub}:</span>
-                      <span className="font-semibold text-emerald-800 flex items-center gap-1 truncate max-w-[160px]">
-                        <Warehouse className="w-3 h-3 text-emerald-600 shrink-0" />
-                        <span className="truncate">{order.seller?.originHub}</span>
+                    <div className="hidden sm:block">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        {lang === 'hi' ? 'डिलीवरी गंतव्य' : 'Ship To'}
+                      </span>
+                      <span className="font-semibold text-slate-700 text-xs truncate max-w-[200px] block" title={order.buyer?.deliveryAddress}>
+                        {order.buyer?.name || 'Registered Mandi Hub'}
                       </span>
                     </div>
-                    {order.driver && (
-                      <div className="flex items-center justify-between text-slate-500">
-                        <span>Carrier:</span>
-                        <span className="font-mono text-[11px] font-bold text-slate-700">{order.driver.vehicleNumber}</span>
-                      </div>
-                    )}
                   </div>
 
-                  {/* Quick Action Buttons */}
-                  <div className="lg:col-span-4 flex flex-wrap sm:flex-nowrap items-center gap-2 justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTrackingOrder(order)}
-                      className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Truck className="w-3.5 h-3.5" />
-                      <span>{t.ordersPage.card.trackOrder}</span>
-                    </button>
+                  {/* Right Order Number & Invoice Link */}
+                  <div className="flex items-center gap-3 self-end sm:self-auto">
+                    <div className="text-right">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                        {lang === 'hi' ? 'ऑर्डर क्र.' : 'Order #'}
+                      </span>
+                      <span className="font-mono font-bold text-slate-800 text-xs">{order.orderId}</span>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setInvoiceModalOrder(order)}
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                      title={t.ordersPage.card.invoiceBtn}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">{t.ordersPage.card.invoiceBtn}</span>
-                    </button>
+                    <div className="border-l border-slate-200 pl-3 hidden sm:block">
+                      <button
+                        onClick={() => setInvoiceModalOrder(order)}
+                        className="text-xs font-bold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer flex items-center gap-1"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'रसीद' : 'Invoice'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* Inline Mini Progress Bar */}
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 mb-1.5">
-                    <span>{order.seller?.originHub}</span>
-                    <span className="text-emerald-700 font-extrabold flex items-center gap-1">
-                      <Truck className="w-3 h-3" />
-                      {isDelivered ? 'Delivered' : isInTransit ? 'En Route' : 'Processing at Hub'}
+                {/* ------------------------------------------------------------- */}
+                {/* 2. ORDER CARD BODY (STATUS, IMAGE, DETAILS, BUTTONS)          */}
+                {/* ------------------------------------------------------------- */}
+                <div className="p-4 sm:p-6 space-y-4">
+                  {/* Status Banner */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {isDelivered ? (
+                        <div className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                      ) : isInTransit ? (
+                        <div className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                      ) : (
+                        <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                      )}
+                      <h3 className="font-black text-sm sm:text-base text-slate-900">
+                        {isDelivered
+                          ? lang === 'hi'
+                            ? order.deliveryEstimateHi || 'सफलतापूर्वक डिलीवर हुआ'
+                            : order.deliveryEstimate || 'Delivered & Verified'
+                          : isInTransit
+                            ? lang === 'hi'
+                              ? order.deliveryEstimateHi || 'रास्ते में - आगामी 24 घंटे में डिलीवरी'
+                              : order.deliveryEstimate || 'In-Transit — Arriving within 24-48 hrs'
+                            : lang === 'hi'
+                              ? 'ऑर्डर दर्ज हुआ - किसान से पुष्टि की प्रतीक्षा है'
+                              : 'Order Placed — Pending Farmer Confirmation'}
+                      </h3>
+                    </div>
+
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border ${
+                        isDelivered
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : isInTransit
+                            ? 'bg-blue-50 text-blue-800 border-blue-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {lang === 'hi' ? order.statusLabelHi || order.statusLabel : order.statusLabel}
                     </span>
-                    <span>Destination Warehouse</span>
                   </div>
 
-                  {/* Progress Line */}
-                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden flex">
-                    <div
-                      className={`h-full transition-all duration-500 ${
-                        isDelivered
-                          ? 'w-full bg-emerald-600'
-                          : isInTransit
-                            ? 'w-3/4 bg-blue-600'
-                            : 'w-1/4 bg-amber-500'
-                      }`}
-                    />
+                  {/* Main Product & Actions Grid */}
+                  <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+                    {/* Left: Product Thumbnail & Intelligence */}
+                    <div className="flex items-start gap-4 flex-1 min-w-0">
+                      <img
+                        src={order.item?.image || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'}
+                        alt={order.item?.cropName}
+                        onError={(e) => {
+                          e.currentTarget.src = 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+                        }}
+                        className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover border border-slate-200 shrink-0 shadow-2xs"
+                      />
+
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <h4 className="font-extrabold text-sm sm:text-base text-slate-900 leading-snug truncate">
+                          {lang === 'hi' ? order.item?.cropNameHi || order.item?.cropName : order.item?.cropName}
+                        </h4>
+
+                        {order.item?.variety && (
+                          <p className="text-xs text-slate-500 font-medium flex items-center gap-1 truncate">
+                            <Tag className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{order.item?.variety}</span>
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-medium pt-0.5">
+                          <span className="font-bold text-slate-900">
+                            {order.item?.quantity} {order.item?.unit || 'Quintals'}
+                          </span>
+                          <span>•</span>
+                          <span className="text-emerald-800 font-bold">
+                            ₹{order.item?.pricePerUnit?.toLocaleString('en-IN')}/{order.item?.unit || 'Qtl'}
+                          </span>
+                          {order.item?.qualityGrade && (
+                            <>
+                              <span>•</span>
+                              <span className="px-2 py-0.2 rounded-md bg-emerald-50 text-emerald-900 text-[11px] font-bold border border-emerald-200/60">
+                                {order.item?.qualityGrade}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Producer & Origin Mandi Hub */}
+                        <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                          <span className="flex items-center gap-1 truncate max-w-[220px]">
+                            <User className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">
+                              {lang === 'hi' ? 'विक्रेता:' : 'Sold by:'} <strong>{order.seller?.name}</strong>
+                            </span>
+                          </span>
+
+                          <span className="flex items-center gap-1 truncate max-w-[240px]">
+                            <Warehouse className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span className="truncate text-emerald-900 font-medium">
+                              {order.seller?.originHub}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Amazon / Flipkart Style Button Stack */}
+                    <div className="w-full lg:w-48 flex flex-row lg:flex-col gap-2 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTrackingOrder(order)}
+                        className="flex-1 lg:w-full py-2.5 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-2xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'डिस्पैच ट्रैक करें' : 'Track Dispatch'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setInvoiceModalOrder(order)}
+                        className="flex-1 lg:w-full py-2 px-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-200 font-bold text-xs transition-all shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-slate-500" />
+                        <span>{lang === 'hi' ? 'मंडी रसीद' : 'Mandi Invoice'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigate('/dealer/products')}
+                        className="hidden lg:flex w-full py-1.5 px-3.5 rounded-xl text-slate-500 hover:text-emerald-800 hover:bg-emerald-50 text-xs font-semibold transition-all items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <span>{lang === 'hi' ? 'फिर से खरीदें' : 'Buy Produce Again'}</span>
+                        <ChevronRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* ----------------------------------------------------------- */}
+                  {/* 3. COMPACT 4-STEP DISPATCH PROGRESS BAR                     */}
+                  {/* ----------------------------------------------------------- */}
+                  <div className="pt-3 border-t border-slate-100">
+                    <div className="grid grid-cols-4 gap-2 text-center text-[10px] sm:text-[11px] font-bold">
+                      <div className={order.trackingTimeline?.[0]?.completed ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                        {lang === 'hi' ? '1. ऑर्डर दर्ज' : '1. Placed'}
+                      </div>
+                      <div className={order.trackingTimeline?.[1]?.completed ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                        {lang === 'hi' ? '2. हब पुष्टि' : '2. Confirmed'}
+                      </div>
+                      <div className={order.trackingTimeline?.[4]?.completed || isInTransit ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                        {lang === 'hi' ? '3. रास्ते में' : '3. In-Transit'}
+                      </div>
+                      <div className={isDelivered ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                        {lang === 'hi' ? '4. डिलीवर' : '4. Delivered'}
+                      </div>
+                    </div>
+
+                    {/* Stepper Line */}
+                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden flex mt-1.5">
+                      <div
+                        className={`h-full transition-all duration-500 ${
+                          isDelivered
+                            ? 'w-full bg-emerald-600'
+                            : isInTransit
+                              ? 'w-3/4 bg-blue-600'
+                              : 'w-1/4 bg-amber-500'
+                        }`}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -413,7 +555,9 @@ export default function DealerOrders() {
         </div>
       )}
 
-      {/* TRACKING TIMELINE MODAL */}
+      {/* ========================================================================= */}
+      {/* MODAL 1: LIVE DISPATCH TRACKING MODAL                                     */}
+      {/* ========================================================================= */}
       {selectedTrackingOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto custom-scrollbar shadow-2xl border border-slate-200 p-6 space-y-5 animate-in zoom-in-95 duration-200">
@@ -425,17 +569,15 @@ export default function DealerOrders() {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-base text-slate-900">
-                    Live Dispatch Tracking
+                    {lang === 'hi' ? 'लाइव डिस्पैच ट्रैकिंग' : 'Live Dispatch Tracking'}
                   </h3>
-                  <p className="text-xs font-mono text-slate-500">
-                    {selectedTrackingOrder.orderId}
-                  </p>
+                  <p className="text-xs font-mono text-slate-500">{selectedTrackingOrder.orderId}</p>
                 </div>
               </div>
 
               <button
                 onClick={() => setSelectedTrackingOrder(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -447,9 +589,11 @@ export default function DealerOrders() {
                 <p className="font-extrabold text-slate-900 text-sm">
                   {lang === 'hi' ? selectedTrackingOrder.item?.cropNameHi || selectedTrackingOrder.item?.cropName : selectedTrackingOrder.item?.cropName}
                 </p>
-                <p className="text-slate-600">{selectedTrackingOrder.item?.quantity} Quintals • {selectedTrackingOrder.seller?.originHub}</p>
+                <p className="text-slate-600">
+                  {selectedTrackingOrder.item?.quantity} Quintals • {selectedTrackingOrder.seller?.originHub}
+                </p>
               </div>
-              <span className="font-bold text-emerald-800">
+              <span className="font-black text-emerald-800 text-sm">
                 ₹{(selectedTrackingOrder.costs?.totalAmount || 0).toLocaleString('en-IN')}
               </span>
             </div>
@@ -504,18 +648,18 @@ export default function DealerOrders() {
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
                 <p className="font-extrabold text-slate-800 flex items-center gap-1.5">
                   <Truck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Assigned Mandi Logistics Carrier</span>
+                  <span>{lang === 'hi' ? 'आवंटित मंडी लॉजिस्टिक्स वाहक' : 'Assigned Mandi Logistics Carrier'}</span>
                 </p>
                 <div className="flex justify-between text-slate-600">
-                  <span>Driver:</span>
+                  <span>{lang === 'hi' ? 'चालक:' : 'Driver:'}</span>
                   <span className="font-bold text-slate-900">{selectedTrackingOrder.driver.name}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>Vehicle:</span>
+                  <span>{lang === 'hi' ? 'वाहन क्र.:' : 'Vehicle:'}</span>
                   <span className="font-mono font-bold text-slate-900">{selectedTrackingOrder.driver.vehicleNumber}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>Type:</span>
+                  <span>{lang === 'hi' ? 'वाहन प्रकार:' : 'Type:'}</span>
                   <span className="font-medium text-slate-800">{selectedTrackingOrder.driver.vehicleType}</span>
                 </div>
               </div>
@@ -526,13 +670,15 @@ export default function DealerOrders() {
               onClick={() => setSelectedTrackingOrder(null)}
               className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
             >
-              Close Tracking Window
+              {lang === 'hi' ? 'बंद करें' : 'Close Tracking Window'}
             </button>
           </div>
         </div>
       )}
 
-      {/* MANDI INVOICE MODAL */}
+      {/* ========================================================================= */}
+      {/* MODAL 2: MANDI INVOICE / RECEIPT MODAL                                    */}
+      {/* ========================================================================= */}
       {invoiceModalOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 p-6 space-y-5 animate-in zoom-in-95 duration-200">
@@ -543,14 +689,16 @@ export default function DealerOrders() {
                   <FileText className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm text-slate-900">Mandi Procurement Receipt</h3>
+                  <h3 className="font-extrabold text-sm text-slate-900">
+                    {lang === 'hi' ? 'मंडी खरीद रसीद' : 'Mandi Procurement Receipt'}
+                  </h3>
                   <p className="text-[10px] font-mono text-slate-500">{invoiceModalOrder.orderId}</p>
                 </div>
               </div>
 
               <button
                 onClick={() => setInvoiceModalOrder(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -577,19 +725,27 @@ export default function DealerOrders() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Item:</span>
-                <span className="font-bold text-slate-800">{invoiceModalOrder.item?.cropName} ({invoiceModalOrder.item?.quantity} Qtl)</span>
+                <span className="font-bold text-slate-800">
+                  {invoiceModalOrder.item?.cropName} ({invoiceModalOrder.item?.quantity} Qtl)
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Base Crop Subtotal:</span>
-                <span className="font-bold text-slate-800">₹{(invoiceModalOrder.costs?.cropSubtotal || 0).toLocaleString('en-IN')}</span>
+                <span className="font-bold text-slate-800">
+                  ₹{(invoiceModalOrder.costs?.cropSubtotal || 0).toLocaleString('en-IN')}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Hub Grading & Testing:</span>
-                <span className="font-bold text-slate-800">₹{(invoiceModalOrder.costs?.hubHandlingFee || 0).toLocaleString('en-IN')}</span>
+                <span className="font-bold text-slate-800">
+                  ₹{(invoiceModalOrder.costs?.hubHandlingFee || 0).toLocaleString('en-IN')}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Transport & Mandi Tax:</span>
-                <span className="font-bold text-slate-800">₹{((invoiceModalOrder.costs?.logisticsFee || 0) + (invoiceModalOrder.costs?.tax || 0)).toLocaleString('en-IN')}</span>
+                <span className="font-bold text-slate-800">
+                  ₹{((invoiceModalOrder.costs?.logisticsFee || 0) + (invoiceModalOrder.costs?.tax || 0)).toLocaleString('en-IN')}
+                </span>
               </div>
 
               <div className="pt-2 border-t border-dashed border-slate-300 flex justify-between font-bold text-sm text-emerald-900">
@@ -608,14 +764,14 @@ export default function DealerOrders() {
                 className="flex-1 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Print / Download PDF</span>
+                <span>{lang === 'hi' ? 'रसीद प्रिंट / डाउनलोड करें' : 'Print / Download PDF'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setInvoiceModalOrder(null)}
                 className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
               >
-                Close
+                {lang === 'hi' ? 'बंद करें' : 'Close'}
               </button>
             </div>
           </div>
