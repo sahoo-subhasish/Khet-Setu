@@ -33,6 +33,7 @@ import pandas as pd
 
 from .dataset import GapConfig, build_dataset
 from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
+from .pressure_data import build_pressure_base
 from .features import add_features
 from .intervals import IntervalCalibration, load_calibration
 from .model_gbt import load_model
@@ -44,6 +45,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRICE_MODEL_FMT = os.path.join("data", "_gbt_h{h}.joblib")
 DEFAULT_DPI_MODEL_FMT = os.path.join("data", "_gbt_dpi_h{h}.joblib")
+DEFAULT_PRESSURE_MODEL_FMT = os.path.join(
+    "data", "_gbt_pressure_h{h}.joblib"
+)
 
 # Readiness aggregates restricted to one series; varieties/grades are collapsed
 # because the caller may leave them as the wildcard "All".
@@ -76,6 +80,11 @@ _SERIES_QUALITY_SQL = """
 """
 
 _DPI_HIGH, _DPI_LOW = 1.10, 0.90
+
+# Historical tercile cut points of the merged-series log-DPI distribution.
+# Documented as DATA-DERIVED, NOT universal economic thresholds.
+_PRESSURE_SCORE_LOW = -0.084
+_PRESSURE_SCORE_HIGH = 0.427
 
 # Dataclasses --------------------------------------------------------------
 
@@ -158,9 +167,29 @@ class DemandPressureOutlook:
     dpi_staleness_days: Optional[int] = None
     dpi_is_current: bool = False
     disclaimer: str = DEMAND_PRESSURE_DISCLAIMER
+    # Continuous merged-series log-DPI score + category (tercile-derived).
+    pressure_score: Optional[float] = None
+    pressure_category: Optional[str] = None
+    unavailable_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
+
+
+def _pressure_category(score: Optional[float]) -> Optional[str]:
+    """Map a log-DPI score to LOW/NORMAL/HIGH using historical terciles.
+
+    These cut points are derived from the merged-series historical log-DPI
+    distribution; they are documented as data-derived, not universal
+    economic thresholds. Null score -> None (pressure unavailable).
+    """
+    if score is None:
+        return None
+    if score < _PRESSURE_SCORE_LOW:
+        return "LOW"
+    if score > _PRESSURE_SCORE_HIGH:
+        return "HIGH"
+    return "NORMAL"
 
 
 @dataclass
@@ -249,6 +278,7 @@ class ForecastService:
     def __init__(self, db_path: str = DEFAULT_DB_PATH,
                  price_model_fmt: str = DEFAULT_PRICE_MODEL_FMT,
                  dpi_model_fmt: str = DEFAULT_DPI_MODEL_FMT,
+                 pressure_model_fmt: str = DEFAULT_PRESSURE_MODEL_FMT,
                  gap_cfg: Optional[GapConfig] = None,
                  model_source: str = "ceda",
                  max_staleness_days: int = 7,
@@ -256,6 +286,7 @@ class ForecastService:
         self.db_path = db_path
         self.price_model_fmt = price_model_fmt
         self.dpi_model_fmt = dpi_model_fmt
+        self.pressure_model_fmt = pressure_model_fmt
         self.gap_cfg = gap_cfg or GapConfig()
         # The source the artifacts were trained on. The model dataset is
         # built from THIS source only; other sources are never concatenated.
@@ -504,64 +535,96 @@ class ForecastService:
     def full_outlook(self, ident: SeriesIdentifier,
                      horizons: Sequence[int] = (1, 3, 7),
                      include_quality: bool = True) -> ForecastResponse:
-        """Price forecast + demand-pressure outlook + quality + provenance."""
+        """Price forecast + demand-pressure outlook + quality + provenance.
+
+        The demand-pressure outlook uses the AUDITED MERGED series
+        (AGMARKNET-direct preferred, CEDA fills only dates AGMARKNET lacks)
+        and the validated log-DPI model. Provenance/freshness is never hidden;
+        if a pressure score cannot be produced (no arrival data / no model),
+        pressure fields are left None and the price forecast is still served.
+        """
         resp = self.price_forecast(ident, horizons=horizons,
                                    include_quality=include_quality)
-        base = self._dataset(ident)
 
-        # Demand pressure: causal DPI index over the same base dataset.
-        dpi_frame = build_demand_pressure(base)
-        dpi_series = dpi_frame["target"].dropna()
-        latest_val = float(dpi_series.iloc[-1]) if len(dpi_series) else None
-        latest_date = None
-        if len(dpi_series):
-            defined = dpi_frame.loc[dpi_frame["target"].notna(), "date"]
-            latest_date = str(pd.Timestamp(defined.iloc[-1]).date())
-        h_max = max(int(x) for x in horizons)
+        unavailable_reason: Optional[str] = None
+        latest_date: Optional[str] = None
+        latest_val: Optional[float] = None
+        dpi_defined_days: int = 0
         predicted: Optional[float] = None
         pred_date: Optional[str] = None
-        # DPI is defined ONLY on days with a real arrival quantity, so the
-        # latest definable DPI can lag the latest price. Measure that lag
-        # against the latest available market data and never fabricate it.
         dpi_staleness_days: Optional[int] = None
-        dpi_is_current = False
-        if latest_date is not None:
-            latest_available = pd.Timestamp(
-                resp.freshness.latest_available_market_data_date)
-            dpi_staleness_days = int(
-                (latest_available - pd.Timestamp(latest_date)).days)
-            dpi_is_current = dpi_staleness_days <= self.max_staleness_days
+        dpi_is_current: bool = False
+
         try:
-            artifact, inc_arr = self._load_artifact(
-                self.dpi_model_fmt, h_max, "demand-pressure")
-            self._check_series(artifact, ident)
-            feats = add_features(dpi_frame, horizons=[h_max],
-                                 include_arrivals=inc_arr)
-            predicted = float(round(
-                artifact.predict_matrix(feats.iloc[[-1]])[0], 3))
-            as_of = base["date"].iloc[-1]
-            pred_date = str(pd.Timestamp(as_of).date()
-                            + pd.Timedelta(days=h_max))
-        except ModelNotAvailableError as ex:
-            logger.warning("DPI outlook unavailable: %s", ex)
+            # Merged-series causal log-DPI frame (pressure_data.py).
+            mbase = build_pressure_base(self.db_path, self.gap_cfg,
+                                        commodity=ident.commodity,
+                                        state=ident.state,
+                                        district=ident.district,
+                                        market=ident.market)
+            dpi_frame = build_demand_pressure(mbase, variant="log")
+            dpi_series = dpi_frame["target"].dropna()
+            dpi_defined_days = int(len(dpi_series))
+            if len(dpi_series):
+                latest_val = float(dpi_series.iloc[-1])
+                defined = dpi_frame.loc[dpi_frame["target"].notna(), "date"]
+                latest_date = str(pd.Timestamp(defined.iloc[-1]).date())
+            h_max = max(int(x) for x in horizons)
+            if latest_date is not None:
+                latest_available = pd.Timestamp(
+                    resp.freshness.latest_available_market_data_date)
+                dpi_staleness_days = int(
+                    (latest_available - pd.Timestamp(latest_date)).days)
+                dpi_is_current = dpi_staleness_days <= self.max_staleness_days
+            # Only predict when DPI is actually definable (arrivals exist).
+            # LightGBM would still produce a number from NaN arrival
+            # features, but that score would be meaningless.
+            if latest_date is not None:
+                try:
+                    artifact, inc_arr = self._load_artifact(
+                        self.pressure_model_fmt, h_max, "demand-pressure")
+                    self._check_series(artifact, ident)
+                    feats = add_features(dpi_frame, horizons=[h_max],
+                                         include_arrivals=inc_arr)
+                    if len(feats):
+                        predicted = float(round(
+                            artifact.predict_matrix(feats.iloc[[-1]])[0], 3))
+                        as_of = mbase["date"].iloc[-1]
+                        pred_date = str(pd.Timestamp(as_of).date()
+                                        + pd.Timedelta(days=h_max))
+                except ModelNotAvailableError as ex:
+                    logger.warning("pressure outlook unavailable: %s", ex)
+                    unavailable_reason = str(ex)
+            if predicted is None and dpi_defined_days == 0:
+                unavailable_reason = (
+                    "no arrival quantity in the merged series; pressure "
+                    "cannot be computed without real arrivals")
+        except (ValueError, SeriesMismatchError) as ex:
+            logger.warning("pressure outlook unavailable: %s", ex)
+            unavailable_reason = str(ex)
+
         resp.demand_pressure = DemandPressureOutlook(
             as_of_date=latest_date,
             latest_dpi=(round(latest_val, 3)
                         if latest_val is not None else None),
             interpretation=_interpret_dpi(latest_val),
-            horizon_days=h_max, predicted_dpi=predicted,
+            horizon_days=max(int(x) for x in horizons),
+            predicted_dpi=predicted,
             predicted_target_date=pred_date,
-            dpi_defined_days=int(len(dpi_series)),
+            dpi_defined_days=dpi_defined_days,
             latest_arrival_date=latest_date,
             dpi_staleness_days=dpi_staleness_days,
-            dpi_is_current=dpi_is_current)
+            dpi_is_current=dpi_is_current,
+            pressure_score=predicted,
+            pressure_category=_pressure_category(predicted),
+            unavailable_reason=unavailable_reason)
         if latest_date is not None and not dpi_is_current:
             resp.warnings.append(
                 f"DPI is stale: latest definable demand-pressure index is "
                 f"{latest_date}, {dpi_staleness_days} day(s) behind the "
                 "latest available market data. Arrivals are NOT fabricated "
-                "to fill the gap, so the DPI outlook reflects the last day "
-                "a real arrival quantity existed.")
+                "to fill the gap, so the pressure outlook reflects the last "
+                "day a real arrival quantity existed.")
         return resp
 
     def _provenance(self, ident: SeriesIdentifier, artifact: Any,

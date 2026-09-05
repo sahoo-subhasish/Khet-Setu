@@ -43,6 +43,9 @@ from forecasting.service import (  # noqa: E402
 DB_PATH = os.path.join(_DIR, "data", "mandi_data.duckdb")
 PRICE_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_h{h}.joblib")
 DPI_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_dpi_h{h}.joblib")
+PRESSURE_MODEL_FMT = os.path.join(
+    _DIR, "data", "_gbt_pressure_h{h}.joblib"
+)
 INTERVAL_CALIBRATION_PATH = os.path.join(
     _DIR, "data", "price_interval_calibration.json")
 DEFAULT_HORIZONS = [1, 3, 7]
@@ -68,6 +71,7 @@ def _build_service() -> ForecastService:
         db_path=DB_PATH,
         price_model_fmt=PRICE_MODEL_FMT,
         dpi_model_fmt=DPI_MODEL_FMT,
+        pressure_model_fmt=PRESSURE_MODEL_FMT,
         gap_cfg=GapConfig(),
         interval_calibration_path=INTERVAL_CALIBRATION_PATH,
     )
