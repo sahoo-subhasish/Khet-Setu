@@ -13,6 +13,7 @@ from pathlib import Path
 from backend.demand_forecasting.data_collector.config import Config, default_config
 
 COMPROMISED_KEY = "579b464db66ec23bdd0000019406fe359ee7466977f5dd31ac86e797"
+REPO_ROOT = Path(__file__).resolve().parents[3]
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -41,7 +42,7 @@ class TestSecretHygiene(unittest.TestCase):
         self.assertEqual(config.DATA_GOV_API_KEY, expected)
 
     def test_env_example_has_placeholders_only(self):
-        env_example = PACKAGE_ROOT / ".env.example"
+        env_example = REPO_ROOT / ".env.example"
         self.assertTrue(env_example.exists(), ".env.example is missing")
         text = env_example.read_text(encoding="utf-8")
         self.assertIn("DATA_GOV_API_KEY", text)

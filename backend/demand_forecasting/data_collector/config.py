@@ -6,7 +6,7 @@ the environment. See `.env.example` for the expected variables.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -14,7 +14,9 @@ from pathlib import Path
 class Config:
     # API Keys & URLs -- the credential comes ONLY from the environment.
     # Obtain a key at https://data.gov.in (Register -> My Account -> API key).
-    DATA_GOV_API_KEY: str = os.getenv("DATA_GOV_API_KEY", "")
+    DATA_GOV_API_KEY: str = field(
+    default_factory=lambda: os.getenv("DATA_GOV_API_KEY", "")
+)
     DATA_GOV_BASE_URL: str = "https://api.data.gov.in/resource"
     # Live today feed
     DATA_GOV_RESOURCE_LIVE: str = "9ef84268-d588-465a-a308-a864a43d0070"

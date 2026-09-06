@@ -24,6 +24,7 @@ Run:  python forecast_service_cli.py < request.json
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 
@@ -32,13 +33,18 @@ _DIR = os.path.dirname(os.path.abspath(__file__))
 if _DIR not in sys.path:
     sys.path.insert(0, _DIR)
 
+from summarizer import summarize_market_pressure  # noqa: E402
+
 from forecasting.dataset import GapConfig  # noqa: E402
 from forecasting.service import (  # noqa: E402
+    DemandPressureOutlook,
     ForecastService,
     ModelNotAvailableError,
     SeriesIdentifier,
     SeriesMismatchError,
 )
+
+logger = logging.getLogger(__name__)
 
 DB_PATH = os.path.join(_DIR, "data", "mandi_data.duckdb")
 PRICE_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_h{h}.joblib")
@@ -99,6 +105,83 @@ def _parse_request(raw: str) -> tuple:
     return data, horizons
 
 
+def _build_summary_input(dp: DemandPressureOutlook, data: dict,
+                         horizons: list) -> dict:
+    """Transform a DemandPressureOutlook into the flat structure the
+    farmer-facing summarizer prompt expects, including the precomputed
+    change direction between current and predicted DPI."""
+    latest = dp.latest_dpi
+    predicted = dp.predicted_dpi
+
+    direction = "stable"
+    absolute_change = 0.0
+    percentage_change = 0.0
+    if latest is not None and predicted is not None and latest != 0:
+        absolute_change = predicted - latest
+        percentage_change = (absolute_change / latest) * 100
+        if absolute_change > 0:
+            direction = "increasing"
+        elif absolute_change < 0:
+            direction = "decreasing"
+
+    return {
+        "commodity": data.get("commodity"),
+        "market": data.get("market"),
+        "forecast_horizon_days": max(horizons),
+        "current_conditions": {
+            "dpi": latest,
+            "interpretation": dp.interpretation,
+            "as_of_date": dp.as_of_date,
+        },
+        "forecast": {
+            "predicted_dpi": predicted,
+            "pressure_category": dp.pressure_category,
+            "target_date": dp.predicted_target_date,
+        },
+        "change": {
+            "direction": direction,
+            "absolute_change": round(absolute_change, 3),
+            "percentage_change": round(percentage_change, 1),
+        },
+        "data_freshness": {
+            "latest_arrival_date": dp.latest_arrival_date,
+            "staleness_days": dp.dpi_staleness_days,
+            "is_current": dp.dpi_is_current,
+        },
+    }
+
+
+def _attach_summary(payload: dict, data: dict, horizons: list) -> None:
+    """Attach a farmer-friendly summary string to the payload in place.
+
+    The forecasting backend remains the source of truth for all numerical
+    values. The summarizer only converts them to natural language. If the
+    summarizer fails for any reason (missing key, network error, etc.) we
+    set summary to None so the forecast still returns successfully.
+    """
+    dp_dict = payload.get("demand_pressure")
+    if not dp_dict:
+        payload["summary"] = None
+        return
+
+    dp = DemandPressureOutlook(**{
+        k: v for k, v in dp_dict.items()
+        if k in DemandPressureOutlook.__dataclass_fields__
+    })
+    summary_input = _build_summary_input(dp, data, horizons)
+
+    lang = data.get("lang") or data.get("language") or "english"
+
+    try:
+        summary = summarize_market_pressure(summary_input, lang=lang)
+    except Exception as exc:  # noqa: BLE001 - never fail the forecast on summary
+        logger.warning("summarizer failed: %s", exc)
+        payload["summary"] = None
+        return
+
+    payload["summary"] = summary
+
+
 def main() -> int:
     try:
         raw = sys.stdin.read()
@@ -134,6 +217,10 @@ def main() -> int:
         return _failure("MODEL_NOT_AVAILABLE", str(exc))
     except Exception as exc:  # noqa: BLE001 - unexpected service error
         return _failure("SERVICE_ERROR", f"Unexpected forecasting error: {exc}")
+
+    # Attach farmer-friendly summary AFTER the forecast succeeds.
+    # A summarizer failure never fails the forecast endpoint.
+    _attach_summary(payload, data, horizons)
 
     payload["success"] = True
     return _respond(payload)
