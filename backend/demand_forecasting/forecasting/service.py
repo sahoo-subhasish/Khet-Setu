@@ -576,7 +576,7 @@ class ForecastService:
         dpi_is_current: bool = False
 
         try:
-            # Merged-series causal log-DPI frame (pressure_data.py).
+            # AGMARKNET-direct causal log-DPI frame (pressure_data.py).
             mbase = build_pressure_base(self.db_path, self.gap_cfg,
                                         commodity=ident.commodity,
                                         state=ident.state,

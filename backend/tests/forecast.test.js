@@ -44,6 +44,7 @@ const STALE_OK = {
     staleness_days: 303, forecast_is_current: false,
   },
   warnings: ['stale'],
+  summary: 'Onion prices in Pune(Pimpri) are expected to remain stable over the next 7 days.',
 };
 
 //__SPLIT1__
@@ -217,6 +218,40 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
         assert.equal(resp.status, 200);
         assert.equal(body.freshness.forecast_is_current, false);
         assert.equal(body.demand_pressure.disclaimer, 'PROXY');
+        // Summary passes through from the forecasting backend.
+        assert.equal(typeof body.summary, 'string');
+        assert.ok(body.summary.length > 0);
+      });
+    } finally {
+      auth.protect = origProtect;
+    }
+  });
+
+  test('POST /api/forecast succeeds even when summary is null', async () => {
+    // Simulates a summarizer failure in the Python backend: the forecast
+    // result still returns with summary set to null instead of a 5xx.
+    const auth = require('../middleware/authMiddleware');
+    const origProtect = auth.protect;
+    auth.protect = (req, _res, next) => { req.user = { id: 'test-user' }; next(); };
+    try {
+      const NO_SUMMARY = { ...STALE_OK, summary: null };
+      const controller = {
+        getForecast: async (req, res) => res.status(200).json(NO_SUMMARY),
+      };
+      await withServer(controller, async (port) => {
+        const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            commodity: 'Onion', state: 'Maharashtra', district: 'Pune',
+            market: 'Pune Pimpri',
+          }),
+        });
+        const body = await resp.json();
+        assert.equal(resp.status, 200);
+        assert.equal(body.summary, null);
+        // Structured forecast data is still present.
+        assert.equal(body.freshness.forecast_is_current, false);
       });
     } finally {
       auth.protect = origProtect;
