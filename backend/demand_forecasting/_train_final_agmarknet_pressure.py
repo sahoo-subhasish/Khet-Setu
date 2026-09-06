@@ -111,6 +111,7 @@ def main(argv=None):
         n_train = len(X)
 
         out_path = pressure_artifact_path(args.data_dir, args.market, h)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
         print(f"\n--- Horizon {h}d ---")
         print(f"  training rows (defined target): {n_train}")
