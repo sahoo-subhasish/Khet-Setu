@@ -153,30 +153,73 @@ describe('forecastController (mock runForecast)', () => {
 
 
 describe('forecastRoutes wiring (real Express app, mock controller)', () => {
-  let server;
-  after(() => { if (server) server.close(); });
+  const servers = [];
+  after(() => {
+    // Close every server opened during this suite so the process can exit.
+    while (servers.length) {
+      try { servers.pop().close(); } catch (_) { /* already closed */ }
+    }
+  });
 
-  test('POST /api/forecast returns 200 with a valid request', async () => {
+  // Spin up an ephemeral Express app with a mock controller, call it, then
+  // tear the server down so the event loop has no lingering handles.
+  async function withServer(controller, fn) {
     const app = express();
     app.use(express.json());
-    const controller = {
-      getForecast: async (req, res) => res.status(200).json(STALE_OK),
-    };
     app.use('/api/forecast', createForecastRoutes({ controller }));
+    const srv = app.listen(0);
+    servers.push(srv);
+    try {
+      await fn(srv.address().port);
+    } finally {
+      try { srv.close(); } catch (_) { /* ignore */ }
+      const idx = servers.indexOf(srv);
+      if (idx !== -1) servers.splice(idx, 1);
+    }
+  }
 
-    server = app.listen(0);
-    const port = server.address().port;
-    const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        commodity: 'Onion', state: 'Maharashtra', district: 'Pune',
-        market: 'Pune Pimpri',
-      }),
+  test('POST /api/forecast returns 401 without a token', async () => {
+    // Real protect middleware (no mock) asserts 401 when no token is sent.
+    await withServer(null, async (port) => {
+      const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commodity: 'Onion', state: 'Maharashtra', district: 'Pune',
+          market: 'Pune Pimpri',
+        }),
+      });
+      await resp.body?.cancel?.();
+      assert.equal(resp.status, 401, 'missing token must be rejected with 401');
     });
-    const body = await resp.json();
-    assert.equal(resp.status, 200);
-    assert.equal(body.freshness.forecast_is_current, false);
-    assert.equal(body.demand_pressure.disclaimer, 'PROXY');
+  });
+
+  test('POST /api/forecast returns 200 with a valid token', async () => {
+    // Substitute the auth middleware so the protected route is reached
+    // without a real JWT. The mock stamps req.user then calls next().
+    const auth = require('../middleware/authMiddleware');
+    const origProtect = auth.protect;
+    auth.protect = (req, _res, next) => { req.user = { id: 'test-user' }; next(); };
+    try {
+      const controller = {
+        getForecast: async (req, res) => res.status(200).json(STALE_OK),
+      };
+      await withServer(controller, async (port) => {
+        const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            commodity: 'Onion', state: 'Maharashtra', district: 'Pune',
+            market: 'Pune Pimpri',
+          }),
+        });
+        const body = await resp.json();
+        assert.equal(resp.status, 200);
+        assert.equal(body.freshness.forecast_is_current, false);
+        assert.equal(body.demand_pressure.disclaimer, 'PROXY');
+      });
+    } finally {
+      auth.protect = origProtect;
+    }
   });
 });

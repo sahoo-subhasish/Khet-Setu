@@ -1,11 +1,11 @@
-"""Market Demand Pressure (PROXY target) from CEDA prices + arrivals.
+"""Market Demand Pressure (PROXY target) from AGMARKNET prices + arrivals.
 
 WHAT THIS IS
 ------------
-An ESTIMATED / PROXY target, not an observed demand measurement. The CEDA
-feed provides modal prices and arrival quantities (SUPPLY). No real demand
-observation (e.g. traded quantity, offtake) exists in this pipeline, so we
-construct an index that captures the *pressure* of demand relative to
+An ESTIMATED / PROXY target, not an observed demand measurement. The
+AGMARKNET feed provides modal prices and arrival quantities (SUPPLY). No real
+demand observation (e.g. traded quantity, offtake) exists in this pipeline,
+so we construct an index that captures the *pressure* of demand relative to
 supply, then explicitly label every downstream artifact with this caveat.
 
 DEFINITION (causal, reproducible)
@@ -40,10 +40,10 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 DEMAND_PRESSURE_DISCLAIMER = (
-    "Market Demand Pressure is an ESTIMATED PROXY target derived from CEDA "
-    "modal prices and arrival quantities. Arrivals are SUPPLY, not demand; "
-    "no traded-quantity/offtake observation exists. Do not treat DPI as a "
-    "measured demand series."
+    "Market Demand Pressure is an ESTIMATED PROXY target derived from "
+    "AGMARKNET modal prices and arrival quantities. Arrivals are SUPPLY, "
+    "not demand; no traded-quantity/offtake observation exists. Do not treat "
+    "DPI as a measured demand series."
 )
 
 PRICE_NORM_WINDOW = 30

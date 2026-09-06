@@ -18,14 +18,19 @@ demand.
 from __future__ import annotations
 
 import logging
+import duckdb
 from typing import Optional
 
 import numpy as np
 import pandas as pd
-
-from .dataset import GapConfig, build_date_grid, handle_gaps
+from .dataset import (
+    GapConfig,
+    build_dataset,
+    build_date_grid,
+    handle_gaps,
+)
+from .series import SeriesConfig, SeriesKey
 from .source_audit import merged_series
-from data_collector.client_ceda import _normalize_market_name
 
 logger = logging.getLogger(__name__)
 
@@ -34,22 +39,70 @@ PRESSURE_DISCLAIMER = (
     "and arrival quantity. It is not measured buyer demand or total market "
     "demand.")
 
+def _resolve_agmarknet_market(db_path: str, market: str) -> str:
+    """Resolve a requested market name to the canonical AGMARKNET spelling."""
+    requested = str(market).strip().lower()
 
-def build_pressure_base(db_path: Optional[str] = None,
-                        gap_cfg: Optional[GapConfig] = None,
-                        commodity: str = "Onion", state: str = "Maharashtra",
-                        district: str = "Pune", market: str = "Pune(Pimpri)"
-                        ) -> pd.DataFrame:
-    """Merged-series base for the Pune(Pimpri) Onion pressure model.
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        rows = con.execute("""
+            SELECT DISTINCT market
+            FROM daily_mandi_prices
+            WHERE LOWER(source) = 'agmarknet-direct'
+              AND market IS NOT NULL
+        """).fetchall()
+    finally:
+        con.close()
 
-    Thin wrapper over build_merged_base kept for ForecastService ergonomics.
-    Market name accepts both normalized forms (e.g. "Pune Pimpri" or
-    "Pune(Pimpri)") since load_two_sources normalizes via _normalize_market_name.
-    """
-    market = _normalize_market_name(market)
-    return build_merged_base(db_path=db_path, gap_cfg=gap_cfg,
-                             commodity=commodity, state=state,
-                             district=district, market=market)
+    def norm(value: str) -> str:
+        return (
+            str(value)
+            .strip()
+            .lower()
+            .replace("(", "")
+            .replace(")", "")
+            .replace(" ", "")
+        )
+
+    for (stored_market,) in rows:
+        if norm(stored_market) == norm(requested):
+            return stored_market
+
+    return market
+
+def build_pressure_base(
+    db_path: Optional[str] = None,
+    gap_cfg: Optional[GapConfig] = None,
+    commodity: str = "Onion",
+    state: str = "Maharashtra",
+    district: str = "Pune",
+    market: str = "Pune(Pimpri)",
+) -> pd.DataFrame:
+    """Build pressure base from AGMARKNET-direct data."""
+    
+    resolved_market = _resolve_agmarknet_market(
+    db_path or "data/mandi_data.duckdb",
+    market,
+)
+    cfg = SeriesConfig(
+        key=SeriesKey(
+            commodity=commodity,
+            state=state,
+            district=district,
+            market=resolved_market,
+            variety="All",
+            grade="All",
+        ),
+        target="modal_price",
+        horizons=[1, 3, 7],
+        source="agmarknet-direct",
+    )
+
+    return build_dataset(
+        cfg,
+        db_path=db_path or "data/mandi_data.duckdb",
+        gap_cfg=gap_cfg or GapConfig(),
+    )
 
 
 def build_merged_base(db_path: Optional[str] = None,

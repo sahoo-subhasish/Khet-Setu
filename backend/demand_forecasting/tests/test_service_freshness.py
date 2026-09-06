@@ -23,16 +23,16 @@ from forecasting.model_gbt import GBTConfig, save_model, train_gbt  # noqa: E402
 from forecasting.service import (  # noqa: E402
     ForecastService, SeriesIdentifier, SeriesMismatchError)
 
-LABEL = "Onion | Maharashtra | Pune | Pune Pimpri | All | All"
+LABEL = "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All"
 IDENT = SeriesIdentifier(commodity="Onion", state="Maharashtra",
-                         district="Pune", market="Pune Pimpri")
-CEDA_END = pd.Timestamp("2025-10-30")
+                         district="Pune", market="Pune(Pimpri)")
+AGMARKNET_END = pd.Timestamp("2025-10-30")
 DATA_GOV_END = pd.Timestamp("2026-08-29")   # mirrors the production gap
 N_HISTORY = 150
 
 
-def _write_db(path, ceda_end=CEDA_END, datagov_end=None,
-              arrivals_end=None, overlap=False, datagov_market="Pune Pimpri"):
+def _write_db(path, agmarknet_end=AGMARKNET_END, datagov_end=None,
+              arrivals_end=None, overlap=False, datagov_market="Pune(Pimpri)"):
     """Creates a minimal canonical daily_mandi_prices table."""
     con = duckdb.connect(path)
     con.execute("""
@@ -43,25 +43,25 @@ def _write_db(path, ceda_end=CEDA_END, datagov_end=None,
             arrival_quantity DOUBLE, price_unit VARCHAR,
             quantity_unit VARCHAR, modal_price_type VARCHAR, source VARCHAR)
     """)
-    start = ceda_end - pd.Timedelta(days=N_HISTORY - 1)
-    dates = pd.date_range(start, ceda_end, freq="D")
+    start = agmarknet_end - pd.Timedelta(days=N_HISTORY - 1)
+    dates = pd.date_range(start, agmarknet_end, freq="D")
     n = len(dates)
     prices = 1000 + 50 * np.sin(2 * np.pi * np.arange(n) / 30)
-    arrivals_end = arrivals_end or ceda_end
+    arrivals_end = arrivals_end or agmarknet_end
     rows = []
     for i, d in enumerate(dates):
         has_arr = d <= arrivals_end
-        rows.append((d.date(), "Onion", "Maharashtra", "Pune", "Pune Pimpri",
+        rows.append((d.date(), "Onion", "Maharashtra", "Pune", "Pune(Pimpri)",
                      "Other", "FAQ", float(prices[i] - 20), float(prices[i]),
                      float(prices[i] + 20),
                      10.0 + i % 5 if has_arr else None,
-                     "Rs/Quintal", "Tonnes", "reported", "Agmarknet-CEDA"))
+                     "Rs/Quintal", "Tonnes", "reported", "agmarknet-direct"))
     if overlap:
-        rows.append((ceda_end.date(), "Onion", "Maharashtra", "Pune",
-                     "Pune Pimpri", "Other", "FAQ", 900.0, 950.0, 1000.0,
+        rows.append((agmarknet_end.date(), "Onion", "Maharashtra", "Pune",
+                     "Pune(Pimpri)", "Other", "FAQ", 900.0, 950.0, 1000.0,
                      None, "Rs/Quintal", "Tonnes", "reported", "data.gov.in"))
     if datagov_end is not None:
-        for j, d in enumerate(pd.date_range(ceda_end + pd.Timedelta(days=1),
+        for j, d in enumerate(pd.date_range(agmarknet_end + pd.Timedelta(days=1),
                                             datagov_end, freq="D")):
             p = 1200.0 + j
             rows.append((d.date(), "Onion", "Maharashtra", "Pune",
@@ -88,11 +88,11 @@ def _add_series(path):
     rows = []
     prices = [1300.0 + i for i in range(N_HISTORY)]
     for i, d in enumerate(pd.date_range(
-            CEDA_END - pd.Timedelta(days=N_HISTORY - 1), CEDA_END, freq="D")):
+            AGMARKNET_END - pd.Timedelta(days=N_HISTORY - 1), AGMARKNET_END, freq="D")):
         rows.append((d.date(), "Onion", "Gujarat", "Rajkot", "Rajkot",
                      "Other", "FAQ", prices[i] - 20, prices[i], prices[i] + 20,
                      5.0, "Rs/Quintal", "Tonnes", "reported",
-                     "Agmarknet-CEDA"))
+                     "agmarknet-direct"))
     con.executemany("INSERT INTO daily_mandi_prices VALUES "
                     "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     con.close()
@@ -107,7 +107,7 @@ def _train_artifacts(db_path, out_dir, dpi=False):
     clean = _clean_db(out_dir)
     paths = {}
     base = build_dataset(
-        SeriesConfig(key=IDENT.key(), target="modal_price", source="ceda"),
+        SeriesConfig(key=IDENT.key(), target="modal_price", source="agmarknet-direct"),
         db_path=clean, gap_cfg=GapConfig())
     feats = add_features(base, horizons=[1], include_arrivals=True)
     artifact, _ = train_gbt(feats, horizon=1, series_label=LABEL,
@@ -129,7 +129,7 @@ def _train_artifacts(db_path, out_dir, dpi=False):
 
 def _service(db_path, paths, **kw):
     return ForecastService(db_path=db_path, price_model_fmt=paths[1],
-                           dpi_model_fmt=paths.get("dpi", paths[1]), **kw)
+                           dpi_model_fmt=paths.get("dpi", paths[1]),model_source="agmarknet-direct", **kw)
 
 
 class TestFreshness(unittest.TestCase):
@@ -149,10 +149,10 @@ class TestFreshness(unittest.TestCase):
         self.assertTrue(f.forecast_is_current)
         self.assertEqual(f.inference_state, "current")
         self.assertEqual(f.staleness_days, 0)
-        self.assertEqual(f.model_as_of_date, str(CEDA_END.date()))
+        self.assertEqual(f.model_as_of_date, str(AGMARKNET_END.date()))
         self.assertEqual(f.latest_available_market_data_date,
-                         str(CEDA_END.date()))
-        self.assertEqual(f.source_used_for_model, "Agmarknet-CEDA")
+                         str(AGMARKNET_END.date()))
+        self.assertEqual(f.source_used_for_model, "agmarknet-direct")
         self.assertEqual(f.warnings, [])
 
     def test_stale_model_flagged_not_hidden(self):
@@ -162,7 +162,7 @@ class TestFreshness(unittest.TestCase):
         f = out.freshness
         self.assertFalse(f.forecast_is_current)
         self.assertEqual(f.inference_state, "stale")
-        self.assertEqual(f.model_as_of_date, str(CEDA_END.date()))
+        self.assertEqual(f.model_as_of_date, str(AGMARKNET_END.date()))
         self.assertEqual(f.latest_available_market_data_date,
                          str(DATA_GOV_END.date()))
         self.assertEqual(f.source_used_for_latest_observation, "data.gov.in")
@@ -177,10 +177,10 @@ class TestFreshness(unittest.TestCase):
         paths = _train_artifacts(self.db, self.dir)
         base = _service(self.db, paths)._dataset(IDENT)
         self.assertLessEqual(pd.Timestamp(base["date"].max()),
-                             CEDA_END + pd.Timedelta(days=1))
+                             AGMARKNET_END + pd.Timedelta(days=1))
 
     def test_stale_dpi_when_arrivals_older_than_prices(self):
-        arr_end = CEDA_END - pd.Timedelta(days=30)
+        arr_end = AGMARKNET_END - pd.Timedelta(days=30)
         _write_db(self.db, arrivals_end=arr_end)
         paths = _train_artifacts(self.db, self.dir, dpi=True)
         out = _service(self.db, paths).full_outlook(IDENT, horizons=(1,))
@@ -209,7 +209,9 @@ class TestFreshness(unittest.TestCase):
     def test_missing_model_source_raises(self):
         _write_db(self.db, datagov_end=DATA_GOV_END)
         con = duckdb.connect(self.db)
-        con.execute("DELETE FROM daily_mandi_prices WHERE source LIKE '%CEDA%'")
+        con.execute(
+    "DELETE FROM daily_mandi_prices WHERE LOWER(source) = 'agmarknet-direct'"
+)
         con.close()
         paths = _train_artifacts(self.db, self.dir)
         with self.assertRaises(ValueError) as ctx:
@@ -246,7 +248,7 @@ class TestFreshness(unittest.TestCase):
         # Data.gov.in reports the SAME physical market under a different
         # spelling ("Pune(Pimpri) Apmc"); freshness must still surface it.
         _write_db(self.db, datagov_end=DATA_GOV_END,
-                  datagov_market="Pune(Pimpri) Apmc")
+                  datagov_market="Pune Pimpri Apmc")
         paths = _train_artifacts(self.db, self.dir)
         out = _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
         f = out.freshness
@@ -282,7 +284,7 @@ class TestFreshness(unittest.TestCase):
         self.assertEqual(f.latest_available_market_data_date, expect)
         self.assertGreater(f.staleness_days, 103)
         # still a single model source in the inference dataset
-        self.assertEqual(f.source_used_for_model, "Agmarknet-CEDA")
+        self.assertEqual(f.source_used_for_model, "agmarknet-direct")
 
 
 if __name__ == "__main__":
