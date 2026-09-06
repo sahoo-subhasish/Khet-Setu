@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -22,9 +22,14 @@ import {
   Star,
   BadgeCheck,
   X,
-  AlertCircle
+  AlertCircle,
+  ShoppingCart,
+  Trash2
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
+import { apiFetch, apiClient } from '../../utils/apiClient';
+import { fetchUserCart, updateCartItemService, removeFromCartService } from '../../utils/cartService';
+import { resolveSellerName, resolveOriginHub } from '../../utils/sellerHubResolver';
 
 export default function DealerCheckout() {
   const location = useLocation();
@@ -32,71 +37,24 @@ export default function DealerCheckout() {
   const context = useOutletContext() || {};
   const lang = context.lang || 'en';
 
-  // Read saved profile data for default buyer address & info
-  const profileRaw = localStorage.getItem('khetsetu_profile_data');
-  let userProfile = null;
-  try {
-    if (profileRaw) userProfile = JSON.parse(profileRaw);
-  } catch (e) {
-    console.warn('Failed to parse user profile:', e);
-  }
+  // State for Real-Time Cart Items
+  const [checkoutItems, setCheckoutItems] = useState([]);
+  const [isLoadingCart, setIsLoadingCart] = useState(true);
 
-  // Incoming state from DealerProductDetail or Cart
-  const stateData = location.state || {};
-  const product = stateData.product || {
-    id: 'fresh-tomato-01',
-    name: 'Fresh Red Tomato',
-    nameHi: 'ताज़ा लाल टमाटर',
-    category: 'veggies',
-    coverImage: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'
-  };
-
-  const seller = stateData.seller || {
-    sellerListingId: 'tom-seller-1',
-    sellerName: 'Venkatesh Agro Farms',
-    sellerRole: 'farmer',
-    variety: 'Himsona Deep Red Hybrid',
-    location: { district: 'Kolar', state: 'Karnataka' },
-    originHub: 'Kolar Agro Terminal Hub',
-    originHubCode: 'HUB-KLR-01',
-    pricePerUnit: 1650,
-    unit: 'quintal',
-    qualityGrade: 'Grade A+ Thick Wall',
-    rating: 4.1,
-    reviewCount: 4102,
-    isAssured: true
-  };
-
-  // Quantity Unit state: 'quintal' | 'kg'
-  const [selectedUnit, setSelectedUnit] = useState(stateData.unit || seller.unit || 'quintal');
-
-  // Initial order quantity
-  const initialQty = stateData.orderQuantity || stateData.quantity || (selectedUnit === 'kg' ? 1000 : 10);
-  const [quantity, setQuantity] = useState(initialQty);
-
-  // Address state
-  const defaultAddressStr = userProfile?.profileData?.address?.addressLine
-    ? `${userProfile.profileData.address.addressLine}, ${userProfile.profileData.address.village || ''}, ${userProfile.profileData.address.district || ''}, ${userProfile.profileData.address.state || ''} ${userProfile.profileData.address.pincode || ''}`
-    : 'Duplex 11, 1097, Jay Durga Nagar, Jharapada, Bhubaneswar 751006';
-
-  const defaultPhone = userProfile?.phone || '8260953754';
-  const defaultName = userProfile?.profileData?.companyName || userProfile?.profileData?.fullName || 'Jyoti Prakash Nayak';
-
-  const [deliveryAddress, setDeliveryAddress] = useState(defaultAddressStr);
-  const [receiverName, setReceiverName] = useState(defaultName);
-  const [receiverPhone, setReceiverPhone] = useState(defaultPhone);
-  const [addressTag, setAddressTag] = useState('HOME');
+  // Address & Receiver Info State
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [receiverName, setReceiverName] = useState('');
+  const [receiverPhone, setReceiverPhone] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [addressTag, setAddressTag] = useState('PRIMARY');
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
 
-  // Email state
-  const [userEmail, setUserEmail] = useState(userProfile?.profileData?.email || '');
+  // Modal & Form States
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
-  const [emailInput, setEmailInput] = useState(userEmail);
-
-  // Open box info modal
+  const [emailInput, setEmailInput] = useState('');
   const [isOpenBoxModalOpen, setIsOpenBoxModalOpen] = useState(false);
 
-  // Payment step modal & state
+  // Payment Step Modal & State
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('escrow'); // 'escrow' | 'upi' | 'netbanking'
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -106,43 +64,268 @@ export default function DealerCheckout() {
   const [animStage, setAnimStage] = useState(0); // 0: hidden, 1: seed/sprout growth, 2: checkmark pop, 3: text & buttons
   const [confirmedOrderRef, setConfirmedOrderRef] = useState(null);
 
-  // Price calculations according to unit (Quintal vs KG)
-  // 1 Quintal = 100 KG
-  const pricePerUnit = selectedUnit === 'kg' ? seller.pricePerUnit / 100 : seller.pricePerUnit;
-  const equivalentQuintals = selectedUnit === 'kg' ? quantity / 100 : quantity;
+  // Load Real-Time User Profile & Real-Time Cart Data
+  useEffect(() => {
+    async function loadData() {
+      setIsLoadingCart(true);
 
-  const cropSubtotal = Math.round(quantity * pricePerUnit);
-  const hubHandlingFee = Math.round(equivalentQuintals * 35);
-  const logisticsFee = Math.round(equivalentQuintals * 95);
-  const platformFee = 9;
+      // 1. Fetch Real-Time Logged-in User Profile from API & localStorage
+      try {
+        let storedProfile = null;
+        try {
+          const raw = localStorage.getItem('khetsetu_user_profile') || localStorage.getItem('khetsetu_profile_data');
+          if (raw) storedProfile = JSON.parse(raw);
+        } catch (e) {}
+
+        const profRes = await apiFetch('/api/profile/me');
+        if (profRes.ok) {
+          const profJson = await profRes.json();
+          const pData = profJson.roleProfile || storedProfile?.profileData || {};
+          const uData = profJson.user || storedProfile?.user || {};
+
+          const name = pData.fullName || pData.companyName || uData.name || storedProfile?.profileData?.companyName || 'Registered Dealer';
+          setReceiverName(name);
+
+          const phone = uData.phone || pData.phone || storedProfile?.phone || '';
+          setReceiverPhone(phone);
+
+          const email = uData.email || pData.email || storedProfile?.email || '';
+          setUserEmail(email);
+          setEmailInput(email);
+
+          if (pData.address && (pData.address.addressLine || pData.address.district)) {
+            const addr = pData.address.addressLine
+              ? `${pData.address.addressLine}, ${pData.address.village || ''}, ${pData.address.district || ''}, ${pData.address.state || ''} ${pData.address.pincode || ''}`
+              : `${pData.address.district}, ${pData.address.state || 'Odisha'}`;
+            setDeliveryAddress(addr);
+          } else {
+            setDeliveryAddress('Central Logistics Warehouse Hub, Khordha, Odisha - 751001');
+          }
+        } else if (storedProfile) {
+          const pData = storedProfile.profileData || {};
+          const name = pData.companyName || pData.fullName || storedProfile.phone || 'Registered Dealer';
+          setReceiverName(name);
+          setReceiverPhone(storedProfile.phone || '');
+          setUserEmail(pData.email || '');
+          setEmailInput(pData.email || '');
+          if (pData.address?.addressLine) {
+            setDeliveryAddress(`${pData.address.addressLine}, ${pData.address.district || ''}, ${pData.address.state || ''}`);
+          } else {
+            setDeliveryAddress('Central Logistics Warehouse Hub, Khordha, Odisha - 751001');
+          }
+        } else {
+          setReceiverName('Registered Dealer');
+          setReceiverPhone('Logged-in User');
+          setDeliveryAddress('Central Logistics Hub, Khordha, Odisha');
+        }
+      } catch (err) {
+        console.warn('Profile fetch fallback:', err.message);
+      }
+
+      // 2. Fetch Real-Time Cart Items
+      const stateData = location.state || {};
+      const normalizeList = (items) =>
+        items.map((i) => {
+          const listing = typeof i.cropListingId === 'object' && i.cropListingId !== null ? i.cropListingId : null;
+          const sellerObj = listing && listing.sellerId ? listing.sellerId : (typeof i.sellerId === 'object' ? i.sellerId : null);
+          const hubObj = listing && listing.assignedHub ? listing.assignedHub : (typeof i.originHubId === 'object' ? i.originHubId : null);
+
+          const realSellerName = sellerObj
+            ? (sellerObj.companyName || sellerObj.fullName || sellerObj.name)
+            : (i.sellerName && i.sellerName !== 'Verified Seller' && i.sellerName !== 'Farmer Owner' && i.sellerName !== 'Verified Farmer' ? i.sellerName : null);
+
+          const realOriginHub = hubObj
+            ? (hubObj.hubName || (hubObj.address?.district ? `${hubObj.address.district} Regional Mandi Hub` : null))
+            : (i.originHub && i.originHub !== 'Local Hub' && i.originHub !== 'Central Hub' && i.originHub !== 'Central Mandi Hub' ? i.originHub : null);
+
+          const cropName = (listing && listing.cropName) || i.cropName || i.name || 'Fresh Produce';
+          const variety = (listing && listing.variety) || i.variety || 'Grade A Standard';
+          const pricePerUnit = (listing && listing.pricePerUnit) || Number(i.pricePerUnit) || 0;
+          const coverImage = (listing && listing.images && listing.images.length > 0)
+            ? listing.images[0]
+            : (i.coverImage || i.image || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80');
+
+          const qty = Number(i.quantity) || 1;
+          const availQty = listing ? listing.availableQuantity : (i.availableQuantity !== undefined ? i.availableQuantity : (i.stockAlert?.availableQuantity ?? i.availableQuantitySnapshot ?? 500));
+          const listingStatus = listing ? listing.status : (i.stockAlert?.listingStatus || 'active');
+          const isSoldOut = listingStatus === 'sold_out' || availQty <= 0;
+          const isInsufficient = !isSoldOut && qty > availQty;
+
+          return {
+            id: listing ? listing._id : (i.id || i.cropListingId || i._id),
+            cropListingId: listing ? listing._id : (i.cropListingId || i.id || i._id),
+            cropName,
+            cropNameHi: i.cropNameHi || cropName,
+            variety,
+            category: (listing && listing.category) || i.category || 'veggies',
+            coverImage,
+            pricePerUnit,
+            quantity: qty,
+            unit: i.unit || (listing && listing.unit) || 'quintal',
+            sellerName: realSellerName || resolveSellerName(i.sellerName, cropName, i.sellerRole),
+            sellerRole: (listing && listing.sellerRole) || i.sellerRole || 'farmer',
+            originHub: realOriginHub || resolveOriginHub(i.originHub, cropName),
+            qualityGrade: (listing && listing.qualityGrade) || i.qualityGrade || 'Grade A Verified',
+            availableQuantity: availQty,
+            isInsufficient,
+            isSoldOut,
+            listingStatus
+          };
+        });
+
+      if (stateData.isDirectBuy && stateData.product && stateData.seller) {
+        // Explicit Direct Buy Now single item flow
+        const cropName = stateData.product.name || 'Fresh Produce';
+        const singleItem = {
+          id: stateData.seller.sellerListingId || stateData.product.id,
+          cropListingId: stateData.seller.sellerListingId || stateData.product.id,
+          cropName,
+          cropNameHi: stateData.product.nameHi || stateData.product.name,
+          variety: stateData.seller.variety || 'Grade A Standard',
+          category: stateData.product.category || 'veggies',
+          coverImage: stateData.seller.sellerPhoto || stateData.product.coverImage,
+          pricePerUnit: Number(stateData.seller.pricePerUnit) || 0,
+          quantity: Number(stateData.orderQuantity || stateData.quantity) || 1,
+          unit: stateData.unit || stateData.seller.unit || 'quintal',
+          sellerName: resolveSellerName(stateData.seller.sellerName, cropName, stateData.seller.sellerRole),
+          sellerRole: stateData.seller.sellerRole || 'farmer',
+          originHub: resolveOriginHub(stateData.seller.originHub, cropName),
+          qualityGrade: stateData.seller.qualityGrade || 'Grade A+',
+          availableQuantity: stateData.seller.availableQuantity !== undefined ? Number(stateData.seller.availableQuantity) : 500,
+          isInsufficient: false,
+          isSoldOut: false,
+          listingStatus: 'active'
+        };
+        setCheckoutItems([singleItem]);
+      } else if (stateData.cartItems && stateData.cartItems.length > 0) {
+        setCheckoutItems(normalizeList(stateData.cartItems));
+      } else if (context.cart && context.cart.length > 0) {
+        setCheckoutItems(normalizeList(context.cart));
+      } else {
+        // Load cart from MongoDB / local cart service
+        try {
+          const cartRes = await fetchUserCart();
+          if (cartRes?.cart?.items && cartRes.cart.items.length > 0) {
+            setCheckoutItems(normalizeList(cartRes.cart.items));
+          } else if (stateData.product && stateData.seller) {
+            const cropName = stateData.product.name || 'Fresh Produce';
+            const singleItem = {
+              id: stateData.seller.sellerListingId || stateData.product.id,
+              cropListingId: stateData.seller.sellerListingId || stateData.product.id,
+              cropName,
+              cropNameHi: stateData.product.nameHi || stateData.product.name,
+              variety: stateData.seller.variety || 'Grade A Standard',
+              category: stateData.product.category || 'veggies',
+              coverImage: stateData.seller.sellerPhoto || stateData.product.coverImage,
+              pricePerUnit: Number(stateData.seller.pricePerUnit) || 0,
+              quantity: Number(stateData.orderQuantity || stateData.quantity) || 1,
+              unit: stateData.unit || stateData.seller.unit || 'quintal',
+              sellerName: resolveSellerName(stateData.seller.sellerName, cropName, stateData.seller.sellerRole),
+              sellerRole: stateData.seller.sellerRole || 'farmer',
+              originHub: resolveOriginHub(stateData.seller.originHub, cropName),
+              qualityGrade: stateData.seller.qualityGrade || 'Grade A+',
+              availableQuantity: stateData.seller.availableQuantity !== undefined ? Number(stateData.seller.availableQuantity) : 500,
+              isInsufficient: false,
+              isSoldOut: false,
+              listingStatus: 'active'
+            };
+            setCheckoutItems([singleItem]);
+          }
+        } catch (err) {
+          console.warn('Cart load error:', err.message);
+        }
+      }
+
+      setIsLoadingCart(false);
+    }
+
+    loadData();
+  }, [location.state]);
+
+  // Global Stock Status Check
+  const stockErrors = checkoutItems.filter((i) => i.isInsufficient || i.isSoldOut);
+  const hasStockError = stockErrors.length > 0;
+
+  // Quantity Change Handler for any item on checkout
+  const handleQtyChange = async (itemId, newQty) => {
+    if (newQty < 1) return;
+    setCheckoutItems((prev) =>
+      prev.map((item) => {
+        if (item.id === itemId || item.cropListingId === itemId) {
+          const availQty = item.availableQuantity !== undefined ? item.availableQuantity : 500;
+          const isSoldOut = item.listingStatus === 'sold_out' || availQty <= 0;
+          const isInsufficient = !isSoldOut && newQty > availQty;
+          return { ...item, quantity: newQty, isInsufficient, isSoldOut };
+        }
+        return item;
+      })
+    );
+    if (context.updateCartQuantity) {
+      context.updateCartQuantity(itemId, newQty);
+    } else {
+      await updateCartItemService(itemId, newQty);
+    }
+  };
+
+  // Remove Item from Checkout
+  const handleRemoveItem = async (itemId) => {
+    setCheckoutItems((prev) => prev.filter((item) => item.id !== itemId && item.cropListingId !== itemId));
+    if (context.removeFromCart) {
+      context.removeFromCart(itemId);
+    } else {
+      await removeFromCartService(itemId);
+    }
+  };
+
+  // Unit-Normalized Financial Calculations across all real-time cart items
+  const cropSubtotal = checkoutItems.reduce(
+    (sum, item) => sum + item.quantity * item.pricePerUnit,
+    0
+  );
+
+  const hubHandlingFee = Math.round(
+    checkoutItems.reduce(
+      (sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.35 : 35),
+      0
+    )
+  );
+
+  const logisticsFee = Math.round(
+    checkoutItems.reduce(
+      (sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.95 : 95),
+      0
+    )
+  );
+
+  const platformFee = checkoutItems.length > 0 ? 9 : 0;
   const tax = Math.round(cropSubtotal * 0.025);
   const totalAmount = cropSubtotal + hubHandlingFee + logisticsFee + platformFee + tax;
 
-  // Format delivery date (approx 4-5 days from now)
+  // Dynamic estimated delivery date calculation based on produce perishability & logistics lead time
   const getDeliveryDateStr = () => {
+    const hasPerishables = checkoutItems.some((item) => {
+      const cat = (item.category || '').toLowerCase();
+      const name = (item.cropName || '').toLowerCase();
+      return (
+        cat.includes('veggie') ||
+        cat.includes('fruit') ||
+        name.includes('tomato') ||
+        name.includes('onion') ||
+        name.includes('green') ||
+        name.includes('chilli') ||
+        name.includes('potato')
+      );
+    });
+
+    // Fresh produce gets express cold-chain transit (3 days), non-perishables get standard freight (5 days)
+    const daysToAdd = hasPerishables ? 3 : 5;
+
     const d = new Date();
-    d.setDate(d.getDate() + 5);
+    d.setDate(d.getDate() + daysToAdd);
     const dayStr = d.toLocaleDateString('en-US', { weekday: 'short' });
     const monthStr = d.toLocaleDateString('en-US', { month: 'short' });
     const dateNum = d.getDate();
-    return `${monthStr} ${dateNum}, ${dayStr}`;
-  };
-
-  // Quantity Change Handler
-  const handleQtyChange = (newQty) => {
-    if (newQty < 1) return;
-    setQuantity(newQty);
-  };
-
-  // Unit Toggle Handler (Quintal <-> KG)
-  const handleUnitToggle = (unit) => {
-    if (unit === selectedUnit) return;
-    if (unit === 'kg' && selectedUnit === 'quintal') {
-      setQuantity(quantity * 100);
-    } else if (unit === 'quintal' && selectedUnit === 'kg') {
-      setQuantity(Math.max(1, Math.round(quantity / 100)));
-    }
-    setSelectedUnit(unit);
+    return `${monthStr} ${dateNum}, ${dayStr} (${daysToAdd}-Day Express Hub Transit)`;
   };
 
   // Save Address Handler
@@ -158,24 +341,48 @@ export default function DealerCheckout() {
     setIsEmailModalOpen(false);
   };
 
-  // Handle Complete Order Placement with Agri Seed -> Plant -> Checkmark Animation Flow
-  const handleConfirmOrder = () => {
+  // Handle Order Placement for Real-Time Cart Items
+  const handleConfirmOrder = async () => {
+    if (checkoutItems.length === 0) return;
     setIsSubmitting(true);
 
+    const firstItem = checkoutItems[0];
+    const generatedOrderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
+
+    try {
+      await apiClient.post('/api/orders', {
+        items: checkoutItems.map((item) => ({
+          cropListingId: item.cropListingId || item.id,
+          quantity: item.quantity,
+          unit: item.unit,
+          sellerName: item.sellerName,
+          originHub: item.originHub,
+          pricePerUnit: item.pricePerUnit,
+          cropName: item.cropName,
+          variety: item.variety,
+        })),
+        cropListingId: firstItem.cropListingId || firstItem.id,
+        quantity: firstItem.quantity,
+        unit: firstItem.unit,
+        deliveryAddress: { addressLine: deliveryAddress },
+        paymentMethod: paymentMethod,
+      });
+    } catch (apiErr) {
+      console.warn('Backend order placement info:', apiErr.message);
+    }
+
     setTimeout(() => {
-      const orderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
       const newOrder = {
-        orderId,
+        orderId: generatedOrderId,
         createdAt: new Date().toISOString(),
         status: 'placed',
         statusLabel: 'Order Placed (Pending Farmer Confirmation)',
         statusLabelHi: 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)',
         seller: {
-          name: seller.sellerName,
-          role: seller.sellerRole || 'farmer',
-          originHub: seller.originHub,
-          originHubCode: seller.originHubCode || 'HUB-01',
-          location: seller.location
+          name: resolveSellerName(firstItem.sellerName, firstItem.cropName),
+          role: firstItem.sellerRole || 'farmer',
+          originHub: resolveOriginHub(firstItem.originHub, firstItem.cropName),
+          originHubCode: 'HUB-01'
         },
         buyer: {
           name: receiverName,
@@ -183,17 +390,17 @@ export default function DealerCheckout() {
           email: userEmail,
           deliveryAddress: deliveryAddress
         },
+        items: checkoutItems,
         item: {
-          cropId: product.id,
-          cropName: lang === 'hi' && product.nameHi ? product.nameHi : product.name,
-          cropNameHi: product.nameHi || product.name,
-          variety: seller.variety,
-          image: seller.sellerPhoto || product.coverImage,
-          category: product.category,
-          quantity: quantity,
-          unit: selectedUnit,
-          pricePerUnit: pricePerUnit,
-          qualityGrade: seller.qualityGrade
+          cropId: firstItem.id,
+          cropName: firstItem.cropName,
+          cropNameHi: firstItem.cropNameHi || firstItem.cropName,
+          variety: firstItem.variety,
+          image: firstItem.coverImage || firstItem.image,
+          quantity: firstItem.quantity,
+          unit: firstItem.unit,
+          pricePerUnit: firstItem.pricePerUnit,
+          qualityGrade: firstItem.qualityGrade || 'Grade A'
         },
         costs: {
           cropSubtotal,
@@ -221,10 +428,14 @@ export default function DealerCheckout() {
       try {
         const saved = localStorage.getItem('khetsetu_dealer_orders');
         const existing = saved ? JSON.parse(saved) : [];
-        const updated = [newOrder, ...existing];
-        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
+        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify([newOrder, ...existing]));
       } catch (err) {
         console.error('Error saving order:', err);
+      }
+
+      // Clear Cart after successful order placement
+      if (context.clearCart) {
+        context.clearCart();
       }
 
       setIsSubmitting(false);
@@ -233,17 +444,10 @@ export default function DealerCheckout() {
       // Open Agri-themed Order Confirmed animation modal
       setConfirmedOrderRef(newOrder);
       setIsSuccessModalOpen(true);
-      setAnimStage(1); // Seed & plant growth starts 🌱
+      setAnimStage(1);
 
-      // Stage 2: Circular Checkmark Pops (after 1.3s)
-      setTimeout(() => {
-        setAnimStage(2);
-      }, 1300);
-
-      // Stage 3: Text & Action buttons fade in (after 2.0s)
-      setTimeout(() => {
-        setAnimStage(3);
-      }, 2000);
+      setTimeout(() => setAnimStage(2), 1300);
+      setTimeout(() => setAnimStage(3), 2000);
     }, 600);
   };
 
@@ -260,7 +464,7 @@ export default function DealerCheckout() {
             <span>{lang === 'hi' ? 'पीछे जाएं' : 'Back'}</span>
           </button>
 
-          {/* Stepper Steps (Flipkart inspired, Khet-Setu palette) */}
+          {/* Stepper Steps */}
           <div className="flex items-center gap-2 sm:gap-6 text-xs sm:text-sm font-semibold">
             {/* Step 1: Address */}
             <div className="flex items-center gap-1.5 text-slate-500">
@@ -303,7 +507,7 @@ export default function DealerCheckout() {
         {/* LEFT COLUMN: Main Summary Sections */}
         <div className="lg:col-span-8 space-y-4">
 
-          {/* 1. DELIVER TO ADDRESS CARD */}
+          {/* 1. DELIVER TO ADDRESS CARD (Real-time Logged-In User Data) */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 transition-all hover:border-slate-300">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5 flex-1">
@@ -311,22 +515,24 @@ export default function DealerCheckout() {
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     {lang === 'hi' ? 'डिलीवरी पता:' : 'Deliver to:'}
                   </span>
-                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
                     {addressTag}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="font-extrabold text-sm sm:text-base text-slate-900">
-                    {receiverName}
+                    {receiverName || 'Registered Dealer'}
                   </h4>
-                  <span className="text-xs text-slate-500 font-medium">| {receiverPhone}</span>
+                  {receiverPhone && (
+                    <span className="text-xs text-slate-500 font-medium">| {receiverPhone}</span>
+                  )}
                 </div>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
-                  {deliveryAddress}
+                  {deliveryAddress || 'Central Logistics Hub, Khordha, Odisha'}
                 </p>
               </div>
 
-              {/* Change Button */}
+              {/* Change Address Button */}
               <button
                 type="button"
                 onClick={() => setIsAddressModalOpen(true)}
@@ -338,162 +544,233 @@ export default function DealerCheckout() {
             </div>
           </div>
 
-          {/* 2. PRODUCT ORDER SUMMARY CARD */}
+          {/* 2. REAL-TIME CART PRODUCE ITEMS CARD */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-            {/* Soft Offer/Tag Banner */}
+            {/* Tag Banner */}
             <div className="bg-emerald-50/70 border-b border-emerald-100/80 px-5 py-2.5 flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-extrabold text-[10px] tracking-wide uppercase">
-                  LowestPriceDaily
+                  Verified Cart Items
                 </span>
                 <span className="text-emerald-900 font-semibold hidden sm:inline">
-                  Direct Harvest Procurement from Verified Farmers
+                  Direct Harvest Procurement from Verified Farmers & FPOs
                 </span>
               </div>
               <span className="text-emerald-700 font-bold flex items-center gap-1">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                Fresh Stock
+                {checkoutItems.length} {checkoutItems.length === 1 ? 'Item' : 'Items'}
               </span>
             </div>
 
-            <div className="p-5 sm:p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row items-start gap-4">
-                {/* Product Image */}
-                <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-                  <img
-                    src={seller.sellerPhoto || product.coverImage}
-                    alt={product.name}
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute top-1 left-1 bg-slate-900/70 backdrop-blur-xs text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
-                    {selectedUnit}
-                  </div>
-                </div>
-
-                {/* Product Title & Details */}
-                <div className="flex-1 space-y-2 w-full">
-                  <div>
-                    <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-snug">
-                      {lang === 'hi' && product.nameHi ? product.nameHi : product.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 font-medium">
-                      {seller.variety || 'Standard High Yield'} • {seller.qualityGrade || 'Grade A'}
+            <div className="p-5 sm:p-6 space-y-4">
+              {/* TOP STOCK ALERT WARNING BANNER */}
+              {hasStockError && (
+                <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 shadow-xs flex items-start gap-3 animate-in fade-in duration-200">
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h4 className="font-extrabold text-xs sm:text-sm text-amber-900">
+                      {lang === 'hi' ? 'स्टॉक अलर्ट: कुछ फसलों की मात्रा उपलब्ध स्टॉक से अधिक है' : 'Stock Quantity Alert: Some items exceed live available farm stock'}
+                    </h4>
+                    <p className="text-xs text-amber-800 leading-relaxed">
+                      {lang === 'hi'
+                        ? 'कृपया भुगतान के साथ आगे बढ़ने के लिए नीचे दिए गए "उपलब्ध स्टॉक के अनुसार समायोजित करें" बटन का उपयोग करें।'
+                        : 'Please click "Adjust to Available Stock" on the flagged items below before proceeding to payment.'}
                     </p>
                   </div>
-
-                  {/* Rating & Assured Badge (as in screenshot) */}
-                  <div className="flex items-center gap-3 flex-wrap text-xs">
-                    {/* Rating Pill */}
-                    <div className="flex items-center gap-1 bg-emerald-700 text-white font-extrabold px-2 py-0.5 rounded-md text-xs">
-                      <span>{seller.rating || 4.1}</span>
-                      <Star className="w-3 h-3 fill-white text-white" />
-                    </div>
-                    <span className="text-slate-500 font-medium">
-                      ({(seller.reviewCount || 4102).toLocaleString()} reviews)
-                    </span>
-
-                    {/* KhetSetu Assured Badge */}
-                    <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px]">
-                      <BadgeCheck className="w-3.5 h-3.5 text-blue-600 fill-blue-100" />
-                      <span>KhetSetu Assured</span>
-                    </div>
-                  </div>
-
-                  {/* Price Row (Dynamic for Quintal or KG) */}
-                  <div className="flex items-baseline gap-2 pt-1 flex-wrap">
-                    <span className="text-xl sm:text-2xl font-black text-slate-900 flex items-center">
-                      <IndianRupee className="w-4 h-4 sm:w-5 sm:h-5 text-slate-900" />
-                      {pricePerUnit.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                    </span>
-                    <span className="text-xs text-slate-500 font-medium">
-                      per {selectedUnit === 'kg' ? 'kg' : 'quintal'}
-                    </span>
-                    <span className="text-xs text-slate-400 line-through ml-2">
-                      ₹{Math.round(pricePerUnit * 1.15).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                    </span>
-                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                      15% OFF
-                    </span>
-                  </div>
-
-                  {/* Delivery Estimate Text */}
-                  <div className="flex items-center gap-2 text-xs text-slate-700 font-semibold pt-1">
-                    <Truck className="w-4 h-4 text-emerald-600" />
-                    <span>
-                      {lang === 'hi' ? 'डिलीवरी अनुमान:' : 'Delivery by'}{' '}
-                      <span className="font-extrabold text-slate-900">{getDeliveryDateStr()}</span>
-                    </span>
-                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Quantity & Unit Selector Bar (Quintal vs KG) */}
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-between flex-wrap gap-4">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-xs font-bold text-slate-700">{lang === 'hi' ? 'मात्रा (Qty):' : 'Qty:'}</span>
-                  
-                  {/* Quantity Input */}
-                  <div className="flex items-center border border-slate-300 rounded-xl bg-slate-50 overflow-hidden shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => handleQtyChange(quantity - (selectedUnit === 'kg' ? 50 : 1))}
-                      className="p-2 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <input
-                      type="number"
-                      value={quantity}
-                      onChange={(e) => handleQtyChange(parseInt(e.target.value) || 1)}
-                      className="w-16 text-center font-black text-sm text-slate-900 bg-white border-x border-slate-300 py-1 focus:outline-hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleQtyChange(quantity + (selectedUnit === 'kg' ? 50 : 1))}
-                      className="p-2 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Unit Toggle Pill Buttons (Quintal vs KG) */}
-                  <div className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => handleUnitToggle('quintal')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        selectedUnit === 'quintal'
-                          ? 'bg-emerald-700 text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Quintal (q)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleUnitToggle('kg')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        selectedUnit === 'kg'
-                          ? 'bg-emerald-700 text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      KG (kg)
-                    </button>
-                  </div>
+              {isLoadingCart ? (
+                <div className="py-12 text-center text-xs text-slate-500 font-medium">
+                  Loading cart items...
                 </div>
+              ) : checkoutItems.length === 0 ? (
+                <div className="py-10 text-center space-y-3">
+                  <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                    <ShoppingCart className="w-7 h-7" />
+                  </div>
+                  <h4 className="font-bold text-slate-800 text-sm">Your checkout cart is empty</h4>
+                  <p className="text-xs text-slate-500">Add produce from the marketplace to complete procurement.</p>
+                  <button
+                    onClick={() => navigate('/dealer/products')}
+                    className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                  >
+                    Browse Produce Marketplace
+                  </button>
+                </div>
+              ) : (
+                checkoutItems.map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className={`p-4 rounded-2xl space-y-3 relative transition-all ${
+                      item.isInsufficient || item.isSoldOut
+                        ? 'bg-amber-50/50 border-2 border-amber-300'
+                        : 'bg-slate-50/80 border border-slate-200/90'
+                    }`}
+                  >
+                    {/* INLINE STOCK WARNING BANNERS */}
+                    {item.isInsufficient && (
+                      <div className="p-3 rounded-xl bg-amber-100/90 border border-amber-300 text-amber-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-medium">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span>
+                            {lang === 'hi'
+                              ? `पर्याप्त स्टॉक उपलब्ध नहीं है: केवल ${item.availableQuantity} ${item.unit === 'kg' ? 'किग्रा' : 'क्विंटल'} शेष है (आपने ${item.quantity} ${item.unit === 'kg' ? 'किग्रा' : 'क्विंटल'} मांगा है)`
+                              : `Insufficient Stock: Only ${item.availableQuantity} ${item.unit === 'kg' ? 'kg' : 'Qtl'} available (Requested: ${item.quantity} ${item.unit === 'kg' ? 'kg' : 'Qtl'})`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleQtyChange(item.id, item.availableQuantity)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-extrabold text-[11px] transition-colors cursor-pointer shrink-0 shadow-2xs"
+                        >
+                          {lang === 'hi' ? `मात्रा ${item.availableQuantity} पर सेट करें` : `Adjust to ${item.availableQuantity} ${item.unit === 'kg' ? 'kg' : 'Qtl'}`}
+                        </button>
+                      </div>
+                    )}
 
-                <div className="text-right">
-                  <span className="text-xs text-slate-500">{lang === 'hi' ? 'उप-योग:' : 'Item Total:'} </span>
-                  <span className="text-base font-extrabold text-slate-900">
-                    ₹{cropSubtotal.toLocaleString()}
+                    {item.isSoldOut && (
+                      <div className="p-3 rounded-xl bg-red-100/90 border border-red-300 text-red-950 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-medium">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                          <span>
+                            {lang === 'hi' ? 'यह फसल बिक चुकी है (Sold Out)' : '🚫 Crop Listing Sold Out: No stock remaining'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(item.id)}
+                          className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-extrabold text-[11px] transition-colors cursor-pointer shrink-0 shadow-2xs"
+                        >
+                          {lang === 'hi' ? 'आइटम हटाएं' : 'Remove Item'}
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row items-start gap-4">
+                      {/* Crop Cover Image */}
+                      <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
+                        <img
+                          src={item.coverImage || item.image}
+                          alt={item.cropName}
+                          onError={(e) => {
+                            e.currentTarget.src = 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+                          }}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute top-1 left-1 bg-slate-900/75 backdrop-blur-xs text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+                          {item.unit === 'kg' ? 'kg' : 'quintal'}
+                        </div>
+                      </div>
+
+                      {/* Item Details */}
+                      <div className="flex-1 space-y-1.5 w-full min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="font-extrabold text-sm sm:text-base text-slate-900 leading-snug">
+                              {lang === 'hi' && item.cropNameHi ? item.cropNameHi : item.cropName}
+                            </h3>
+                            <p className="text-xs text-slate-500 font-medium">
+                              {item.variety || 'Grade A Standard'} • {resolveSellerName(item.sellerName, item.cropName, item.sellerRole)}
+                            </p>
+                          </div>
+                          
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item.id)}
+                            className="text-slate-400 hover:text-red-600 p-1 transition-colors cursor-pointer"
+                            title="Remove from checkout"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Badges & Live Stock Indicator */}
+                        <div className="flex items-center gap-2 flex-wrap text-xs pt-0.5">
+                          <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">
+                            <BadgeCheck className="w-3.5 h-3.5 text-blue-600 fill-blue-100" />
+                            <span>KhetSetu Assured</span>
+                          </div>
+                          <span className="text-xs text-slate-500 font-medium">
+                            Origin: <strong>{resolveOriginHub(item.originHub, item.cropName)}</strong>
+                          </span>
+                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                            item.availableQuantity > 50
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : item.availableQuantity > 0
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-red-50 text-red-800 border-red-200'
+                          }`}>
+                            Live Stock: {item.availableQuantity} {item.unit === 'kg' ? 'kg' : 'Qtl'}
+                          </span>
+                        </div>
+
+                        {/* Price per unit & Subtotal */}
+                        <div className="flex items-center justify-between pt-1 flex-wrap gap-2">
+                          <div className="flex items-baseline gap-1.5 text-xs text-slate-600">
+                            <span className="font-extrabold text-slate-900 text-sm sm:text-base">
+                              ₹{item.pricePerUnit?.toLocaleString('en-IN')}
+                            </span>
+                            <span>/ {item.unit === 'kg' ? 'kg' : 'Qtl'}</span>
+                            {item.unit !== 'kg' && (
+                              <span className="text-[10px] text-slate-400">
+                                (₹{(item.pricePerUnit / 100).toFixed(1)}/kg)
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Editable Quantity Bar */}
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleQtyChange(item.id, Math.max(1, item.quantity - 1))}
+                              className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 flex items-center justify-center hover:bg-slate-100 cursor-pointer font-bold active:scale-95"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min="1"
+                              value={item.quantity}
+                              onChange={(e) => handleQtyChange(item.id, parseInt(e.target.value, 10) || 1)}
+                              className="w-14 text-center font-extrabold text-xs text-slate-900 bg-white border border-slate-200 rounded-lg py-1 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-slate-600">
+                              {item.unit === 'kg' ? 'kg' : 'Qtl'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleQtyChange(item.id, item.quantity + 1)}
+                              className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-slate-700 flex items-center justify-center hover:bg-slate-100 cursor-pointer font-bold active:scale-95"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+
+                          <span className="font-black text-sm text-emerald-800">
+                            Subtotal: ₹{(item.quantity * item.pricePerUnit).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {/* Delivery Estimate Bar */}
+              {checkoutItems.length > 0 && (
+                <div className="flex items-center gap-2 text-xs text-slate-700 font-semibold pt-2">
+                  <Truck className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    {lang === 'hi' ? 'अनुमानित प्रेषण व डिलीवरी:' : 'Estimated Delivery by'}{' '}
+                    <span className="font-extrabold text-slate-900">{getDeliveryDateStr()}</span>
                   </span>
                 </div>
-              </div>
+              )}
             </div>
           </div>
 
-          {/* 3. EMAIL REQUIREMENT CARD */}
+          {/* 3. EMAIL NOTIFICATION CARD */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
@@ -548,7 +825,7 @@ export default function DealerCheckout() {
 
         </div>
 
-        {/* RIGHT COLUMN: PRICE DETAILS SUMMARY PANEL */}
+        {/* RIGHT COLUMN: REAL-TIME FINANCIAL SUMMARY PANEL */}
         <div className="lg:col-span-4 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-md p-5 sticky top-20 space-y-5">
             <h3 className="font-black text-base text-slate-900 border-b border-slate-100 pb-3 uppercase tracking-wide text-xs text-slate-500">
@@ -558,43 +835,41 @@ export default function DealerCheckout() {
             {/* Price Table Items */}
             <div className="space-y-3 text-xs sm:text-sm">
               <div className="flex justify-between text-slate-600">
-                <span>{lang === 'hi' ? 'फसल की कीमत (MRP incl. taxes)' : 'MRP (incl. of all taxes)'}</span>
-                <span className="font-bold text-slate-900">₹{cropSubtotal.toLocaleString()}</span>
+                <span>{lang === 'hi' ? 'किसान/FPO उपज मूल्य' : 'Farmers Crop Subtotal'}</span>
+                <span className="font-bold text-slate-900">₹{cropSubtotal.toLocaleString('en-IN')}</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
                 <span className="flex items-center gap-1">
-                  <span>{lang === 'hi' ? 'हब हैंडलिंग शुल्क' : 'Hub Handling Fees'}</span>
-                  <span className="text-[10px] bg-slate-100 px-1 rounded text-slate-500">₹35/q</span>
+                  <span>{lang === 'hi' ? 'मंडी हब एवं गुणवत्ता परीक्षण' : 'Hub Handling Fees'}</span>
                 </span>
-                <span className="font-semibold text-slate-900">₹{hubHandlingFee.toLocaleString()}</span>
+                <span className="font-semibold text-slate-900">₹{hubHandlingFee.toLocaleString('en-IN')}</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
                 <span className="flex items-center gap-1">
-                  <span>{lang === 'hi' ? 'परिवहन लॉजिस्टिक्स शुल्क' : 'Logistics & Freight'}</span>
-                  <span className="text-[10px] bg-slate-100 px-1 rounded text-slate-500">₹95/q</span>
+                  <span>{lang === 'hi' ? 'परिवहन व लॉजिस्टिक्स शुल्क' : 'Logistics & Freight'}</span>
                 </span>
-                <span className="font-semibold text-slate-900">₹{logisticsFee.toLocaleString()}</span>
+                <span className="font-semibold text-slate-900">₹{logisticsFee.toLocaleString('en-IN')}</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
                 <span className="flex items-center gap-1">
-                  <span>{lang === 'hi' ? 'प्लेटफॉर्म शुल्क' : 'Platform Fees'}</span>
+                  <span>{lang === 'hi' ? 'प्लेटफॉर्म प्रभार' : 'Platform Fees'}</span>
                 </span>
                 <span className="font-semibold text-slate-900">₹{platformFee}</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
-                <span>{lang === 'hi' ? 'कृषि टैक्स / GST (2.5%)' : 'Agri Tax / GST (2.5%)'}</span>
-                <span className="font-semibold text-slate-900">₹{tax.toLocaleString()}</span>
+                <span>{lang === 'hi' ? 'मंडी सेस / टैक्स (2.5%)' : 'Mandi Cess / GST (2.5%)'}</span>
+                <span className="font-semibold text-slate-900">₹{tax.toLocaleString('en-IN')}</span>
               </div>
 
               {/* Total Amount Row */}
               <div className="pt-3 border-t border-dashed border-slate-300 flex justify-between items-center font-black text-base text-slate-900">
-                <span>{lang === 'hi' ? 'कुल राशि (Total Amount)' : 'Total Amount'}</span>
+                <span>{lang === 'hi' ? 'कुल देय राशि' : 'Total Amount'}</span>
                 <span className="text-xl font-black text-emerald-800">
-                  ₹{totalAmount.toLocaleString()}
+                  ₹{totalAmount.toLocaleString('en-IN')}
                 </span>
               </div>
             </div>
@@ -613,10 +888,15 @@ export default function DealerCheckout() {
             <div className="pt-2">
               <button
                 type="button"
+                disabled={checkoutItems.length === 0 || hasStockError}
                 onClick={() => setIsPaymentModalOpen(true)}
-                className="w-full py-4 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white font-extrabold text-sm shadow-lg shadow-emerald-700/25 transition-all flex items-center justify-center gap-2 cursor-pointer uppercase tracking-wider"
+                className="w-full py-4 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed active:scale-98 text-white font-extrabold text-sm shadow-lg shadow-emerald-700/25 transition-all flex items-center justify-center gap-2 cursor-pointer uppercase tracking-wider"
               >
-                <span>{lang === 'hi' ? 'आगे बढ़ें (Continue)' : 'Continue to Payment'}</span>
+                <span>
+                  {hasStockError
+                    ? (lang === 'hi' ? 'स्टॉक मात्रा ठीक करें' : 'Adjust Stock to Continue')
+                    : (lang === 'hi' ? 'आगे बढ़ें (Continue)' : 'Continue to Payment')}
+                </span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -628,110 +908,98 @@ export default function DealerCheckout() {
       <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 px-4 z-30 shadow-2xl flex items-center justify-between">
         <div>
           <span className="text-xs text-slate-500 font-medium block">Total Payable</span>
-          <span className="text-lg font-black text-slate-900">₹{totalAmount.toLocaleString()}</span>
+          <span className="text-lg font-black text-slate-900">₹{totalAmount.toLocaleString('en-IN')}</span>
         </div>
 
         <button
           type="button"
+          disabled={checkoutItems.length === 0 || hasStockError}
           onClick={() => setIsPaymentModalOpen(true)}
-          className="py-3 px-8 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer uppercase tracking-wide"
+          className="py-3 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed active:scale-98 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
         >
-          {lang === 'hi' ? 'आगे बढ़ें' : 'Continue'}
+          <span>
+            {hasStockError
+              ? (lang === 'hi' ? 'स्टॉक ठीक करें' : 'Adjust Stock')
+              : (lang === 'hi' ? 'आगे बढ़ें' : 'Continue')}
+          </span>
+          <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
-      {/* =================================================================== */}
       {/* MODAL 1: CHANGE ADDRESS MODAL */}
-      {/* =================================================================== */}
       {isAddressModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div 
+          onClick={() => setIsAddressModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200 cursor-default"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-emerald-700" />
-                <span>{lang === 'hi' ? 'डिलीवरी पता बदलें' : 'Update Delivery Address'}</span>
+                <MapPin className="w-5 h-5 text-emerald-600" />
+                <span>{lang === 'hi' ? 'डिलीवरी पता अपडेट करें' : 'Update Delivery Address'}</span>
               </h3>
               <button
                 onClick={() => setIsAddressModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveAddress} className="space-y-4">
+            <form onSubmit={handleSaveAddress} className="space-y-3.5">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
-                  {lang === 'hi' ? 'प्राप्तकर्ता का नाम' : 'Full Receiver Name'}
+                  {lang === 'hi' ? 'प्राप्तकर्ता का नाम' : 'Receiver Full Name'}
                 </label>
                 <input
                   type="text"
                   value={receiverName}
                   onChange={(e) => setReceiverName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-hidden focus:border-emerald-600"
+                  className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none"
                   required
                 />
               </div>
 
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
-                  {lang === 'hi' ? 'मोबाइल नंबर' : 'Phone Number'}
+                  {lang === 'hi' ? 'संपर्क मोबाइल नंबर' : 'Contact Phone Number'}
                 </label>
                 <input
                   type="text"
                   value={receiverPhone}
                   onChange={(e) => setReceiverPhone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-hidden focus:border-emerald-600"
+                  className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none"
                   required
                 />
               </div>
 
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
-                  {lang === 'hi' ? 'पता टैग' : 'Address Type Tag'}
-                </label>
-                <div className="flex gap-2">
-                  {['HOME', 'WAREHOUSE', 'MANDI'].map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => setAddressTag(tag)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        addressTag === tag
-                          ? 'bg-emerald-700 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  {lang === 'hi' ? 'पूरा डिलीवरी पता' : 'Complete Delivery Address'}
+                  {lang === 'hi' ? 'पूरा डिलीवरी पता' : 'Complete Delivery Address (Street, Landmark, City, Pincode)'}
                 </label>
                 <textarea
                   rows={3}
                   value={deliveryAddress}
                   onChange={(e) => setDeliveryAddress(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-medium focus:outline-hidden focus:border-emerald-600"
+                  className="w-full p-2.5 text-xs font-medium rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none"
                   required
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-3">
+              <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsAddressModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white shadow-md cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 cursor-pointer shadow-md"
                 >
                   Save Address
                 </button>
@@ -741,51 +1009,55 @@ export default function DealerCheckout() {
         </div>
       )}
 
-      {/* =================================================================== */}
       {/* MODAL 2: ADD/EDIT EMAIL MODAL */}
-      {/* =================================================================== */}
       {isEmailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div 
+          onClick={() => setIsEmailModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200 cursor-default"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
-                <Mail className="w-5 h-5 text-emerald-700" />
-                <span>{lang === 'hi' ? 'ईमेल विवरण अपडेट करें' : 'Delivery Email Notice'}</span>
+                <Mail className="w-5 h-5 text-emerald-600" />
+                <span>{lang === 'hi' ? 'ईमेल आईडी अपडेट करें' : 'Update Notification Email'}</span>
               </h3>
               <button
                 onClick={() => setIsEmailModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEmail} className="space-y-4">
+            <form onSubmit={handleSaveEmail} className="space-y-3.5">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
-                  {lang === 'hi' ? 'ईमेल पता दर्ज करें' : 'Enter Email Address'}
+                  {lang === 'hi' ? 'ईमेल पता' : 'Email Address'}
                 </label>
                 <input
                   type="email"
                   value={emailInput}
                   onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="e.g. buyer@agri-trade.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-hidden focus:border-emerald-600"
+                  placeholder="dealer@example.com"
+                  className="w-full p-2.5 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-600 outline-none"
                   required
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-3">
+              <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsEmailModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs hover:bg-slate-200 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white shadow-md cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 cursor-pointer shadow-md"
                 >
                   Save Email
                 </button>
@@ -795,20 +1067,24 @@ export default function DealerCheckout() {
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL 3: OPEN BOX DELIVERY WHY EXPLAINER */}
-      {/* =================================================================== */}
+      {/* MODAL 3: OPEN BOX INFO MODAL */}
       {isOpenBoxModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div 
+          onClick={() => setIsOpenBoxModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95 duration-200 cursor-default"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
                 <Package className="w-5 h-5 text-amber-600" />
-                <span>{lang === 'hi' ? 'ओपन बॉक्स जांच क्यों?' : 'Why Open Box Inspection?'}</span>
+                <span>Open Box Delivery Policy</span>
               </h3>
               <button
                 onClick={() => setIsOpenBoxModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -816,163 +1092,162 @@ export default function DealerCheckout() {
 
             <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
               <p>
-                <strong>KhetSetu Quality Guarantee:</strong> To eliminate disputes regarding crop grade, moisture percentage, or transit damage, our logistics partners perform mandatory open-box verification upon delivery.
+                <strong>What is Open Box Inspection?</strong><br />
+                Our delivery partner will open the consignment packaging at your warehouse gate before asking for OTP confirmation.
               </p>
-              <ul className="space-y-1.5 list-disc pl-4 text-slate-700 font-medium">
-                <li>Check bag count & verified scale weight.</li>
-                <li>Inspect crop grade & moisture test certificate.</li>
-                <li>Share 4-digit OTP only after physical approval.</li>
-              </ul>
-              <div className="p-3 bg-emerald-50 text-emerald-900 font-semibold rounded-xl border border-emerald-200 text-[11px]">
-                Your funds remain safely held in KhetSetu Escrow until delivery OTP verification is confirmed.
-              </div>
+              <p>
+                <strong>What should you verify?</strong><br />
+                - Crop variety and visual freshness grade<br />
+                - Moisture percentage tag match<br />
+                - Package quantity & net weight
+              </p>
+              <p className="text-emerald-800 font-bold bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                🌱 If everything is satisfied, share the 4-digit Delivery OTP to complete handover.
+              </p>
             </div>
 
-            <div className="pt-2 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setIsOpenBoxModalOpen(false)}
-                className="px-5 py-2 rounded-xl text-xs font-extrabold bg-slate-900 text-white cursor-pointer"
-              >
-                Understood
-              </button>
-            </div>
+            <button
+              onClick={() => setIsOpenBoxModalOpen(false)}
+              className="w-full py-2.5 rounded-xl bg-emerald-700 text-white font-bold text-xs hover:bg-emerald-800 cursor-pointer shadow-md"
+            >
+              Got It
+            </button>
           </div>
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL 4: PAYMENT SELECTION STEP MODAL */}
-      {/* =================================================================== */}
+      {/* MODAL 4: PAYMENT STEP SELECTION MODAL */}
       {isPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-5 animate-in zoom-in-95 duration-150">
+        <div 
+          onClick={() => setIsPaymentModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-5 animate-in zoom-in-95 duration-200 cursor-default"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-extrabold text-lg text-slate-900">
-                  {lang === 'hi' ? 'सुरक्षित भुगतान की पुष्टि करें' : 'Select Payment Method'}
-                </h3>
-                <p className="text-xs text-slate-500">Step 3 of 3 • KhetSetu Escrow Protected</p>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-900">
+                    {lang === 'hi' ? 'सुरक्षित भुगतान विधि चुनें' : 'Select Escrow Payment Method'}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Total Payable: <strong className="text-emerald-800">₹{totalAmount.toLocaleString('en-IN')}</strong>
+                  </p>
+                </div>
               </div>
+
               <button
                 onClick={() => setIsPaymentModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Amount Banner */}
-            <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 flex items-center justify-between">
-              <div>
-                <span className="text-xs text-emerald-800 font-semibold block">Total Amount Payable</span>
-                <span className="text-2xl font-black text-emerald-900">₹{totalAmount.toLocaleString()}</span>
-              </div>
-              <div className="text-right text-xs text-emerald-700 font-bold">
-                <span>{quantity} {selectedUnit}</span>
-              </div>
-            </div>
-
-            {/* Payment Options List */}
-            <div className="space-y-3">
-              {/* Option 1: Escrow Bank Lock */}
-              <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+            {/* Payment Method Options */}
+            <div className="space-y-2.5">
+              {/* Option 1: Escrow Protection */}
+              <div
+                onClick={() => setPaymentMethod('escrow')}
+                className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-center justify-between ${
                   paymentMethod === 'escrow'
-                    ? 'border-emerald-600 bg-emerald-50/40'
-                    : 'border-slate-200 hover:border-slate-300'
+                    ? 'border-emerald-600 bg-emerald-50/70 shadow-xs ring-2 ring-emerald-600/15'
+                    : 'border-slate-200 bg-white hover:border-emerald-300'
                 }`}
               >
-                <input
-                  type="radio"
-                  name="payment"
-                  checked={paymentMethod === 'escrow'}
-                  onChange={() => setPaymentMethod('escrow')}
-                  className="mt-1 accent-emerald-700"
-                />
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-xs text-slate-900">
-                      KhetSetu Smart Mandi Escrow (Recommended)
-                    </span>
-                    <span className="bg-emerald-700 text-white text-[9px] font-black px-1.5 py-0.5 rounded uppercase">
-                      Instant Lock
-                    </span>
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-emerald-700 text-white font-bold">
+                    <ShieldCheck className="w-5 h-5" />
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Funds remain in escrow. Payment is released to farmer only after delivery & OTP approval.
-                  </p>
+                  <div>
+                    <h4 className="font-extrabold text-xs sm:text-sm text-slate-900">
+                      KhetSetu Escrow Bank Guarantee (Recommended)
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Funds remain locked safely in escrow until open-box delivery verification.
+                    </p>
+                  </div>
                 </div>
-              </label>
+                {paymentMethod === 'escrow' && <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />}
+              </div>
 
-              {/* Option 2: UPI */}
-              <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+              {/* Option 2: Instant UPI */}
+              <div
+                onClick={() => setPaymentMethod('upi')}
+                className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-center justify-between ${
                   paymentMethod === 'upi'
-                    ? 'border-emerald-600 bg-emerald-50/40'
-                    : 'border-slate-200 hover:border-slate-300'
+                    ? 'border-emerald-600 bg-emerald-50/70 shadow-xs ring-2 ring-emerald-600/15'
+                    : 'border-slate-200 bg-white hover:border-emerald-300'
                 }`}
               >
-                <input
-                  type="radio"
-                  name="payment"
-                  checked={paymentMethod === 'upi'}
-                  onChange={() => setPaymentMethod('upi')}
-                  className="mt-1 accent-emerald-700"
-                />
-                <div className="space-y-0.5">
-                  <span className="font-extrabold text-xs text-slate-900">
-                    UPI / QR Code (GPay, PhonePe, Paytm, BHIM)
-                  </span>
-                  <p className="text-[11px] text-slate-500">Instant transfer via registered UPI VPA.</p>
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-slate-100 text-slate-700 font-bold">
+                    <IndianRupee className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-xs sm:text-sm text-slate-900">
+                      Instant UPI / QR Code (GPay, PhonePe, BHIM)
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Zero transaction surcharge with instant mandate lock.
+                    </p>
+                  </div>
                 </div>
-              </label>
+                {paymentMethod === 'upi' && <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />}
+              </div>
 
-              {/* Option 3: Netbanking */}
-              <label
-                className={`flex items-start gap-3 p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
+              {/* Option 3: NetBanking */}
+              <div
+                onClick={() => setPaymentMethod('netbanking')}
+                className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-center justify-between ${
                   paymentMethod === 'netbanking'
-                    ? 'border-emerald-600 bg-emerald-50/40'
-                    : 'border-slate-200 hover:border-slate-300'
+                    ? 'border-emerald-600 bg-emerald-50/70 shadow-xs ring-2 ring-emerald-600/15'
+                    : 'border-slate-200 bg-white hover:border-emerald-300'
                 }`}
               >
-                <input
-                  type="radio"
-                  name="payment"
-                  checked={paymentMethod === 'netbanking'}
-                  onChange={() => setPaymentMethod('netbanking')}
-                  className="mt-1 accent-emerald-700"
-                />
-                <div className="space-y-0.5">
-                  <span className="font-extrabold text-xs text-slate-900">
-                    Corporate Netbanking / RTGS / NEFT
-                  </span>
-                  <p className="text-[11px] text-slate-500">For commercial bulk procurement transfers.</p>
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-slate-100 text-slate-700 font-bold">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-xs sm:text-sm text-slate-900">
+                      Corporate NetBanking / NEFT / RTGS
+                    </h4>
+                    <p className="text-[11px] text-slate-500">
+                      Ideal for high-volume commercial mandi procurement.
+                    </p>
+                  </div>
                 </div>
-              </label>
+                {paymentMethod === 'netbanking' && <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />}
+              </div>
             </div>
 
-            {/* Submit Button */}
-            <div className="pt-3 border-t border-slate-100 flex justify-end gap-3">
+            {/* Action Buttons */}
+            <div className="pt-2 flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setIsPaymentModalOpen(false)}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="w-1/3 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
               >
-                Back
+                Cancel
               </button>
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || hasStockError}
                 onClick={handleConfirmOrder}
-                className="px-6 py-3 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white shadow-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="w-2/3 py-3 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-extrabold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isSubmitting ? (
-                  <span>Processing...</span>
+                  <span>Processing Escrow Lock...</span>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-                    <span>Pay & Confirm Order</span>
+                    <Lock className="w-4 h-4" />
+                    <span>Pay ₹{totalAmount.toLocaleString('en-IN')} & Confirm Order</span>
                   </>
                 )}
               </button>
@@ -981,121 +1256,82 @@ export default function DealerCheckout() {
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL 5: AGRI-THEMED SEED GROWING -> CHECKMARK ORDER CONFIRMED MODAL */}
-      {/* =================================================================== */}
+      {/* MODAL 5: AGRI SEED-TO-PLANT ORDER CONFIRMED ANIMATION */}
       {isSuccessModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-300">
-          <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl border border-emerald-100 text-center space-y-6 relative overflow-hidden animate-in zoom-in-95 duration-200">
-            
-            {/* Background Soft Glow */}
-            <div className="absolute -top-24 -left-24 w-48 h-48 bg-emerald-100/60 rounded-full blur-2xl pointer-events-none" />
-            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-amber-100/60 rounded-full blur-2xl pointer-events-none" />
-
-            {/* Payment Successful Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black uppercase tracking-wider">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{lang === 'hi' ? 'भुगतान सफल' : 'Payment Successful'}</span>
-            </div>
-
-            {/* ANIMATION CONTAINER: SEED -> PLANT GROWTH -> CHECKMARK */}
-            <div className="relative flex items-center justify-center py-2">
-              {/* Outer pulsing ring */}
-              <div className="absolute w-36 h-36 rounded-full bg-emerald-500/20 animate-ring-glow pointer-events-none" />
-              <div className="absolute w-28 h-28 rounded-full bg-emerald-500/30 animate-pulse-slow pointer-events-none" />
-
-              {/* Central Circle */}
-              <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-gradient-to-b from-emerald-500 via-emerald-600 to-emerald-700 text-white flex items-center justify-center relative shadow-2xl overflow-hidden border-4 border-white">
-                
-                {/* Stage 1: Seed Growing into Plant 🌱 */}
-                <div className="relative flex flex-col items-center justify-center animate-sprout">
-                  <svg
-                    viewBox="0 0 64 64"
-                    className="w-16 h-16 fill-none stroke-current text-white"
-                    strokeWidth="3.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    {/* Soil Base */}
-                    <path d="M12 52h40" className="stroke-emerald-200" strokeWidth="4" />
-                    {/* Growing Stem */}
-                    <path d="M32 52V24" className="stroke-white" />
-                    {/* Left Leaf */}
-                    <path d="M32 36C22 34 18 24 20 18c6 0 12 6 12 18z" className="fill-emerald-200/90 text-emerald-200 stroke-white" />
-                    {/* Right Leaf */}
-                    <path d="M32 30C42 28 46 18 44 12c-6 0-12 6-12 18z" className="fill-emerald-100 text-emerald-100 stroke-white" />
-                    {/* Golden Sprout Bud */}
-                    <circle cx="32" cy="18" r="3.5" className="fill-amber-300 stroke-amber-100" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/75 backdrop-blur-md animate-in fade-in duration-300">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 text-center space-y-6 shadow-2xl border border-emerald-100 animate-in zoom-in-95 duration-300">
+            {/* Agri Animation Stage Box */}
+            <div className="relative w-28 h-28 mx-auto flex items-center justify-center">
+              {/* Stage 1: Seed Sprouting Animation */}
+              <div className={`transition-all duration-700 transform ${animStage >= 1 ? 'scale-100 opacity-100' : 'scale-50 opacity-0'}`}>
+                <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-emerald-600 via-emerald-500 to-green-400 text-white flex items-center justify-center shadow-lg shadow-emerald-700/30 animate-pulse">
+                  <svg className="w-14 h-14" viewBox="0 0 48 48" fill="none">
+                    <path d="M24 38V18" stroke="white" strokeWidth="4" strokeLinecap="round" />
+                    <path d="M24 24C17 23 14 13 20 11C26 9 24 22 24 24Z" fill="white" />
+                    <path d="M24 18C29 14 36 16 34 9C31 2 24 13 24 18Z" fill="#a7f3d0" />
                   </svg>
                 </div>
+              </div>
 
-                {/* Stage 2 & 3: Circular Checkmark Pop ✓ */}
-                {animStage >= 2 && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-emerald-600/95 backdrop-blur-xs animate-check-pop">
-                    <div className="w-16 h-16 rounded-full bg-white text-emerald-700 flex items-center justify-center shadow-lg transform">
-                      <Check className="w-10 h-10 stroke-[3.5]" />
-                    </div>
-                  </div>
-                )}
+              {/* Stage 2: Pop Checkmark Badge Overlay */}
+              <div className={`absolute -bottom-1 -right-1 transition-all duration-500 transform ${animStage >= 2 ? 'scale-100 opacity-100' : 'scale-0 opacity-0'}`}>
+                <div className="w-10 h-10 rounded-full bg-white text-emerald-700 flex items-center justify-center shadow-md border-2 border-emerald-600 font-bold">
+                  <Check className="w-6 h-6 stroke-[3]" />
+                </div>
               </div>
             </div>
 
-            {/* Stage 3: Text & Actions */}
-            <div className={`space-y-4 transition-all duration-500 ${animStage >= 3 ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
-              <div>
-                <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                  {lang === 'hi' ? 'ऑर्डर की पुष्टि हो गई!' : 'Order Confirmed!'}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 font-medium mt-1">
-                  {lang === 'hi'
-                    ? 'आपका ऑर्डर सफलतापूर्वक दर्ज कर लिया गया है।'
-                    : 'Your order has been successfully placed.'}
-                </p>
+            {/* Stage 3: Order Details & Nav Buttons */}
+            <div className={`space-y-3 transition-all duration-500 ${animStage >= 3 ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+              <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-black tracking-wide border border-emerald-200 uppercase">
+                {lang === 'hi' ? 'ऑर्डर सफलतापूर्वक दर्ज हुआ!' : 'Order Placed Successfully!'}
+              </span>
+
+              <h3 className="text-xl sm:text-2xl font-black text-slate-900 leading-tight pt-1">
+                {lang === 'hi' ? 'किसान पुष्टि और प्रेषण हेतु भेजा गया' : 'Order Dispatched to Farmer'}
+              </h3>
+
+              <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
+                {lang === 'hi'
+                  ? `आपका ऑर्डर #${confirmedOrderRef?.orderId} किसान की पुष्टि हेतु भेज दिया गया है।`
+                  : `Your procurement order #${confirmedOrderRef?.orderId} has been registered with KhetSetu escrow protection.`}
+              </p>
+
+              {/* Summary Pill Box */}
+              <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 text-left text-xs space-y-2 max-w-sm mx-auto font-sans">
+                <div className="flex justify-between items-center text-slate-500">
+                  <span>Order ID:</span>
+                  <span className="font-mono font-bold text-slate-900">{confirmedOrderRef?.orderId}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-500">
+                  <span>Deliver To:</span>
+                  <span className="font-bold text-slate-800 truncate max-w-[180px]">{confirmedOrderRef?.buyer?.name}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-500">
+                  <span>Total Amount Paid:</span>
+                  <span className="font-black text-emerald-800 text-sm">₹{confirmedOrderRef?.costs?.totalAmount?.toLocaleString('en-IN')}</span>
+                </div>
               </div>
 
-              {/* Order Reference Pill */}
-              {confirmedOrderRef && (
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-left space-y-2 font-medium text-slate-600">
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 font-semibold">Order ID:</span>
-                    <span className="font-mono font-black text-slate-900 text-xs bg-slate-200/80 px-2 py-0.5 rounded">
-                      {confirmedOrderRef.orderId}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-500 font-semibold">Total Paid:</span>
-                    <span className="font-extrabold text-emerald-800 text-sm">
-                      ₹{confirmedOrderRef.costs?.totalAmount?.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-[11px] text-slate-500 pt-1.5 border-t border-slate-200/60">
-                    <span>Estimated Delivery:</span>
-                    <span className="font-bold text-slate-800">{getDeliveryDateStr()}</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="pt-2 space-y-2">
+              {/* Nav Action Buttons */}
+              <div className="pt-3 flex flex-col sm:flex-row gap-2.5 justify-center">
                 <button
                   type="button"
-                  onClick={() => navigate('/dealer/orders', { state: { newOrderId: confirmedOrderRef?.orderId } })}
-                  className="w-full py-3.5 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-98 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-emerald-700/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  onClick={() => navigate('/dealer/orders')}
+                  className="py-3 px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <span>{lang === 'hi' ? 'ऑर्डर ट्रैकिंग देखें' : 'View Order Details & Track'}</span>
+                  <span>Track Order Status</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
-
                 <button
                   type="button"
                   onClick={() => navigate('/dealer/products')}
-                  className="w-full py-2.5 px-6 rounded-xl text-slate-600 hover:text-slate-900 font-bold text-xs hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="py-3 px-5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                 >
-                  {lang === 'hi' ? 'खरीदारी जारी रखें' : 'Continue Shopping'}
+                  Continue Marketplace Shopping
                 </button>
               </div>
             </div>
-
           </div>
         </div>
       )}

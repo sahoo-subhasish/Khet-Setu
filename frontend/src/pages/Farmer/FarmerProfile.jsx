@@ -104,13 +104,17 @@ export default function FarmerProfile() {
   const averageRating = serverStats?.averageRating || profileData?.rating || 0;
   const reviewCount = serverStats?.reviewCount || profileData?.reviewCount || 0;
 
+  const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
+
   // Translations / strings mapped cleanly
   const content = {
     en: {
-      heading: 'Your Profile',
-      subtitle: farmName ? `Welcome back, ${farmName}! Here's what's happening with your farm.` : "Welcome back! Here's what's happening with your farm.",
+      heading: isFpo ? 'FPO Profile' : 'Farmer Profile',
+      subtitle: farmName
+        ? `Welcome back, ${farmName}! Here's what's happening with your ${isFpo ? 'FPO' : 'farm'}.`
+        : `Welcome back! Here's what's happening with your ${isFpo ? 'FPO' : 'farm'}.`,
       cards: {
-        totalProducts: 'Total Products',
+        totalProducts: isFpo ? 'Total FPO Products' : 'Total Products',
         activeListings: 'Active listings',
         totalOrders: 'Total Orders',
         allTimeOrders: 'All time orders',
@@ -121,10 +125,12 @@ export default function FarmerProfile() {
       }
     },
     hi: {
-      heading: 'आपकी प्रोफाइल (Your Profile)',
-      subtitle: farmName ? `वापसी पर स्वागत है, ${farmName}! आपके खेत का हाल यहां है।` : 'वापसी पर स्वागत है! आपके खेत का हाल यहां है।',
+      heading: isFpo ? 'एफ.पी.ओ. प्रोफाइल' : 'किसान प्रोफाइल',
+      subtitle: farmName
+        ? `वापसी पर स्वागत है, ${farmName}! आपके ${isFpo ? 'एफ.पी.ओ.' : 'खेत'} का हाल यहां है।`
+        : `वापसी पर स्वागत है! आपके ${isFpo ? 'एफ.पी.ओ.' : 'खेत'} का हाल यहां है।`,
       cards: {
-        totalProducts: 'कुल उत्पाद',
+        totalProducts: isFpo ? 'कुल एफ.पी.ओ. उत्पाद' : 'कुल उत्पाद',
         activeListings: 'सक्रिय सूचियां',
         totalOrders: 'कुल ऑर्डर',
         allTimeOrders: 'कुल सर्वकालिक ऑर्डर',

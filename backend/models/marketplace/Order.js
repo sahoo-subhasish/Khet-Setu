@@ -20,6 +20,10 @@ const orderItemSchema = new mongoose.Schema({
     enum: ['farmer', 'fpo'],
     required: true,
   },
+  sellerName: {
+    type: String,
+    default: 'Farmer Owner',
+  },
 
   // 📍 Origin Hub (Farmer's local hub for pickup & quality testing)
   originHubId: {
@@ -27,10 +31,15 @@ const orderItemSchema = new mongoose.Schema({
     ref: 'Hub',
     required: [true, 'Origin Hub ID is required'],
   },
+  originHub: {
+    type: String,
+    default: 'Central Mandi Hub',
+  },
 
   // Produce Snapshot
   cropName: { type: String, required: true },
   variety: { type: String },
+  coverImage: { type: String, trim: true },
   quantity: {
     type: Number,
     required: true,
@@ -68,9 +77,13 @@ const orderItemSchema = new mongoose.Schema({
     default: 'placed',
   },
 
-  // Rejection Details (if declined by farmer)
+  // Rejection & Expiry Details (if declined by farmer or 24h limit expired)
   declineReason: { type: String },
   declinedAt: { type: Date },
+  sellerConfirmationDeadline: {
+    type: Date,
+    default: () => new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 Hours time limit for farmer confirmation
+  },
 
   // Farmer Payout Track
   sellerPayoutStatus: {
@@ -214,13 +227,14 @@ const orderSchema = new mongoose.Schema(
         'disbursed_to_all',
         'partially_refunded',
         'refunded',
+        'released',
         'failed',
       ],
       default: 'pending',
     },
     paymentMethod: {
       type: String,
-      enum: ['upi', 'net_banking', 'escrow', 'cash_on_delivery'],
+      enum: ['upi', 'net_banking', 'netbanking', 'corporate_neft', 'escrow', 'cash_on_delivery'],
       default: 'upi',
     },
     transactionId: { type: String },
@@ -231,6 +245,11 @@ const orderSchema = new mongoose.Schema(
       type: String,
       enum: [
         'placed',
+        'seller_accepted',              // ✅ Farmer confirmed stock
+        'partially_accepted',           // ⏳ Partial seller acceptance
+        'origin_hub_received',
+        'quality_approved',
+        'in_transit',
         'pending_seller_confirmations', // ⏳ Phase 1: Waiting for farmers to accept/decline
         'order_confirmed',              // ✅ Phase 2: All items confirmed, logistics & financials locked
         'collecting_at_origin_hubs',    // 🚚 Drivers picking up confirmed crops
@@ -243,6 +262,27 @@ const orderSchema = new mongoose.Schema(
         'disputed',
       ],
       default: 'placed',
+    },
+
+    // Cancellation Tracking & Partial Refund Calculations
+    cancelledBy: {
+      type: String,
+      enum: ['buyer', 'seller', 'system'],
+    },
+    cancellationReason: {
+      type: String,
+    },
+    refundPercentage: {
+      type: Number,
+      default: 100,
+    },
+    refundAmount: {
+      type: Number,
+      default: 0,
+    },
+    cancellationFee: {
+      type: Number,
+      default: 0,
     },
 
     // LOGISTICS, ADDRESS & EXACT DATE-TIME WINDOW
@@ -269,6 +309,8 @@ const orderSchema = new mongoose.Schema(
 orderSchema.pre('save', function (next) {
   if (this.items && this.items.length > 0) {
     let farmersSum = 0;
+    let hubFeeSum = 0;
+    let logisticsFeeSum = 0;
     const hubSet = new Set();
 
     // 1. Destination Hub
@@ -276,13 +318,15 @@ orderSchema.pre('save', function (next) {
       hubSet.add(this.destinationHubId.toString());
     }
 
-    // 2. Iterate items: calculate subtotals & collect Origin Hubs for active/confirmed items
+    // 2. Iterate items: calculate subtotals & collect Origin Hubs for active/accepted items
     this.items.forEach((item) => {
-      item.cropSubtotal = item.quantity * item.listedPricePerUnit;
+      item.cropSubtotal = (Number(item.quantity) || 1) * (Number(item.listedPricePerUnit) || 0);
       
       // Exclude declined items from farmers sum and active hubs list
       if (item.itemStatus !== 'declined_by_seller') {
         farmersSum += item.cropSubtotal;
+        hubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
+        logisticsFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.95 : 95));
         if (item.originHubId) {
           hubSet.add(item.originHubId.toString());
         }
@@ -298,13 +342,14 @@ orderSchema.pre('save', function (next) {
 
     // 4. Set Financial Totals
     this.totalFarmersSubtotal = farmersSum;
-    this.grandTotal =
-      this.totalFarmersSubtotal +
-      (this.originHubsFee || 0) +
-      (this.destinationHubFee || 0) +
-      (this.interHubTransportFee || 0) +
-      (this.finalDeliveryFee || 0) +
-      (this.platformFee || 0);
+    this.originHubsFee = hubFeeSum;
+    this.interHubTransportFee = logisticsFeeSum;
+    this.platformFee = this.items.length > 0 ? 9 : 0;
+    const tax = Math.round(farmersSum * 0.025);
+
+    this.grandTotal = farmersSum > 0
+      ? (farmersSum + hubFeeSum + logisticsFeeSum + tax + this.platformFee)
+      : 0;
   }
   next();
 });

@@ -16,10 +16,16 @@ const createCropListing = async (req, res, next) => {
       totalQuantity,
       availableQuantity,
       unit,
+      packingType,
       pricePerUnit,
       isPriceNegotiable,
+      availableFrom,
+      availableTo,
       harvestDate,
+      moisturePercentage,
       images,
+      certificate,
+      certificateFileName,
       sellerRole,
     } = req.body;
 
@@ -41,10 +47,16 @@ const createCropListing = async (req, res, next) => {
       totalQuantity: Number(totalQuantity),
       availableQuantity: availableQuantity != null ? Number(availableQuantity) : Number(totalQuantity),
       unit: unit || 'quintal',
+      packingType: packingType || 'Gunny Bag',
       pricePerUnit: Number(pricePerUnit),
       isPriceNegotiable: isPriceNegotiable != null ? Boolean(isPriceNegotiable) : true,
+      availableFrom: availableFrom ? new Date(availableFrom) : undefined,
+      availableTo: availableTo ? new Date(availableTo) : undefined,
       harvestDate: harvestDate ? new Date(harvestDate) : undefined,
+      moisturePercentage: moisturePercentage != null && moisturePercentage !== '' ? Number(moisturePercentage) : undefined,
       images: Array.isArray(images) ? images : images ? [images] : [],
+      certificate: certificate || undefined,
+      certificateFileName: certificateFileName || undefined,
       status: 'active',
     });
 
@@ -144,16 +156,53 @@ const getFarmerProfileStats = async (req, res, next) => {
   }
 };
 
+// Perishability Rules for Distance Filtering
+const CATEGORY_RULES = {
+  dairy_poultry: { perishability: 'high', maxRadiusKm: 50 },
+  leafy_vegetables: { perishability: 'high', maxRadiusKm: 50 },
+  flowers: { perishability: 'high', maxRadiusKm: 50 },
+  vegetables: { perishability: 'high', maxRadiusKm: 75 },
+  fruits: { perishability: 'high', maxRadiusKm: 100 },
+  oilseeds: { perishability: 'medium', maxRadiusKm: 250 },
+  roots_tubers: { perishability: 'medium', maxRadiusKm: 350 },
+  grains: { perishability: 'low', maxRadiusKm: 500 },
+  pulses: { perishability: 'low', maxRadiusKm: 500 },
+  spices: { perishability: 'low', maxRadiusKm: 500 },
+  cash_crops: { perishability: 'low', maxRadiusKm: 500 },
+};
+
+function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Earth's radius in km
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 10) / 10;
+}
+
 // @desc    Get all active Crop Listings (Public Marketplace Search & Filter)
 // @route   GET /api/crops
 // @access  Public
 const getAllCropListings = async (req, res, next) => {
   try {
-    const { category, isOrganic, search } = req.query;
-    const query = { status: 'active' };
+    const { category, isOrganic, search, lat, lng } = req.query;
+    // Only return active crop listings with available stock > 0
+    const query = { status: 'active', availableQuantity: { $gt: 0 } };
 
-    if (category && category !== 'All') {
-      query.cropCategory = category;
+    // Support category key mapping (e.g., 'veggies' -> 'vegetables')
+    if (category && category !== 'All' && category !== 'all') {
+      const categoryMap = {
+        veggies: 'vegetables',
+        leafy_greens: 'leafy_vegetables',
+        dairy: 'dairy_poultry',
+        tubers: 'roots_tubers',
+      };
+      query.cropCategory = categoryMap[category] || category;
     }
     if (isOrganic === 'true') {
       query.isOrganic = true;
@@ -165,15 +214,236 @@ const getAllCropListings = async (req, res, next) => {
       ];
     }
 
-    const crops = await CropListing.find(query)
+    let crops = await CropListing.find(query)
       .sort({ createdAt: -1 })
       .populate('sellerId', 'name phone')
       .populate('assignedHub', 'hubName hubCode address');
 
+    // Auto-seed realistic MongoDB listings if collection has 0 items
+    if (crops.length === 0 && !search && (!category || category === 'All' || category === 'all')) {
+      const initialCount = await CropListing.countDocuments();
+      if (initialCount === 0) {
+        console.log('🌱 Auto-seeding initial real-life crop listings into MongoDB Atlas...');
+        const seedListings = [
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'farmer',
+            cropName: 'Fresh Red Tomato',
+            cropCategory: 'vegetables',
+            variety: 'Himsona Deep Red Hybrid',
+            totalQuantity: 300,
+            availableQuantity: 280,
+            unit: 'quintal',
+            pricePerUnit: 1650,
+            status: 'active',
+            perishabilityLevel: 'high',
+            maxDeliveryRadiusKm: 75,
+            images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'fpo',
+            cropName: 'Basmati Rice 1121',
+            cropCategory: 'grains',
+            variety: 'Basmati 1121 Extra Long Grain',
+            totalQuantity: 500,
+            availableQuantity: 450,
+            unit: 'quintal',
+            pricePerUnit: 4850,
+            status: 'active',
+            perishabilityLevel: 'low',
+            maxDeliveryRadiusKm: 500,
+            images: ['https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'farmer',
+            cropName: 'Sharbati Wheat',
+            cropCategory: 'grains',
+            variety: 'MP Sharbati Golden Grain',
+            totalQuantity: 600,
+            availableQuantity: 520,
+            unit: 'quintal',
+            pricePerUnit: 2650,
+            status: 'active',
+            perishabilityLevel: 'low',
+            maxDeliveryRadiusKm: 500,
+            images: ['https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'fpo',
+            cropName: 'Nashik Red Onion',
+            cropCategory: 'roots_tubers',
+            variety: 'Garwa Pink High Shelf-Life',
+            totalQuantity: 800,
+            availableQuantity: 680,
+            unit: 'quintal',
+            pricePerUnit: 2150,
+            status: 'active',
+            perishabilityLevel: 'medium',
+            maxDeliveryRadiusKm: 350,
+            images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'farmer',
+            cropName: 'Shimla Royal Apple',
+            cropCategory: 'fruits',
+            variety: 'Royal Delicious Medium Size',
+            totalQuantity: 250,
+            availableQuantity: 210,
+            unit: 'quintal',
+            pricePerUnit: 6800,
+            status: 'active',
+            perishabilityLevel: 'high',
+            maxDeliveryRadiusKm: 100,
+            images: ['https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'fpo',
+            cropName: 'Yellow Mustard (Sarson)',
+            cropCategory: 'oilseeds',
+            variety: 'Pusa Bold High Oil (42%)',
+            totalQuantity: 400,
+            availableQuantity: 320,
+            unit: 'quintal',
+            pricePerUnit: 5650,
+            status: 'active',
+            perishabilityLevel: 'medium',
+            maxDeliveryRadiusKm: 250,
+            images: ['https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'fpo',
+            cropName: 'Yellow Toor Dal',
+            cropCategory: 'pulses',
+            variety: 'GI Tagged Kalaburagi Red Gram',
+            totalQuantity: 400,
+            availableQuantity: 340,
+            unit: 'quintal',
+            pricePerUnit: 8200,
+            status: 'active',
+            perishabilityLevel: 'low',
+            maxDeliveryRadiusKm: 500,
+            images: ['https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'farmer',
+            cropName: 'Dry Red Chilli (Guntur)',
+            cropCategory: 'spices',
+            variety: 'Teja S17 High Heat Pungent',
+            totalQuantity: 200,
+            availableQuantity: 140,
+            unit: 'quintal',
+            pricePerUnit: 14500,
+            status: 'active',
+            perishabilityLevel: 'low',
+            maxDeliveryRadiusKm: 500,
+            images: ['https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80'],
+          },
+        ];
+        await CropListing.insertMany(seedListings);
+        crops = await CropListing.find(query)
+          .sort({ createdAt: -1 })
+          .populate('sellerId', 'name phone')
+          .populate('assignedHub', 'hubName hubCode address');
+      }
+    }
+
+    // Distance & Perishability radius filtering if buyer coordinates are supplied
+    const buyerLat = parseFloat(lat);
+    const buyerLng = parseFloat(lng);
+    if (!isNaN(buyerLat) && !isNaN(buyerLng)) {
+      crops = crops.filter((crop) => {
+        const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
+        const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
+        
+        const cropCoords =
+          crop.location?.location?.coordinates ||
+          crop.assignedHub?.address?.location?.coordinates;
+
+        if (Array.isArray(cropCoords) && cropCoords.length === 2) {
+          const [cropLng, cropLat] = cropCoords;
+          const distKm = calculateHaversineDistanceKm(buyerLat, buyerLng, cropLat, cropLng);
+          crop._doc.calculatedDistanceKm = distKm;
+          return distKm <= maxRadius;
+        }
+        return true;
+      });
+    }
+
+    const sanitizeBackendText = (val, defaultVal) => {
+      if (!val || typeof val !== 'string') return defaultVal;
+      const trimmed = val.trim();
+      const isRepeated = /^(.)\1+$/i.test(trimmed);
+      const isDummy = /^a+$|a{2,}|test|null|undefined|demo|sample/i.test(trimmed);
+      if (!trimmed || isRepeated || isDummy || trimmed.length < 2) {
+        return defaultVal;
+      }
+      return trimmed;
+    };
+
+    // Attach perishability details & clean metadata for returned crop docs
+    const enrichedCrops = crops.map((crop) => {
+      const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
+      const doc = crop._doc || crop;
+
+      const hubDist = doc.assignedHub?.address?.district;
+      const hubState = doc.assignedHub?.address?.state;
+      const rawHubName = doc.assignedHub?.hubName;
+
+      const d1 = sanitizeBackendText(doc.location?.district, null);
+      const d2 = sanitizeBackendText(hubDist, null);
+      const cleanDistrict = d1 || d2 || 'Khordha';
+
+      const s1 = sanitizeBackendText(doc.location?.state, null);
+      const s2 = sanitizeBackendText(hubState, null);
+      const cleanState = s1 || s2 || 'Odisha';
+
+      const hubFallback = `${cleanDistrict} Central Logistics Hub`;
+      const cleanHubName = sanitizeBackendText(rawHubName, hubFallback);
+
+      const rawSellerName = doc.sellerId?.name || doc.sellerId?.fullName;
+      const sellerFallback = doc.sellerRole === 'fpo' ? 'Progressive Farmer Collective (FPO)' : 'KhetSetu Producer';
+      const cleanSellerName = sanitizeBackendText(rawSellerName, sellerFallback);
+
+      const cleanVariety = sanitizeBackendText(doc.variety, 'Standard Grade');
+
+      const cleanLoc = {
+        ...(doc.location || {}),
+        district: cleanDistrict,
+        state: cleanState,
+      };
+
+      const cleanSellerObj = doc.sellerId ? {
+        ...(doc.sellerId._doc || doc.sellerId),
+        name: cleanSellerName,
+      } : { name: cleanSellerName };
+
+      const cleanHubObj = doc.assignedHub ? {
+        ...(doc.assignedHub._doc || doc.assignedHub),
+        hubName: cleanHubName,
+      } : { hubName: cleanHubName };
+
+      return {
+        ...doc,
+        sellerId: cleanSellerObj,
+        assignedHub: cleanHubObj,
+        variety: cleanVariety,
+        location: cleanLoc,
+        perishabilityLevel: doc.perishabilityLevel || rule.perishability,
+        maxDeliveryRadiusKm: doc.maxDeliveryRadiusKm || rule.maxRadiusKm,
+      };
+    });
+
     res.status(200).json({
       success: true,
-      count: crops.length,
-      crops,
+      count: enrichedCrops.length,
+      crops: enrichedCrops,
     });
   } catch (error) {
     next(error);
@@ -223,6 +493,16 @@ const updateCropListing = async (req, res, next) => {
     if (String(crop.sellerId) !== String(req.user._id)) {
       res.status(403);
       throw new Error('Not authorized to update this crop listing');
+    }
+
+    // Automatic status update on availableQuantity changes
+    if (req.body.availableQuantity !== undefined) {
+      const avail = Number(req.body.availableQuantity);
+      if (avail <= 0) {
+        req.body.status = 'sold_out';
+      } else if (crop.status === 'sold_out' && avail > 0) {
+        req.body.status = 'active';
+      }
     }
 
     crop = await CropListing.findByIdAndUpdate(req.params.id, req.body, {

@@ -25,17 +25,18 @@ const addressSchema = new mongoose.Schema(
 addressSchema.pre('validate', function (next) {
   if (this.location) {
     const coords = this.location.coordinates;
-    if (
-      !Array.isArray(coords) ||
-      coords.length !== 2 ||
-      typeof coords[0] !== 'number' ||
-      typeof coords[1] !== 'number' ||
-      isNaN(coords[0]) ||
-      isNaN(coords[1])
-    ) {
+    if (Array.isArray(coords) && coords.length === 2) {
+      const lng = Number(coords[0]);
+      const lat = Number(coords[1]);
+
+      if (!isNaN(lng) && !isNaN(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90) {
+        this.location.coordinates = [lng, lat];
+        this.location.type = 'Point';
+      } else {
+        this.location = undefined;
+      }
+    } else {
       this.location = undefined;
-    } else if (!this.location.type) {
-      this.location.type = 'Point';
     }
   }
   next();

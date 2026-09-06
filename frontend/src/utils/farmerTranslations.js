@@ -12,6 +12,7 @@ export const farmerTranslations = {
 
     nav: {
       profile: 'Farmer Profile',
+      fpoProfile: 'FPO Profile',
       myCrops: 'My Crops',
       demandForecast: 'Demand Forecast',
       orders: 'Order Status',
@@ -23,6 +24,7 @@ export const farmerTranslations = {
 
     profilePage: {
       title: 'Farmer Profile',
+      fpoTitle: 'FPO Profile',
       subtitle: 'Manage your verified farm identity, land records, hub connectivity, and payment details.',
       editBtn: 'Edit Details',
       downloadKycBtn: 'Download KYC Certificate',
@@ -146,6 +148,7 @@ export const farmerTranslations = {
 
     nav: {
       profile: 'किसान प्रोफाइल',
+      fpoProfile: 'एफ.पी.ओ. प्रोफाइल',
       myCrops: 'मेरी फसलें',
       demandForecast: 'मांग का पूर्वानुमान',
       orders: 'ऑर्डर की स्थिति',
@@ -157,6 +160,7 @@ export const farmerTranslations = {
 
     profilePage: {
       title: 'किसान प्रोफाइल',
+      fpoTitle: 'एफ.पी.ओ. प्रोफाइल',
       subtitle: 'अपनी सत्यापित कृषि पहचान, भूमि रिकॉर्ड, हब कनेक्टिविटी और बैंक विवरण प्रबंधित करें।',
       editBtn: 'विवरण संपादित करें',
       downloadKycBtn: 'KYC प्रमाणपत्र डाउनलोड करें',
