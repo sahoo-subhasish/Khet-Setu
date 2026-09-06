@@ -57,15 +57,19 @@ function App() {
             <Route path="profile" element={<Navigate to="/dealer/products" replace />} />
           </Route>
 
-          {/* Aliases for roles to direct to unified agricultural portal */}
+          {/* Aliases for core roles (Farmer/FPO -> Farmer Portal, Buyer -> Dealer Portal) */}
           <Route path="/fpo" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/fpo/*" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/buyer" element={<Navigate to="/dealer/products" replace />} />
           <Route path="/buyer/*" element={<Navigate to="/dealer/products" replace />} />
-          <Route path="/transporter" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/transporter/*" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/hub" element={<Navigate to="/farmer/profile" replace />} />
-          <Route path="/hub/*" element={<Navigate to="/farmer/profile" replace />} />
+
+          {/* All other accounts (transporter, hub manager, delivery agents, etc.) lead directly to Profile Building Page */}
+          <Route path="/transporter" element={<Navigate to="/profile-completion" replace />} />
+          <Route path="/transporter/*" element={<Navigate to="/profile-completion" replace />} />
+          <Route path="/hub" element={<Navigate to="/profile-completion" replace />} />
+          <Route path="/hub/*" element={<Navigate to="/profile-completion" replace />} />
+          <Route path="/delivery" element={<Navigate to="/profile-completion" replace />} />
+          <Route path="/delivery/*" element={<Navigate to="/profile-completion" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />

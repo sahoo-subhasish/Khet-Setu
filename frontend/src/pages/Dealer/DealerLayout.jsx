@@ -18,11 +18,19 @@ import {
   Minus,
   CheckCircle2,
   Package,
-  ArrowRight
+  ArrowRight,
+  AlertCircle
 } from 'lucide-react';
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';
 import { dealerTranslations } from '../../utils/dealerTranslations';
+import { resolveSellerName, resolveOriginHub } from '../../utils/sellerHubResolver';
+import { 
+  fetchUserCart, 
+  addToCartService, 
+  updateCartItemService, 
+  removeFromCartService 
+} from '../../utils/cartService';
 
 export default function DealerLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -34,7 +42,7 @@ export default function DealerLayout() {
   const navigate = useNavigate();
   const mainRef = useRef(null);
 
-  // Cart State (persisted to localStorage)
+  // Cart State (persisted to localStorage & MongoDB backend)
   const [cartItems, setCartItems] = useState(() => {
     try {
       const saved = localStorage.getItem('khetsetu_dealer_cart');
@@ -45,7 +53,49 @@ export default function DealerLayout() {
     return [];
   });
 
-  // Save cart changes
+  // Toast notification state
+  const [toast, setToast] = useState({ show: false, message: '', type: 'warning' });
+  const showToast = (message, type = 'warning') => {
+    setToast({ show: true, message, type });
+    setTimeout(() => {
+      setToast({ show: false, message: '', type: 'warning' });
+    }, 4500);
+  };
+
+  // Fetch initial cart from backend API (with local fallback)
+  useEffect(() => {
+    async function loadBackendCart() {
+      try {
+        const res = await fetchUserCart();
+        if (res?.cart?.items && res.cart.items.length > 0) {
+          const normalized = res.cart.items.map((i) => {
+            const cropName = i.cropName || i.name || 'Crop';
+            const listingObj = typeof i.cropListingId === 'object' ? i.cropListingId : null;
+            const maxStock = listingObj?.availableQuantity || i.availableQuantity || i.availableQuantitySnapshot || 500;
+            return {
+              id: listingObj?._id || i.cropListingId || i.id,
+              cropName,
+              cropNameHi: i.cropNameHi || i.cropName || i.name,
+              pricePerUnit: i.pricePerUnit || 0,
+              quantity: Math.min(i.quantity || 1, maxStock),
+              availableQuantity: maxStock,
+              unit: i.unit || 'quintal',
+              image: i.coverImage || i.image || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
+              sellerName: resolveSellerName(i.sellerName, cropName, i.sellerRole),
+              sellerRole: i.sellerRole || 'farmer',
+              originHub: resolveOriginHub(i.originHub, cropName)
+            };
+          });
+          setCartItems(normalized);
+        }
+      } catch (err) {
+        console.warn('Backend cart load fallback:', err.message);
+      }
+    }
+    loadBackendCart();
+  }, []);
+
+  // Save cart changes to LocalStorage
   useEffect(() => {
     try {
       localStorage.setItem('khetsetu_dealer_cart', JSON.stringify(cartItems));
@@ -54,42 +104,135 @@ export default function DealerLayout() {
     }
   }, [cartItems]);
 
-  // Cart Helper functions
-  const addToCart = (crop, quantity = 20) => {
+  // Cart Helper functions with backend API synchronization
+  const addToCart = async (crop, quantity = 20) => {
+    const cropId = crop.id || crop.sellerListingId || crop._id;
+    const cropName = crop.cropName || crop.name || 'Fresh Crop';
+    const maxStock = crop.availableQuantity || crop.totalQuantity || crop.stock || 500;
+    const itemUnit = crop.unit || 'quintal';
+
+    let wasCapped = false;
+    let clampedQty = quantity;
+
     setCartItems((prev) => {
-      const existsIdx = prev.findIndex((item) => item.id === crop.id);
+      const existsIdx = prev.findIndex((item) => item.id === cropId);
       if (existsIdx > -1) {
         const copy = [...prev];
-        copy[existsIdx].quantity += quantity;
+        const itemMax = copy[existsIdx].availableQuantity || maxStock;
+        const targetQty = copy[existsIdx].quantity + quantity;
+        if (targetQty > itemMax) {
+          copy[existsIdx].quantity = itemMax;
+          clampedQty = itemMax;
+          wasCapped = true;
+        } else {
+          copy[existsIdx].quantity = targetQty;
+          clampedQty = targetQty;
+        }
         return copy;
       }
-      return [...prev, { ...crop, quantity }];
+
+      if (quantity > maxStock) {
+        clampedQty = Math.max(1, maxStock);
+        wasCapped = true;
+      }
+
+      return [
+        ...prev,
+        {
+          id: cropId,
+          cropName,
+          cropNameHi: crop.cropNameHi || crop.nameHi || crop.name,
+          pricePerUnit: crop.pricePerUnit || 0,
+          quantity: clampedQty,
+          availableQuantity: maxStock,
+          unit: itemUnit,
+          image: crop.sellerPhoto || crop.coverImage || crop.image || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
+          sellerName: resolveSellerName(crop.sellerName, cropName, crop.sellerRole),
+          sellerRole: crop.sellerRole || 'farmer',
+          originHub: resolveOriginHub(crop.originHub, cropName)
+        }
+      ];
     });
+
+    if (wasCapped) {
+      showToast(
+        lang === 'hi'
+          ? `⚠️ मात्रा अधिकतम उपलब्ध स्टॉक (${maxStock} ${itemUnit === 'kg' ? 'किग्रा' : 'क्विंटल'}) तक सीमित कर दी गई है।`
+          : `⚠️ Quantity capped to maximum available stock of ${maxStock} ${itemUnit === 'kg' ? 'kg' : 'quintal'}.`,
+        'warning'
+      );
+    }
+
     setIsCartOpen(true);
+    const res = await addToCartService(crop, quantity, itemUnit);
+    if (res && res.isCapped) {
+      showToast(
+        lang === 'hi'
+          ? `⚠️ मात्रा अधिकतम उपलब्ध स्टॉक (${res.maxAvailable || maxStock} ${itemUnit === 'kg' ? 'किग्रा' : 'क्विंटल'}) तक सीमित कर दी गई है।`
+          : `⚠️ ${res.message || `Quantity capped to maximum available stock of ${maxStock} ${itemUnit}`}`,
+        'warning'
+      );
+    }
   };
 
-  const updateCartQuantity = (cropId, newQty) => {
+  const updateCartQuantity = async (cropId, newQty) => {
     if (newQty <= 0) {
       removeFromCart(cropId);
       return;
     }
+
+    let wasCapped = false;
+    let maxStock = 500;
+    let unitLabel = 'quintal';
+
     setCartItems((prev) =>
-      prev.map((item) => (item.id === cropId ? { ...item, quantity: newQty } : item))
+      prev.map((item) => {
+        if (item.id === cropId) {
+          maxStock = item.availableQuantity || 500;
+          unitLabel = item.unit || 'quintal';
+          if (newQty > maxStock) {
+            wasCapped = true;
+            return { ...item, quantity: maxStock };
+          }
+          return { ...item, quantity: newQty };
+        }
+        return item;
+      })
     );
+
+    if (wasCapped) {
+      showToast(
+        lang === 'hi'
+          ? `⚠️ मात्रा उपलब्ध स्टॉक से अधिक नहीं हो सकती (${maxStock} ${unitLabel === 'kg' ? 'किग्रा' : 'क्विंटal'})।`
+          : `⚠️ Quantity capped to maximum available stock of ${maxStock} ${unitLabel === 'kg' ? 'kg' : 'quintal'}.`,
+        'warning'
+      );
+    }
+
+    const res = await updateCartItemService(cropId, newQty);
+    if (res && res.isCapped) {
+      showToast(
+        lang === 'hi'
+          ? `⚠️ मात्रा उपलब्ध स्टॉक से अधिक नहीं हो सकती (${res.maxAvailable || maxStock} ${unitLabel === 'kg' ? 'किग्रा' : 'क्विंटल'})।`
+          : `⚠️ ${res.message || `Quantity capped to maximum available stock of ${maxStock}`}`,
+        'warning'
+      );
+    }
   };
 
-  const removeFromCart = (cropId) => {
+  const removeFromCart = async (cropId) => {
     setCartItems((prev) => prev.filter((item) => item.id !== cropId));
+    await removeFromCartService(cropId);
   };
 
   const clearCart = () => {
     setCartItems([]);
   };
 
-  // Cart Totals
+  // Cart Totals (Unit-Normalized Hub & Logistics Fees: ₹0.35/kg vs ₹35/Qtl)
   const cartSubtotal = cartItems.reduce((sum, item) => sum + item.quantity * item.pricePerUnit, 0);
-  const cartHubFees = cartItems.reduce((sum, item) => sum + item.quantity * 35, 0);
-  const cartLogistics = cartItems.reduce((sum, item) => sum + item.quantity * 95, 0);
+  const cartHubFees = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.35 : 35), 0));
+  const cartLogistics = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.95 : 95), 0));
   const cartTax = Math.round(cartSubtotal * 0.025);
   const cartTotal = cartSubtotal + cartHubFees + cartLogistics + cartTax;
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -97,28 +240,10 @@ export default function DealerLayout() {
   // Handle Cart Checkout
   const handleCheckoutCart = () => {
     if (cartItems.length === 0) return;
-    const firstItem = cartItems[0];
     setIsCartOpen(false);
     navigate('/dealer/checkout', {
       state: {
-        product: {
-          id: firstItem.id,
-          name: firstItem.cropName,
-          nameHi: firstItem.cropNameHi || firstItem.cropName,
-          category: firstItem.category || 'veggies',
-          coverImage: firstItem.image
-        },
-        seller: {
-          sellerListingId: firstItem.id,
-          sellerName: firstItem.sellerName || 'Verified Farmer',
-          sellerRole: firstItem.sellerRole || 'farmer',
-          sellerPhoto: firstItem.image,
-          variety: firstItem.variety || 'Standard High Yield',
-          pricePerUnit: firstItem.pricePerUnit,
-          unit: firstItem.unit || 'quintal',
-          originHub: firstItem.originHub || 'Central Mandi Hub'
-        },
-        orderQuantity: firstItem.quantity
+        cartItems: cartItems
       }
     });
   };
@@ -428,7 +553,7 @@ export default function DealerLayout() {
               </span>
               {cartItems.length > 0 && (
                 <span className="hidden md:inline text-[11px] font-extrabold text-emerald-800 bg-emerald-100 px-1.5 py-0.2 rounded-md">
-                  {cartCount} Qtl
+                  {cartItems.length} {cartItems.length === 1 ? 'Item' : 'Items'}
                 </span>
               )}
             </button>
@@ -485,8 +610,14 @@ export default function DealerLayout() {
 
       {/* CART SLIDE-OUT DRAWER / MODAL */}
       {isCartOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md h-full shadow-2xl flex flex-col justify-between animate-in slide-in-from-right duration-300">
+        <div 
+          onClick={() => setIsCartOpen(false)}
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-md h-full shadow-2xl flex flex-col justify-between animate-in slide-in-from-right duration-300 cursor-default"
+          >
             {/* Cart Header */}
             <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
               <div className="flex items-center gap-3">
@@ -498,7 +629,7 @@ export default function DealerLayout() {
                     {t.cart?.title || 'Procurement Cart'}
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    {cartItems.length} {t.cart?.itemsCount || 'Items'} ({cartCount} Quintals)
+                    {cartItems.length} {cartItems.length === 1 ? (lang === 'hi' ? 'आइटम कार्ट में' : 'Item in Cart') : (lang === 'hi' ? 'आइटम कार्ट में' : 'Items in Cart')}
                   </p>
                 </div>
               </div>
@@ -561,31 +692,60 @@ export default function DealerLayout() {
                         <h4 className="font-extrabold text-xs text-slate-900 truncate">
                           {lang === 'hi' ? item.cropNameHi || item.cropName : item.cropName}
                         </h4>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          ₹{item.pricePerUnit} / Qtl
-                        </p>
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                          <span className="font-semibold text-emerald-800">₹{item.pricePerUnit?.toLocaleString('en-IN')} / {item.unit === 'kg' ? 'kg' : 'Qtl'}</span>
+                          {item.unit !== 'kg' && (
+                            <span className="text-[10px] text-slate-400">
+                              (₹{(item.pricePerUnit / 100).toFixed(1)}/kg)
+                            </span>
+                          )}
+                        </div>
                         
-                        {/* Quantity controls */}
-                        <div className="flex items-center gap-2 mt-2">
-                          <button
-                            type="button"
-                            onClick={() => updateCartQuantity(item.id, item.quantity - 5)}
-                            className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-700 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
+                        {/* Flexible Quantity controls (Editable input + +/-1 step buttons capped at available stock) */}
+                        <div className="flex flex-col gap-1 mt-2">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => updateCartQuantity(item.id, Math.max(1, item.quantity - 1))}
+                              className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-700 flex items-center justify-center hover:bg-slate-100 cursor-pointer font-bold active:scale-95"
+                              title="Decrease quantity by 1"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
 
-                          <span className="font-extrabold text-xs text-slate-900 w-10 text-center">
-                            {item.quantity} Qtl
-                          </span>
+                            <input
+                              type="number"
+                              min="1"
+                              max={item.availableQuantity || 500}
+                              value={item.quantity}
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10);
+                                updateCartQuantity(item.id, isNaN(val) || val < 1 ? 1 : val);
+                              }}
+                              className="w-14 text-center font-extrabold text-xs text-slate-900 bg-white border border-slate-200 rounded-lg py-0.5 px-1 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
 
-                          <button
-                            type="button"
-                            onClick={() => updateCartQuantity(item.id, item.quantity + 5)}
-                            className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-700 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
+                            <span className="text-[11px] font-bold text-slate-600">
+                              {item.unit === 'kg' ? 'kg' : 'Qtl'}
+                            </span>
+
+                            <button
+                              type="button"
+                              disabled={item.availableQuantity ? item.quantity >= item.availableQuantity : false}
+                              onClick={() => updateCartQuantity(item.id, item.quantity + 1)}
+                              className="w-6 h-6 rounded-lg bg-white border border-slate-200 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center hover:bg-slate-100 cursor-pointer font-bold active:scale-95"
+                              title={item.availableQuantity && item.quantity >= item.availableQuantity ? 'Maximum available stock reached' : 'Increase quantity by 1'}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                          {item.availableQuantity && (
+                            <span className="text-[10px] text-amber-700 font-extrabold block">
+                              {lang === 'hi'
+                                ? `अधिकतम उपलब्ध: ${item.availableQuantity} ${item.unit === 'kg' ? 'किग्रा' : 'क्विंटल'}`
+                                : `Max Stock: ${item.availableQuantity} ${item.unit === 'kg' ? 'kg' : 'Qtl'}`}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -608,24 +768,36 @@ export default function DealerLayout() {
               )}
             </div>
 
-            {/* Cart Footer / Checkout Bar */}
+            {/* Cart Footer / Comprehensive Price Breakdown */}
             {cartItems.length > 0 && (
               <div className="p-5 border-t border-slate-200 bg-white space-y-3.5">
-                <div className="space-y-1.5 text-xs">
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-2 text-xs">
+                  <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider mb-1">
+                    {lang === 'hi' ? 'मूल्य विवरण (Price Breakdown)' : 'Price Breakdown'}
+                  </div>
+                  
                   <div className="flex justify-between text-slate-600">
-                    <span>{t.cart?.subtotal || 'Produce Subtotal'}:</span>
+                    <span>{lang === 'hi' ? 'किसान/FPO उपज मूल्य' : 'Farmers Crop Subtotal'}:</span>
                     <span className="font-semibold text-slate-800">₹{cartSubtotal.toLocaleString('en-IN')}</span>
                   </div>
+
                   <div className="flex justify-between text-slate-600">
-                    <span>{t.cart?.hubFees || 'Hub & Logistics'}:</span>
-                    <span className="font-semibold text-slate-800">₹{(cartHubFees + cartLogistics).toLocaleString('en-IN')}</span>
+                    <span>{lang === 'hi' ? 'मंडी हब एवं गुणवत्ता परीक्षण' : 'Origin Hub & Quality Inspection'}:</span>
+                    <span className="font-semibold text-slate-800">₹{cartHubFees.toLocaleString('en-IN')}</span>
                   </div>
+
                   <div className="flex justify-between text-slate-600">
-                    <span>{t.cart?.taxes || 'Mandi Cess (2.5%)'}:</span>
+                    <span>{lang === 'hi' ? 'परिवहन व लॉजिस्टिक्स प्रभार' : 'Logistics & Inter-Hub Transit'}:</span>
+                    <span className="font-semibold text-slate-800">₹{cartLogistics.toLocaleString('en-IN')}</span>
+                  </div>
+
+                  <div className="flex justify-between text-slate-600">
+                    <span>{lang === 'hi' ? 'मंडी सेस व एस्क्रो प्रभार (2.5%)' : 'Mandi Cess & Escrow (2.5%)'}:</span>
                     <span className="font-semibold text-slate-800">₹{cartTax.toLocaleString('en-IN')}</span>
                   </div>
-                  <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-sm font-black text-slate-900">
-                    <span>{t.cart?.total || 'Total Payable'}:</span>
+
+                  <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-sm font-black text-slate-900">
+                    <span>{lang === 'hi' ? 'कुल देय राशि' : 'Total Amount Payable'}:</span>
                     <span className="text-base text-emerald-800">₹{cartTotal.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
@@ -641,6 +813,22 @@ export default function DealerLayout() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Floating Stock Warning Toast Notification */}
+      {toast.show && (
+        <div className="fixed top-20 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl shadow-xl border bg-amber-600 text-white border-amber-700 backdrop-blur-md animate-in fade-in slide-in-from-top-4 duration-300">
+          <div className="p-1 rounded-full bg-amber-700 text-white shrink-0">
+            <AlertCircle className="w-5 h-5" />
+          </div>
+          <p className="text-xs font-extrabold">{toast.message}</p>
+          <button
+            onClick={() => setToast({ show: false, message: '', type: 'warning' })}
+            className="p-1 hover:bg-amber-700/50 rounded-lg text-white transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

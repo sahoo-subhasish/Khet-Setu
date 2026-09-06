@@ -28,6 +28,23 @@ import {
 import { farmerTranslations } from '../../utils/farmerTranslations';
 import { apiFetch } from '../../utils/apiClient';
 
+// Category Default Images Map (Ensures every crop category gets its accurate default image)
+const CATEGORY_DEFAULT_IMAGES = {
+  dairy_poultry: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=800&q=80',
+  leafy_vegetables: 'https://images.unsplash.com/photo-1576045057995-568f588f82fb?auto=format&fit=crop&w=800&q=80',
+  flowers: 'https://images.unsplash.com/photo-1561181286-d3fee7d55364?auto=format&fit=crop&w=800&q=80',
+  vegetables: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
+  veggies: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
+  fruits: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
+  oilseeds: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
+  roots_tubers: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
+  tubers: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
+  grains: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
+  pulses: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
+  spices: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
+  cash_crops: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
+};
+
 // ============================================================================
 // 1. CROPS & DYNAMIC VARIETIES DATABASE
 // ============================================================================
@@ -300,6 +317,19 @@ const CROPS_DATABASE = [
       'Co 0118 Drought Tolerant',
       'CoJ 64 High Sugar Cane'
     ]
+  },
+  {
+    name: 'Other',
+    nameHi: 'अन्य (अपनी फसल का नाम लिखें)',
+    category: 'vegetables',
+    image: '',
+    varieties: [
+      'Standard Quality',
+      'Local Desi Variety',
+      'Organic Certified',
+      'Hybrid Premium',
+      'Custom Variety'
+    ]
   }
 ];
 
@@ -360,7 +390,9 @@ const INITIAL_DEFAULT_CROPS = [
     isOrganic: true,
     availableFrom: '2026-08-15',
     availableTo: '2026-09-30',
-    totalQuantity: 120,
+    initialQuantity: 150,
+    totalQuantity: 150,
+    availableQuantity: 120,
     quantityUnit: 'quintal',
     packingType: 'Gunny Bag',
     pricePerUnit: 3200,
@@ -379,7 +411,9 @@ const INITIAL_DEFAULT_CROPS = [
     isOrganic: false,
     availableFrom: '2026-07-01',
     availableTo: '2026-10-31',
-    totalQuantity: 350,
+    initialQuantity: 400,
+    totalQuantity: 400,
+    availableQuantity: 350,
     quantityUnit: 'quintal',
     packingType: 'Jute Bag',
     pricePerUnit: 2850,
@@ -398,7 +432,9 @@ const INITIAL_DEFAULT_CROPS = [
     isOrganic: true,
     availableFrom: '2026-08-20',
     availableTo: '2026-09-10',
-    totalQuantity: 75,
+    initialQuantity: 100,
+    totalQuantity: 100,
+    availableQuantity: 75,
     quantityUnit: 'kg',
     packingType: 'Crate',
     pricePerUnit: 1450,
@@ -417,7 +453,9 @@ const INITIAL_DEFAULT_CROPS = [
     isOrganic: true,
     availableFrom: '2026-08-01',
     availableTo: '2026-11-15',
-    totalQuantity: 95,
+    initialQuantity: 120,
+    totalQuantity: 120,
+    availableQuantity: 95,
     quantityUnit: 'quintal',
     packingType: 'Gunny Bag',
     pricePerUnit: 5800,
@@ -648,22 +686,31 @@ export default function MyCrops() {
         if (cropRes.ok) {
           const cropJson = await cropRes.json();
           if (cropJson.success && Array.isArray(cropJson.crops)) {
-            const mapped = cropJson.crops.map((c) => ({
-              id: c._id || c.id,
-              name: c.cropName || c.name,
-              category: c.cropCategory || c.category || 'grains',
-              variety: c.variety || 'Standard Quality',
-              isOrganic: Boolean(c.isOrganic),
-              totalQuantity: c.totalQuantity || c.availableQuantity || 0,
-              quantityUnit: c.unit || c.quantityUnit || 'quintal',
-              pricePerUnit: c.pricePerUnit || 0,
-              harvestDate: c.harvestDate ? c.harvestDate.split('T')[0] : '',
-              image: (c.images && c.images[0]) || c.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
-              status: c.status || 'active',
-              assignedHub: c.assignedHub,
-              perishabilityLevel: c.perishabilityLevel,
-              maxDeliveryRadiusKm: c.maxDeliveryRadiusKm,
-            }));
+            const mapped = cropJson.crops.map((c) => {
+              const initQty = c.totalQuantity || c.availableQuantity || 0;
+              const availQty = c.availableQuantity !== undefined ? c.availableQuantity : initQty;
+              const soldQty = Math.max(0, initQty - availQty);
+
+              return {
+                id: c._id || c.id,
+                name: c.cropName || c.name,
+                category: c.cropCategory || c.category || 'grains',
+                variety: c.variety || 'Standard Quality',
+                isOrganic: Boolean(c.isOrganic),
+                initialQuantity: initQty,
+                totalQuantity: initQty,
+                availableQuantity: availQty,
+                soldQuantity: soldQty,
+                quantityUnit: c.unit || c.quantityUnit || 'quintal',
+                pricePerUnit: c.pricePerUnit || 0,
+                harvestDate: c.harvestDate ? c.harvestDate.split('T')[0] : '',
+                image: (c.images && c.images[0]) || c.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
+                status: c.status || 'active',
+                assignedHub: c.assignedHub,
+                perishabilityLevel: c.perishabilityLevel,
+                maxDeliveryRadiusKm: c.maxDeliveryRadiusKm,
+              };
+            });
             setCrops(mapped);
           }
         }
@@ -722,6 +769,7 @@ export default function MyCrops() {
   // Initial Form Data corresponding to the 13 questions
   const initialFormData = {
     cropName: '',
+    customCropName: '',
     cropCategory: 'grains',
     variety: '',
     isOrganic: 'No',
@@ -767,7 +815,8 @@ export default function MyCrops() {
     setFormData((prev) => ({
       ...prev,
       cropName: newCropName,
-      cropCategory: matched ? matched.category : prev.cropCategory,
+      customCropName: newCropName === 'Other' ? prev.customCropName : '',
+      cropCategory: matched && matched.category ? matched.category : prev.cropCategory,
       variety: matched && matched.varieties.length > 0 ? matched.varieties[0] : '',
       image: prev.image && prev.imageFileName ? prev.image : (matched?.image || prev.image)
     }));
@@ -798,8 +847,10 @@ export default function MyCrops() {
     setModalMode('edit');
     setEditingCropId(crop.id);
     setModalError('');
+    const isBuiltIn = CROPS_DATABASE.some(c => c.name.toLowerCase() === (crop.name || '').toLowerCase());
     setFormData({
-      cropName: crop.name || '',
+      cropName: isBuiltIn ? (crop.name || '') : 'Other',
+      customCropName: isBuiltIn ? '' : (crop.name || ''),
       cropCategory: crop.category || 'grains',
       variety: crop.variety || '',
       isOrganic: crop.isOrganic ? 'Yes' : 'No',
@@ -995,8 +1046,23 @@ export default function MyCrops() {
   const handleSaveProduct = async (e) => {
     e.preventDefault();
 
-    if (!formData.cropName.trim()) {
-      setModalError(lang === 'hi' ? 'कृपया फसल का नाम दर्ज या चयन करें।' : 'Please enter or select a Crop Name.');
+    const isCustom = formData.cropName === 'Other';
+    const effectiveCropName = isCustom ? formData.customCropName.trim() : formData.cropName.trim();
+
+    if (!effectiveCropName) {
+      setModalError(
+        isCustom
+          ? (lang === 'hi' ? 'कृपया अपनी फसल का नाम दर्ज करें।' : 'Please enter your custom Crop Name.')
+          : (lang === 'hi' ? 'कृपया फसल का नाम दर्ज या चयन करें।' : 'Please enter or select a Crop Name.')
+      );
+      return;
+    }
+    if (!formData.image || !formData.image.trim()) {
+      setModalError(
+        lang === 'hi'
+          ? 'फसल की फोटो अपलोड करना अनिवार्य है। कृपया अपनी फसल की फोटो जोड़ें।'
+          : 'Crop photo is compulsory. Please attach or upload a photo of your crop before saving.'
+      );
       return;
     }
     if (!formData.totalQuantity || parseFloat(formData.totalQuantity) <= 0) {
@@ -1020,20 +1086,25 @@ export default function MyCrops() {
     const moistureNum = formData.moisturePercentage ? parseFloat(formData.moisturePercentage) : null;
     const isOrganicBool = formData.isOrganic === 'Yes';
 
-    const matchedCrop = CROPS_DATABASE.find(c => c.name.toLowerCase() === formData.cropName.toLowerCase());
-    const finalImage = formData.image || matchedCrop?.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80';
+    const finalImage = formData.image.trim();
 
     const apiPayload = {
-      cropName: formData.cropName,
+      cropName: effectiveCropName,
       cropCategory: formData.cropCategory,
       variety: formData.variety || 'Standard Quality',
       isOrganic: isOrganicBool,
       totalQuantity: qtyNum,
       availableQuantity: qtyNum,
       unit: formData.quantityUnit || 'quintal',
+      packingType: formData.packingType || 'Gunny Bag',
       pricePerUnit: priceNum,
+      availableFrom: formData.availableFrom || undefined,
+      availableTo: formData.availableTo || undefined,
       harvestDate: formData.harvestDate || undefined,
+      moisturePercentage: moistureNum != null && !isNaN(moistureNum) ? moistureNum : undefined,
       images: [finalImage],
+      certificate: formData.certificate || undefined,
+      certificateFileName: formData.certificateFileName || undefined,
     };
 
     try {
@@ -1054,8 +1125,8 @@ export default function MyCrops() {
 
         const newCropItem = {
           id: savedCropDoc?._id || Date.now(),
-          name: formData.cropName,
-          nameHi: matchedCrop?.nameHi || formData.cropName,
+          name: effectiveCropName,
+          nameHi: effectiveCropName,
           category: formData.cropCategory,
           variety: formData.variety || 'Standard Quality',
           isOrganic: isOrganicBool,
@@ -1101,8 +1172,8 @@ export default function MyCrops() {
             String(item.id) === String(editingCropId)
               ? {
                 ...item,
-                name: formData.cropName,
-                nameHi: matchedCrop?.nameHi || formData.cropName,
+                name: effectiveCropName,
+                nameHi: effectiveCropName,
                 category: formData.cropCategory,
                 variety: formData.variety || item.variety || 'Standard Quality',
                 isOrganic: isOrganicBool,
@@ -1146,7 +1217,10 @@ export default function MyCrops() {
 
     const matchesCategory = selectedCategory === 'All' || crop.category === selectedCategory;
 
-    return matchesSearch && matchesCategory;
+    const availQty = crop.availableQuantity !== undefined ? crop.availableQuantity : (crop.totalQuantity || 0);
+    const hasAvailableStock = crop.status !== 'sold_out' && Number(availQty) > 0;
+
+    return matchesSearch && matchesCategory && hasAvailableStock;
   });
 
   // Dynamic stats
@@ -1332,8 +1406,10 @@ export default function MyCrops() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
           {filteredCrops.map((crop) => {
-            const displayUnit = crop.quantityUnit || 'Quintal';
-            const displayQty = crop.totalQuantity !== undefined ? crop.totalQuantity : crop.stock;
+            const displayUnit = crop.quantityUnit || 'quintal';
+            const remainingQty = crop.availableQuantity !== undefined ? crop.availableQuantity : (crop.totalQuantity || crop.stock || 0);
+            const initialQty = crop.initialQuantity || crop.totalQuantity || remainingQty;
+            const soldQty = Math.max(0, initialQty - remainingQty);
             const displayPrice = crop.pricePerUnit !== undefined ? crop.pricePerUnit : crop.price;
 
             return (
@@ -1422,23 +1498,42 @@ export default function MyCrops() {
                       </div>
                     )}
 
-                    {/* Price & Stock Row */}
-                    <div className="flex items-end justify-between gap-1 mt-2.5 pt-2 border-t border-slate-100">
-                      <div>
+                    {/* Price & Harvest Stock Breakdown (Initial Batch, Sold Batch & Stock Left) */}
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                          {lang === 'hi' ? 'मूल्य:' : 'Mandi Price:'}
+                        </span>
                         <div className="flex items-baseline gap-0.5">
                           <span className="text-base font-black text-emerald-700 tracking-tight">
                             ₹{typeof displayPrice === 'number' ? displayPrice.toLocaleString() : displayPrice}
                           </span>
                           <span className="text-[10px] font-semibold text-slate-500">
-                            /{displayUnit}
+                            /{displayUnit === 'kg' ? 'kg' : 'Qtl'}
                           </span>
                         </div>
                       </div>
 
-                      <div className="text-right">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/60">
-                          {displayQty ? displayQty.toLocaleString() : '0'} {displayUnit}
-                        </span>
+                      {/* Harvest Stock Breakdown Box: Had vs Sold vs Left */}
+                      <div className="p-2 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between text-slate-600 font-medium">
+                          <span>{lang === 'hi' ? 'प्रारंभिक कुल उपज (Had):' : 'Initial Batch (Had):'}</span>
+                          <strong className="text-slate-800 font-bold">{initialQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</strong>
+                        </div>
+
+                        {soldQty > 0 && (
+                          <div className="flex items-center justify-between text-amber-800 font-semibold">
+                            <span>{lang === 'hi' ? 'बिक्री हुई फसल (Sold):' : 'Sold & Dispatched:'}</span>
+                            <span className="font-black text-amber-900">-{soldQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 font-black text-emerald-900">
+                          <span>{lang === 'hi' ? 'बिक्री के बाद शेष (Left):' : 'Stock Left:'}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 font-black text-xs">
+                            {remainingQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1531,10 +1626,33 @@ export default function MyCrops() {
                       value={formData.cropName}
                       onChange={handleCropNameChange}
                       options={CROPS_DATABASE}
-                      placeholder="e.g. Rice, Wheat..."
-                      helperText="Auto-loads varieties"
+                      placeholder="e.g. Rice, Wheat, or select Other..."
+                      helperText="Select or choose Other to type custom crop name"
                     />
                   </div>
+
+                  {formData.cropName === 'Other' && (
+                    <div className="space-y-1">
+                      <label className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-3.5 h-3.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black inline-flex items-center justify-center">
+                            1B
+                          </span>
+                          <span>Type Custom Crop Name</span>
+                          <span className="text-rose-500 font-bold">*</span>
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        autoFocus
+                        required
+                        placeholder="e.g. Organic Dragonfruit, Moringa..."
+                        value={formData.customCropName}
+                        onChange={(e) => setFormData({ ...formData, customCropName: e.target.value })}
+                        className="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 text-slate-800"
+                      />
+                    </div>
+                  )}
 
                   {/* Q2: Crop Category (Dropdown) */}
                   <div className="space-y-1">
@@ -1860,6 +1978,7 @@ export default function MyCrops() {
                           12
                         </span>
                         <span>Crop Image</span>
+                        <span className="text-rose-500 font-extrabold ml-0.5">* Compulsory</span>
                       </span>
                       <span className="text-[9px] text-slate-400">JPG/PNG/WebP</span>
                     </label>

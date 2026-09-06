@@ -112,9 +112,32 @@ const cropListingSchema = new mongoose.Schema(
       default: true,
     },
 
-    // Harvest Details
+    // Packing & Availability Schedules
+    packingType: {
+      type: String,
+      default: 'Gunny Bag',
+    },
+    availableFrom: {
+      type: Date,
+    },
+    availableTo: {
+      type: Date,
+    },
+
+    // Harvest & Quality Details
     harvestDate: {
       type: Date,
+    },
+    moisturePercentage: {
+      type: Number,
+    },
+    certificate: {
+      type: String,
+      trim: true,
+    },
+    certificateFileName: {
+      type: String,
+      trim: true,
     },
 
     // Media
@@ -128,7 +151,7 @@ const cropListingSchema = new mongoose.Schema(
     // Listing Status for Dealers
     status: {
       type: String,
-      enum: ['active', 'partially_sold', 'sold_out', 'delisted'],
+      enum: ['active', 'partially_sold', 'sold_out', 'delisted', 'paused_role_change'],
       default: 'active',
     },
     viewCount: {

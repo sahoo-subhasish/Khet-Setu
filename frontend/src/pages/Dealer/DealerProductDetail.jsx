@@ -63,8 +63,9 @@ export default function DealerProductDetail() {
     isCertified: true
   };
 
-  // Mock defaults for details if missing
-  const hubDistance = seller.hubDistance || '14.2 km away';
+  // Dynamic distance calculation
+  const numDist = seller.calculatedDistanceKm || seller.distanceKm || seller.distance || 24;
+  const hubDistance = `${numDist} km away`;
   const isOrganic = seller.isOrganic !== undefined ? seller.isOrganic : true;
   const availableFrom = seller.availableFrom || '01 Sep 2026';
   const availableTo = seller.availableTo || '30 Sep 2026';
@@ -98,14 +99,17 @@ export default function DealerProductDetail() {
         sellerRole: seller.sellerRole || 'farmer',
         originHub: seller.originHub,
         originHubCode: seller.originHubCode || 'HUB-01',
-        unit: seller.unit || 'quintal'
+        unit: seller.unit || 'quintal',
+        availableQuantity: seller.availableQuantity
       }, orderQuantity);
     }
   };
 
   const handleBuyNow = () => {
+    handleAddToCart();
     navigate('/dealer/checkout', {
       state: {
+        isDirectBuy: true,
         product,
         seller,
         orderQuantity

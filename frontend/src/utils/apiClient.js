@@ -79,33 +79,53 @@ export const apiFetch = async (url, options = {}) => {
 // Convenience HTTP Methods
 export const apiClient = {
   get: async (url, options = {}) => {
-    const res = await apiFetch(url, { ...options, method: 'GET' });
-    return res.json();
+    try {
+      const res = await apiFetch(url, { ...options, method: 'GET' });
+      return await res.json().catch(() => ({ success: true }));
+    } catch (err) {
+      console.warn(`apiClient.get failed for [${url}]:`, err.message);
+      return { success: false, error: err.message || 'Network error' };
+    }
   },
 
   post: async (url, body, options = {}) => {
-    const isFormData = body instanceof FormData;
-    const res = await apiFetch(url, {
-      ...options,
-      method: 'POST',
-      body: isFormData ? body : JSON.stringify(body),
-    });
-    return res.json();
+    try {
+      const isFormData = body instanceof FormData;
+      const res = await apiFetch(url, {
+        ...options,
+        method: 'POST',
+        body: isFormData ? body : JSON.stringify(body),
+      });
+      return await res.json().catch(() => ({ success: true }));
+    } catch (err) {
+      console.warn(`apiClient.post failed for [${url}]:`, err.message);
+      return { success: false, error: err.message || 'Network error' };
+    }
   },
 
   put: async (url, body, options = {}) => {
-    const isFormData = body instanceof FormData;
-    const res = await apiFetch(url, {
-      ...options,
-      method: 'PUT',
-      body: isFormData ? body : JSON.stringify(body),
-    });
-    return res.json();
+    try {
+      const isFormData = body instanceof FormData;
+      const res = await apiFetch(url, {
+        ...options,
+        method: 'PUT',
+        body: isFormData ? body : JSON.stringify(body),
+      });
+      return await res.json().catch(() => ({ success: true }));
+    } catch (err) {
+      console.warn(`apiClient.put failed for [${url}]:`, err.message);
+      return { success: false, error: err.message || 'Network error' };
+    }
   },
 
   delete: async (url, options = {}) => {
-    const res = await apiFetch(url, { ...options, method: 'DELETE' });
-    return res.json();
+    try {
+      const res = await apiFetch(url, { ...options, method: 'DELETE' });
+      return await res.json().catch(() => ({ success: true }));
+    } catch (err) {
+      console.warn(`apiClient.delete failed for [${url}]:`, err.message);
+      return { success: false, error: err.message || 'Network error' };
+    }
   },
 };
 

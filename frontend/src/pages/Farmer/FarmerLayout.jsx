@@ -18,6 +18,7 @@ import {
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';
 import { farmerTranslations } from '../../utils/farmerTranslations';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function FarmerLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -40,15 +41,45 @@ export default function FarmerLayout() {
   // Active translation dictionary
   const t = farmerTranslations[lang] || farmerTranslations.en;
 
-  const isFpo = profileData?.frontendRole === 'fpo';
+  const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
   const roleName = isFpo ? t.fpoPortalName : t.portalName;
-  const userName = profileData?.profileData?.fullName || profileData?.profileData?.fpoName || (lang === 'hi' ? 'किसान मित्र' : 'Kisan Mitra');
+  const userName = profileData?.profileData?.fpoName || profileData?.profileData?.fullName || (isFpo ? (lang === 'hi' ? 'एफ.पी.ओ. प्रतिनिधि' : 'FPO Representative') : (lang === 'hi' ? 'किसान मित्र' : 'Kisan Mitra'));
+
+  // Pending Incoming Orders Count for Notification Badge
+  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+
+  useEffect(() => {
+    async function checkPendingOrders() {
+      try {
+        const res = await apiFetch('/api/orders/seller');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.orders && Array.isArray(data.orders)) {
+            const pending = data.orders.filter((o) => {
+              const st = o.orderStatus || o.status || 'placed';
+              if (st === 'cancelled' || st === 'delivered' || st === 'completed') return false;
+              if (st === 'placed') return true;
+              if (Array.isArray(o.items) && o.items.length > 0) {
+                return o.items.some((i) => (i.itemStatus || 'placed') === 'placed');
+              }
+              return false;
+            }).length;
+            setPendingOrdersCount(pending);
+          }
+        }
+      } catch (e) {}
+    }
+
+    checkPendingOrders();
+    const interval = setInterval(checkPendingOrders, 5000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Navigation Items
   const navItems = [
     {
       to: '/farmer/profile',
-      label: t.nav.profile,
+      label: isFpo ? t.nav.fpoProfile : t.nav.profile,
       icon: User
     },
     {
@@ -64,7 +95,8 @@ export default function FarmerLayout() {
     {
       to: '/farmer/orders',
       label: t.nav.orders,
-      icon: ClipboardList
+      icon: ClipboardList,
+      badge: pendingOrdersCount > 0 ? pendingOrdersCount : null
     }
   ];
 
@@ -83,12 +115,12 @@ export default function FarmerLayout() {
   // Active sub-page title for breadcrumb
   const currentPath = location.pathname.split('/').filter(Boolean).pop() || 'profile';
   const pageTitleMap = {
-    'profile': t.nav.profile,
+    'profile': isFpo ? t.nav.fpoProfile : t.nav.profile,
     'my-crops': t.nav.myCrops,
     'demand-forecast': t.nav.demandForecast,
     'orders': t.nav.orders
   };
-  const currentTitle = pageTitleMap[currentPath] || t.nav.profile;
+  const currentTitle = pageTitleMap[currentPath] || (isFpo ? t.nav.fpoProfile : t.nav.profile);
 
   return (
     <div className="h-screen flex bg-[#f8faf8] text-slate-800 font-sans overflow-hidden">
@@ -209,7 +241,16 @@ export default function FarmerLayout() {
                     >
                       <Icon className="w-4 h-4" />
                     </div>
-                    {!isSidebarCollapsed && <span className="leading-tight truncate">{item.label}</span>}
+                    {!isSidebarCollapsed && (
+                      <span className="leading-tight truncate flex-1 flex items-center justify-between">
+                        <span>{item.label}</span>
+                        {item.badge && (
+                          <span className="px-1.5 py-0.2 text-[10px] font-extrabold bg-red-500 text-white rounded-full">
+                            {item.badge}
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </>
                 )}
               </NavLink>
@@ -327,11 +368,18 @@ export default function FarmerLayout() {
 
             {/* Quick Notification Bell */}
             <button 
+              onClick={() => navigate('/farmer/orders')}
               className="relative p-2 rounded-xl text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer border border-transparent hover:border-emerald-200/60"
-              title="Notifications"
+              title={lang === 'hi' ? 'प्राप्त ऑर्डर सूचनाएँ' : 'Incoming Order Notifications'}
             >
-              <Bell className="w-4 h-4" />
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white"></span>
+              <Bell className="w-4 h-4 text-slate-700" />
+              {pendingOrdersCount > 0 ? (
+                <span className="absolute -top-1 -right-1 bg-red-600 text-white font-extrabold text-[9px] px-1.5 py-0.2 rounded-full ring-2 ring-white animate-pulse">
+                  {pendingOrdersCount}
+                </span>
+              ) : (
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white"></span>
+              )}
             </button>
 
             {/* User Mini Profile Badge (Clickable to Edit/View Profile Details) */}

@@ -5,6 +5,7 @@ const IndividualBuyer = require('../models/roles/IndividualBuyer');
 const DeliveryAgent = require('../models/roles/DeliveryAgent');
 const Hub = require('../models/roles/Hub');
 const User = require('../models/roles/User');
+const CropListing = require('../models/marketplace/CropListing');
 
 // Helper to sanitize Address GeoJSON location
 const sanitizeAddress = (addr) => {
@@ -12,20 +13,20 @@ const sanitizeAddress = (addr) => {
   const cleaned = { ...addr };
   if (cleaned.location) {
     const coords = cleaned.location.coordinates;
-    if (
-      !Array.isArray(coords) ||
-      coords.length !== 2 ||
-      typeof coords[0] !== 'number' ||
-      typeof coords[1] !== 'number' ||
-      isNaN(coords[0]) ||
-      isNaN(coords[1])
-    ) {
-      delete cleaned.location;
+    if (Array.isArray(coords) && coords.length === 2) {
+      const lng = Number(coords[0]);
+      const lat = Number(coords[1]);
+
+      if (!isNaN(lng) && !isNaN(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90) {
+        cleaned.location = {
+          type: 'Point',
+          coordinates: [lng, lat],
+        };
+      } else {
+        delete cleaned.location;
+      }
     } else {
-      cleaned.location = {
-        type: 'Point',
-        coordinates: coords,
-      };
+      delete cleaned.location;
     }
   }
   return cleaned;
@@ -319,6 +320,7 @@ const createIndividualBuyerProfile = async (req, res, next) => {
 
     const profileData = {
       userId: req.user._id,
+      fullName: fullName || req.user.name,
       address: sanitizeAddress(address),
       deliveryInstructions,
     };
@@ -554,6 +556,30 @@ const updateUserRole = async (req, res, next) => {
       { role: normalizedRole },
       { new: true, runValidators: true }
     );
+
+    // Solution B: Automatically manage listing lifecycle on role switch
+    const isSellerRole = ['farmer', 'fpo'].includes(normalizedRole);
+    if (!isSellerRole) {
+      // User switched to a non-seller role (e.g. Delivery Agent, Buyer, Hub Manager)
+      // Auto-pause active crop listings so buyers cannot place unfulfillable orders
+      const pauseResult = await CropListing.updateMany(
+        { sellerId: req.user._id, status: 'active' },
+        { status: 'paused_role_change' }
+      );
+      if (pauseResult.modifiedCount > 0) {
+        console.log(`⏸️ Auto-paused ${pauseResult.modifiedCount} active crop listings for user ${req.user._id} due to role change to ${normalizedRole}`);
+      }
+    } else {
+      // User switched back to Farmer / FPO role
+      // Auto-unpause previously paused listings back to active
+      const unpauseResult = await CropListing.updateMany(
+        { sellerId: req.user._id, status: 'paused_role_change' },
+        { status: 'active' }
+      );
+      if (unpauseResult.modifiedCount > 0) {
+        console.log(`▶️ Auto-unpaused ${unpauseResult.modifiedCount} crop listings for user ${req.user._id} upon returning to ${normalizedRole} role`);
+      }
+    }
 
     res.status(200).json({
       success: true,

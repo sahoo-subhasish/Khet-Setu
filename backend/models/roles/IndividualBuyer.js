@@ -9,6 +9,10 @@ const individualBuyerSchema = new mongoose.Schema(
       required: [true, 'Please provide user ID'],
       unique: true,
     },
+    fullName: {
+      type: String,
+      trim: true,
+    },
     // Standardized address property across all schemas
     address: addressSchema,
     deliveryInstructions: {
