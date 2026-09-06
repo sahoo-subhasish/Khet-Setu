@@ -35,6 +35,7 @@ import pandas as pd
 from .dataset import GapConfig, build_dataset
 from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
 from .pressure_data import build_pressure_base
+from .pressure_artifacts import pressure_artifact_path
 from .features import add_features
 from .intervals import IntervalCalibration, load_calibration
 from .model_gbt import load_model
@@ -46,6 +47,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PRICE_MODEL_FMT = os.path.join("data", "_gbt_h{h}.joblib")
 DEFAULT_DPI_MODEL_FMT = os.path.join("data", "_gbt_dpi_h{h}.joblib")
+# LEGACY pressure artifact layout (Pune(Pimpri) pre-multi-market). Kept as
+# the fallback for the "punepimpri" market key only; other markets resolve to
+# data/pressure/<market-key>/_gbt_pressure_h{h}.joblib via
+# pressure_artifacts.pressure_artifact_path. See pressure_artifacts.py.
 DEFAULT_PRESSURE_MODEL_FMT = os.path.join(
     "data", "_gbt_pressure_h{h}.joblib"
 )
@@ -603,8 +608,18 @@ class ForecastService:
             # features, but that score would be meaningless.
             if latest_date is not None:
                 try:
+                    # Market-scoped artifact resolution (pressure_artifacts.py):
+                    # Pune(Pimpri) falls back to its legacy production artifact;
+                    # every other market resolves to its OWN scoped path and has
+                    # NO fallback. Series identity is still validated below via
+                    # _check_series, so wrong-market artifacts can never be
+                    # silently served.
+                    p_path = pressure_artifact_path(
+                        os.path.dirname(self.pressure_model_fmt) or "data",
+                        ident.market, h_max,
+                        legacy_fmt=self.pressure_model_fmt)
                     artifact, inc_arr = self._load_artifact(
-                        self.pressure_model_fmt, h_max, "demand-pressure")
+                        p_path, h_max, "demand-pressure")
                     self._check_series(artifact, ident)
                     feats = add_features(dpi_frame, horizons=[h_max],
                                          include_arrivals=inc_arr)
