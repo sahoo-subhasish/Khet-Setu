@@ -37,6 +37,7 @@ app.use('/api/crops', require('./routes/cropRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/cart', require('./routes/cartRoutes'));
 app.use('/api/upload', require('./routes/uploadRoutes'));
+app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/forecast', require('./routes/forecastRoutes').router);
 
 // Catch-all for non-API GET requests on backend port (helps direct users to React port 5173)
