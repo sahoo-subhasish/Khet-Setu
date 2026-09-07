@@ -168,6 +168,30 @@ class TestDemandPressureWiring(unittest.TestCase):
         self.assertAlmostEqual(_PRESSURE_SCORE_LOW, math.exp(-0.084), places=6)
         self.assertAlmostEqual(_PRESSURE_SCORE_HIGH, math.exp(0.427), places=6)
 
+    def test_current_pressure_fields_from_full_outlook(self):
+        """full_outlook() must populate the explicit CURRENT-pressure fields
+        from latest_dpi (never from the forecast category), and the legacy
+        interpretation alias must match the current interpretation."""
+        from forecasting.service import _current_pressure_category
+        svc = self._svc()
+        resp = svc.full_outlook(IDENT, horizons=(1,))
+        dp = resp.demand_pressure
+        self.assertEqual(dp.current_pressure_category,
+                         _current_pressure_category(dp.latest_dpi))
+        self.assertIn(dp.current_pressure_category,
+                      (None, "LOW", "NORMAL", "HIGH"))
+        self.assertEqual(dp.interpretation,
+                         dp.current_pressure_interpretation)
+        if dp.current_pressure_category == "HIGH":
+            self.assertIn("High market pressure",
+                          dp.current_pressure_interpretation)
+        elif dp.current_pressure_category == "NORMAL":
+            self.assertIn("Normal market pressure",
+                          dp.current_pressure_interpretation)
+        elif dp.current_pressure_category == "LOW":
+            self.assertIn("Low market pressure",
+                          dp.current_pressure_interpretation)
+
     def test_pressure_does_not_break_price_forecast(self):
         """price_forecast() must still work independently. full_outlook() is
         pressure/arrival-only; we do not expect price_forecasts there."""

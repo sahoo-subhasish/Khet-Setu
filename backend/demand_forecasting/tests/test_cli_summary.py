@@ -28,7 +28,15 @@ def _make_dp(**overrides):
     base = dict(
         as_of_date="2026-09-05",
         latest_dpi=1.996,
-        interpretation="elevated (DPI > 1.1): price above its 30-day norm relative to supply",
+        interpretation=(
+            "High market pressure: prices are relatively high compared "
+            "with recent market arrivals."
+        ),
+        current_pressure_category="HIGH",
+        current_pressure_interpretation=(
+            "High market pressure: prices are relatively high compared "
+            "with recent market arrivals."
+        ),
         horizon_days=7,
         predicted_dpi=1.269,
         predicted_target_date="2026-09-12",
@@ -99,7 +107,15 @@ class TestAttachSummary(unittest.TestCase):
             "demand_pressure": {
                 "as_of_date": "2026-09-05",
                 "latest_dpi": 1.996,
-                "interpretation": "elevated",
+                "interpretation": (
+                    "High market pressure: prices are relatively high "
+                    "compared with recent market arrivals."
+                ),
+                "current_pressure_category": "HIGH",
+                "current_pressure_interpretation": (
+                    "High market pressure: prices are relatively high "
+                    "compared with recent market arrivals."
+                ),
                 "horizon_days": 7,
                 "predicted_dpi": 1.269,
                 "predicted_target_date": "2026-09-12",
@@ -126,6 +142,9 @@ class TestAttachSummary(unittest.TestCase):
         call_args = mock_summarize.call_args
         self.assertEqual(call_args.kwargs.get("lang"), "english")
         self.assertEqual(call_args.args[0]["forecast"]["pressure_category"], "NORMAL")
+        self.assertEqual(
+            call_args.args[0]["current_conditions"]["pressure_category"],
+            "HIGH")
 
     @patch("backend.demand_forecasting.forecast_service_cli.summarize_market_pressure")
     def test_summary_none_on_failure(self, mock_summarize):

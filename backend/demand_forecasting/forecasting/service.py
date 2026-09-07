@@ -170,11 +170,15 @@ class ForecastPoint:
 class DemandPressureOutlook:
     as_of_date: Optional[str]
     latest_dpi: Optional[float]
+    # Backward-compatible alias of current_pressure_interpretation.
     interpretation: str
-    horizon_days: int
-    predicted_dpi: Optional[float]
-    predicted_target_date: Optional[str]
-    dpi_defined_days: int
+    # CURRENT/latest observed market condition (from latest_dpi).
+    current_pressure_category: Optional[str] = None
+    current_pressure_interpretation: Optional[str] = None
+    horizon_days: int = 0
+    predicted_dpi: Optional[float] = None
+    predicted_target_date: Optional[str] = None
+    dpi_defined_days: int = 0
     latest_arrival_date: Optional[str] = None
     dpi_staleness_days: Optional[int] = None
     dpi_is_current: bool = False
@@ -274,14 +278,42 @@ class ForecastResponse:
         }
 
 
-def _interpret_dpi(v: Optional[float]) -> str:
+def _current_pressure_category(v: Optional[float]) -> Optional[str]:
+    """Classify the CURRENT/latest observed DPI into HIGH/NORMAL/LOW.
+
+    Uses the latest observed ratio-DPI against fixed thresholds:
+      > 1.1 -> HIGH, 0.9..1.1 (inclusive) -> NORMAL, < 0.9 -> LOW.
+    None (no latest valid arrival quantity) -> None (unavailable).
+
+    NOTE: this describes the current/latest market condition only and must
+    never be populated from the FORECAST category (_pressure_category).
+    """
     if v is None:
-        return "undefined (no arrival quantity on the latest day)"
+        return None
     if v > _DPI_HIGH:
-        return "elevated (DPI > 1.1): price above its 30-day norm relative to supply"
+        return "HIGH"
     if v < _DPI_LOW:
-        return "soft (DPI < 0.9): supply running above its norm relative to price"
-    return "neutral (DPI within +/-10% of its 30-day norm)"
+        return "LOW"
+    return "NORMAL"
+
+
+def _current_pressure_interpretation(v: Optional[float]) -> str:
+    """Farmer-facing interpretation of the CURRENT/latest market pressure.
+
+    Describes only the current observed condition (price vs recent arrivals).
+    Never claims measured buyer demand and never invents causes or advice.
+    """
+    if v is None:
+        return ("Market pressure is unavailable because recent arrival "
+                "data is insufficient.")
+    if v > _DPI_HIGH:
+        return ("High market pressure: prices are relatively high compared "
+                "with recent market arrivals.")
+    if v < _DPI_LOW:
+        return ("Low market pressure: arrivals are relatively high compared "
+                "with prices.")
+    return ("Normal market pressure: prices and arrivals are broadly in "
+            "line with recent market levels.")
 
 
 class ForecastService:
@@ -800,6 +832,7 @@ class ForecastService:
             )
             unavailable_reason = str(ex)
 
+        current_interp = _current_pressure_interpretation(latest_val)
         resp.demand_pressure = DemandPressureOutlook(
             as_of_date=latest_date,
             latest_dpi=(
@@ -807,7 +840,11 @@ class ForecastService:
                 if latest_val is not None
                 else None
             ),
-            interpretation=_interpret_dpi(latest_val),
+            interpretation=current_interp,
+            current_pressure_category=(
+                _current_pressure_category(latest_val)
+            ),
+            current_pressure_interpretation=current_interp,
             horizon_days=h_max,
             predicted_dpi=predicted,
             predicted_target_date=pred_date,

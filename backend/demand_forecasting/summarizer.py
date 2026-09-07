@@ -58,7 +58,8 @@ information.
     "market": "Market being analyzed.",
     "forecast_horizon_days": "Number of days into the future covered by the forecast.",
 
-    "current_conditions.interpretation": "A deterministic, word-based description of the current market pressure supplied by the forecasting system.",
+    "current_conditions.pressure_category": "Deterministic LOW, NORMAL, HIGH, or null (unavailable) category for the CURRENT/latest observed market pressure supplied by the forecasting system.",
+    "current_conditions.interpretation": "A deterministic, word-based description of the current market pressure supplied by the forecasting system. It describes the current condition only and is separate from the forecast.",
     "current_conditions.as_of_date": "Date of the latest observed pressure data.",
 
     "forecast.pressure_category": "Deterministic LOW, NORMAL, or HIGH forecast category produced by the forecasting system.",
@@ -75,6 +76,7 @@ information.
 
 "interpretation_rules": [
     "Treat current_conditions.interpretation as the authoritative description of current pressure.",
+    "Treat current_conditions.pressure_category as the authoritative CURRENT condition; it may differ from forecast.pressure_category, which describes the forecast condition only.",
     "Treat forecast.pressure_category as the authoritative forecast category.",
     "Do not independently redefine LOW, NORMAL, or HIGH.",
     "Use arrivals.direction only to describe the recent arrival trend in words.",
@@ -180,7 +182,8 @@ if __name__ == "__main__":
     "forecast_horizon_days": 7,
 
     "current_conditions": {
-        "interpretation": "elevated",
+        "pressure_category": "HIGH",
+        "interpretation": "High market pressure: prices are relatively high compared with recent market arrivals.",
         "as_of_date": "2026-09-05",
     },
 

@@ -28,7 +28,6 @@ Run:  python forecast_service_cli.py < request.json
 from __future__ import annotations
 
 import json
-import re
 import logging
 import os
 import sys
@@ -134,17 +133,15 @@ def _build_summary_input(dp: DemandPressureOutlook, data: dict,
             tomorrow = fc[0]
         arrival_direction = arrival_outlook.get("direction")
 
-    # Strip the DPI parenthetical from the interpretation: the farmer
-    # summary must never mention DPI values, scores, or thresholds.
-    interpretation = re.sub(r"\s*\([^)]*DPI[^)]*\)", "",
-                            dp.interpretation or "", flags=re.IGNORECASE).strip()
-
+    # Current pressure comes from the explicit current-pressure fields; the
+    # forecast category stays separate. No numeric DPI values are exposed.
     return {
         "commodity": data.get("commodity"),
         "market": data.get("market"),
         "forecast_horizon_days": max(horizons),
         "current_conditions": {
-            "interpretation": interpretation,
+            "pressure_category": dp.current_pressure_category,
+            "interpretation": dp.current_pressure_interpretation,
             "as_of_date": dp.as_of_date,
         },
         "forecast": {
