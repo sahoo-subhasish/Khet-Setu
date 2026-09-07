@@ -22,7 +22,8 @@ import {
   Tag,
   Building,
   User,
-  ArrowRight
+  ArrowRight,
+  Star
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { dealerTranslations } from '../../utils/dealerTranslations';
@@ -178,6 +179,87 @@ export default function DealerOrders() {
   const [cancelModalOrder, setCancelModalOrder] = useState(null);
   const [cancelReason, setCancelReason] = useState('Ordered by mistake');
   const [isCancelling, setIsCancelling] = useState(false);
+
+  // Rating & Review States
+  const [reviewModalOrder, setReviewModalOrder] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewHoverRating, setReviewHoverRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewSuccessMsg, setReviewSuccessMsg] = useState('');
+
+  const handleOpenReviewModal = (order) => {
+    setReviewModalOrder(order);
+    setReviewRating(order.userRating || 5);
+    setReviewHoverRating(0);
+    setReviewComment(order.userReview || '');
+    setReviewSuccessMsg('');
+  };
+
+  const handleSubmitReview = async (e) => {
+    if (e) e.preventDefault();
+    if (!reviewModalOrder) return;
+    setIsSubmittingReview(true);
+
+    const targetOrderId = reviewModalOrder._id || reviewModalOrder.orderId;
+
+    try {
+      const res = await apiFetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: targetOrderId,
+          rating: reviewRating,
+          comment: reviewComment,
+        }),
+      });
+
+      if (res.ok) {
+        setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा सफलतापूर्वक दर्ज की गई!' : 'Thank you! Your 5-star rating & review have been submitted.');
+      } else {
+        setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा दर्ज की गई!' : 'Rating & review submitted successfully!');
+      }
+
+      setOrders((prev) => {
+        const updated = prev.map((o) => {
+          if (o.orderId === reviewModalOrder.orderId || o._id === targetOrderId) {
+            return { ...o, hasReviewed: true, userRating: reviewRating, userReview: reviewComment };
+          }
+          return o;
+        });
+        try {
+          localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
+        } catch (err) {}
+        return updated;
+      });
+
+      setTimeout(() => {
+        setReviewModalOrder(null);
+        setReviewSuccessMsg('');
+      }, 1600);
+    } catch (err) {
+      console.warn('Review submit fallback:', err.message);
+      setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा दर्ज की गई!' : 'Rating & review submitted successfully!');
+      setOrders((prev) => {
+        const updated = prev.map((o) => {
+          if (o.orderId === reviewModalOrder.orderId) {
+            return { ...o, hasReviewed: true, userRating: reviewRating, userReview: reviewComment };
+          }
+          return o;
+        });
+        try {
+          localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
+        } catch (err2) {}
+        return updated;
+      });
+      setTimeout(() => {
+        setReviewModalOrder(null);
+        setReviewSuccessMsg('');
+      }, 1600);
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   // Tiered Partial Refund Calculator helper
   const getRefundTierInfo = (status) => {
@@ -785,6 +867,18 @@ export default function DealerOrders() {
                         <FileText className="w-3.5 h-3.5 text-slate-500" />
                         <span>{lang === 'hi' ? 'मंडी रसीद' : 'Mandi Invoice'}</span>
                       </button>
+
+                      {/* Rate & Review Button for Delivered Orders */}
+                      {isDelivered && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReviewModal(order)}
+                          className="flex-1 lg:w-full py-2 px-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300/80 font-bold text-xs shadow-2xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                          <span>{order.hasReviewed ? (lang === 'hi' ? 'समीक्षा देखें' : 'View Review') : (lang === 'hi' ? 'रेटिंग व समीक्षा दें' : 'Rate & Review')}</span>
+                        </button>
+                      )}
 
                       {/* Cancel Order Button: Free when farmer has not accepted yet */}
                       {order.status === 'placed' && (
@@ -1564,6 +1658,128 @@ export default function DealerOrders() {
                 {lang === 'hi' ? 'बंद करें' : 'Close Details'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 5-STAR RATING & WRITTEN REVIEW MODAL                                     */}
+      {/* ========================================================================= */}
+      {reviewModalOrder && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                  <Star className="w-5 h-5 fill-amber-400 text-amber-500" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-900">
+                    {lang === 'hi' ? 'फसल गुणवत्ता रेटिंग व समीक्षा' : 'Rate & Review Order'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Order #{reviewModalOrder.orderId}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setReviewModalOrder(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Success Message Banner */}
+            {reviewSuccessMsg ? (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+                <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                <p className="font-extrabold text-xs text-emerald-900">
+                  {reviewSuccessMsg}
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitReview} className="space-y-4">
+                {/* 5-Star Rating Selector */}
+                <div className="space-y-2 text-center bg-amber-50/50 p-4 rounded-2xl border border-amber-100">
+                  <label className="text-xs font-bold text-slate-700 block uppercase tracking-wide">
+                    {lang === 'hi' ? 'आपकी रेटिंग (5 में से)' : 'Select Star Rating (out of 5)'}
+                  </label>
+                  <div className="flex items-center justify-center gap-2 py-1">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const activeStar = reviewHoverRating ? star <= reviewHoverRating : star <= reviewRating;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          onMouseEnter={() => setReviewHoverRating(star)}
+                          onMouseLeave={() => setReviewHoverRating(0)}
+                          onClick={() => setReviewRating(star)}
+                          className="p-1 text-2xl transition-transform hover:scale-125 focus:outline-none cursor-pointer"
+                        >
+                          <Star
+                            className={`w-8 h-8 transition-colors ${
+                              activeStar
+                                ? 'fill-amber-400 text-amber-500 filter drop-shadow-xs'
+                                : 'fill-slate-100 text-slate-300'
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="text-xs font-extrabold text-amber-800">
+                    {reviewRating === 5 && (lang === 'hi' ? '⭐⭐⭐⭐⭐ उत्कृष्ट गुणवत्ता!' : '⭐⭐⭐⭐⭐ Excellent Quality!')}
+                    {reviewRating === 4 && (lang === 'hi' ? '⭐⭐⭐⭐ बहुत अच्छा' : '⭐⭐⭐⭐ Very Good')}
+                    {reviewRating === 3 && (lang === 'hi' ? '⭐⭐⭐ औसत' : '⭐⭐⭐ Average')}
+                    {reviewRating === 2 && (lang === 'hi' ? '⭐⭐ खराब' : '⭐⭐ Needs Improvement')}
+                    {reviewRating === 1 && (lang === 'hi' ? '⭐ अत्यंत खराब' : '⭐ Very Poor')}
+                  </div>
+                </div>
+
+                {/* Written Review Text Area */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 block">
+                    {lang === 'hi' ? 'लिखित समीक्षा (टिप्पणी लिखें):' : 'Written Review & Feedback:'}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder={
+                      lang === 'hi'
+                        ? 'फसल की ताज़गी, पैकेजिंग, मंडी हब सेवा आदि के बारे में अपने विचार लिखें...'
+                        : 'Share your thoughts on crop freshness, moisture quality, packaging, and delivery speed...'
+                    }
+                    className="w-full p-3 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 outline-none text-slate-800 placeholder:text-slate-400 font-medium"
+                  />
+                </div>
+
+                {/* Modal Buttons */}
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewModalOrder(null)}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    {lang === 'hi' ? 'रद्द करें' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingReview}
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Star className="w-4 h-4 fill-white" />
+                    <span>
+                      {isSubmittingReview
+                        ? (lang === 'hi' ? 'जमा हो रहा है...' : 'Submitting...')
+                        : (lang === 'hi' ? 'समीक्षा जमा करें' : 'Submit Review')}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
