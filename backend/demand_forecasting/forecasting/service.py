@@ -1,12 +1,16 @@
 """Production-facing forecasting service interface.
 
-Wraps the validated Pune Pimpri Onion LightGBM artifacts behind one clean
-entry point that returns, for a requested series + horizons:
+Wraps the validated pressure/market-outlook artifacts behind one clean
+entry point for the current API.
 
-  * price forecast       (per-horizon modal_price prediction)
-  * demand-pressure outlook (latest DPI + h-step DPI prediction + disclaimer)
-  * data quality         (readiness verdict, coverage, gap/imputation stats)
-  * provenance           (model metadata, sources, config, feature list)
+The current API serves:
+  * demand-pressure outlook
+  * data quality
+  * provenance
+  * freshness
+
+Legacy price forecasting remains available through price_forecast() but is
+intentionally not executed by full_outlook() until refreshed and revalidated.
 
 DESIGN RULES
 ------------
@@ -385,7 +389,11 @@ class ForecastService:
                     "Refusing to forecast from an absent model source.") from ex
             raise
 
-    def _freshness(self, ident: SeriesIdentifier) -> Freshness:
+    def _freshness(
+        self,
+        ident: SeriesIdentifier,
+        source: Optional[str] = None,
+    ) -> Freshness:
         """Model training as-of vs latest available data, across ALL sources.
 
         Read-only metadata scan: nothing here feeds features. Sources are
@@ -396,6 +404,7 @@ class ForecastService:
         detected as the same series for staleness purposes -- without ever
         combining their observations.
         """
+        reference_source = source or self.model_source
         norm_market = _normalize_market_name(ident.market)
         con = duckdb.connect(self.db_path, read_only=True)
         try:
@@ -424,11 +433,15 @@ class ForecastService:
         per_source = (rows.groupby("source")["arrival_date"].max()
                       .reset_index(name="max_date"))
         model_rows = per_source[
-            per_source["source"].str.contains(self.model_source, case=False,
-                                              na=False)]
+            per_source["source"].str.contains(
+                reference_source,
+                case=False,
+                na=False,
+            )
+        ]
         if model_rows.empty:
             raise ValueError(
-                f"No observations from model source {self.model_source!r} "
+                f"No observations from model source {reference_source!r} "
                 f"for series {ident.label()}; the trained artifacts have no "
                 "matching historical series in the database.")
         model_as_of = pd.Timestamp(model_rows["max_date"].max())
@@ -442,7 +455,7 @@ class ForecastService:
         if not is_current:
             warnings.append(
                 f"Stale inference state: model series (source="
-                f"{self.model_source!r}) ends {model_as_of.date()} but "
+                f"{reference_source}) ends {model_as_of.date()} but "
                 f"latest available market data is {latest_date.date()} "
                 f"from {latest_source!r} ({staleness} days newer). The "
                 "forecast is NOT a current-conditions forecast; it reflects "
@@ -472,13 +485,57 @@ class ForecastService:
             max_staleness_days=self.max_staleness_days,
             warnings=warnings)
 
-    def _quality(self, ident: SeriesIdentifier,
-                 base: pd.DataFrame) -> DataQuality:
+    def _quality(
+        self,
+        ident: SeriesIdentifier,
+        base: pd.DataFrame,
+        source: Optional[str] = None,
+    ) -> DataQuality:
         con = duckdb.connect(self.db_path, read_only=True)
         try:
-            df = con.execute(_SERIES_QUALITY_SQL, [
-                ident.commodity, ident.state, ident.district,
-                ident.market]).df()
+            # Resolve the stored canonical market spelling for the requested
+            # (possibly differently-spelled) market, e.g. "Pune Pimpri" ->
+            # "Pune(Pimpri)". commodity/state/district stay exact; market is
+            # normalized so naming variants resolve to the same series.
+            src_cond = ("AND LOWER(source) = LOWER(?)"
+                        if source is not None else "")
+            src_args = ([source] if source is not None else [])
+            candidates = con.execute(f"""
+                SELECT DISTINCT market
+                FROM daily_mandi_prices
+                WHERE LOWER(commodity) = LOWER(?)
+                  AND LOWER(state) = LOWER(?)
+                  AND LOWER(district) = LOWER(?) {src_cond}
+            """, [ident.commodity, ident.state, ident.district] + src_args)\
+                .fetchall()
+            norm_market = _normalize_market_name(ident.market)
+            canonical_market = next(
+                (m for (m,) in candidates
+                 if _normalize_market_name(m) == norm_market),
+                ident.market)
+
+            params = [
+                ident.commodity,
+                ident.state,
+                ident.district,
+                canonical_market,
+            ]
+
+            quality_sql = _SERIES_QUALITY_SQL
+
+            if source is not None:
+                quality_sql = quality_sql.replace(
+                    """
+    GROUP BY commodity, state, district, market
+""",
+                    """
+    AND LOWER(source) = LOWER(?)
+    GROUP BY commodity, state, district, market
+""",
+                )
+                params.append(source)
+
+            df = con.execute(quality_sql, params).df()
         finally:
             con.close()
         if df.empty:
@@ -557,97 +614,201 @@ class ForecastService:
             data_quality=quality, provenance=prov,
             freshness=fresh, warnings=warnings)
 
-    def full_outlook(self, ident: SeriesIdentifier,
-                     horizons: Sequence[int] = (1, 3, 7),
-                     include_quality: bool = True) -> ForecastResponse:
-        """Price forecast + demand-pressure outlook + quality + provenance.
+    def full_outlook(
+        self,
+        ident: SeriesIdentifier,
+        horizons: Sequence[int] = (1, 3, 7),
+        include_quality: bool = True,
+    ) -> ForecastResponse:
+        """Serve the current pressure/market outlook.
 
-        The demand-pressure outlook uses AGMARKNET-direct data and the
-        validated log-DPI model; the API exposes ratio-DPI (exp of log-DPI).
-        Provenance/freshness is never hidden; if a pressure score cannot be
-        produced (no arrival data / no model), pressure fields are left None
-        and the price forecast is still served.
+        The current API intentionally excludes the legacy price forecast.
+        Price forecasting remains available through price_forecast() for
+        future reintroduction after that model is refreshed and validated.
+
+        The current outlook uses AGMARKNET-direct data for:
+        - Market Demand Pressure
+        - current-series freshness
+        - data quality
+
+        Pressure artifacts remain market-scoped and series-validated.
         """
-        resp = self.price_forecast(ident, horizons=horizons,
-                                   include_quality=include_quality)
+        horizons = sorted(set(int(x) for x in horizons))
+        h_max = max(horizons)
+
+        # Current API no longer executes the legacy price-forecast path.
+        # Keep price_forecast() intact for future use.
+        resp = ForecastResponse(
+            series=ident.key().as_dict(),
+            generated_at=pd.Timestamp.now("UTC").isoformat(),
+            price_forecasts=[],
+            demand_pressure=None,
+            data_quality=None,
+            provenance=[],
+            freshness=None,
+            warnings=[],
+        )
 
         unavailable_reason: Optional[str] = None
         latest_date: Optional[str] = None
         latest_val: Optional[float] = None
-        dpi_defined_days: int = 0
+        dpi_defined_days = 0
         predicted: Optional[float] = None
         pred_date: Optional[str] = None
         dpi_staleness_days: Optional[int] = None
-        dpi_is_current: bool = False
+        dpi_is_current = False
 
         try:
-            # AGMARKNET-direct causal log-DPI frame (pressure_data.py).
-            mbase = build_pressure_base(self.db_path, self.gap_cfg,
-                                        commodity=ident.commodity,
-                                        state=ident.state,
-                                        district=ident.district,
-                                        market=ident.market)
-            dpi_frame = build_demand_pressure(mbase, variant="log")
+            # AGMARKNET-direct is the current source of truth for pressure.
+            mbase = build_pressure_base(
+                self.db_path,
+                self.gap_cfg,
+                commodity=ident.commodity,
+                state=ident.state,
+                district=ident.district,
+                market=ident.market,
+            )
+
+            if include_quality:
+                resp.data_quality = self._quality(
+                    ident,
+                    mbase,
+                    source="agmarknet-direct",
+                )
+
+            # Freshness is based on the same AGMARKNET-direct source,
+            # not the deferred CEDA price-model source.
+            resp.freshness = self._freshness(
+                ident,
+                source="agmarknet-direct",
+            )
+
+            dpi_frame = build_demand_pressure(
+                mbase,
+                variant="log",
+            )
+
             dpi_series = dpi_frame["target"].dropna()
             dpi_defined_days = int(len(dpi_series))
+
             if len(dpi_series):
-                # The pressure frame target is log-DPI; convert to ratio-DPI
-                # for API exposure (the directly observed DPI).
-                latest_val = _math.exp(float(dpi_series.iloc[-1]))
-                defined = dpi_frame.loc[dpi_frame["target"].notna(), "date"]
-                latest_date = str(pd.Timestamp(defined.iloc[-1]).date())
-            h_max = max(int(x) for x in horizons)
-            if latest_date is not None:
-                latest_available = pd.Timestamp(
-                    resp.freshness.latest_available_market_data_date)
+                latest_val = _math.exp(
+                    float(dpi_series.iloc[-1])
+                )
+
+                defined_dates = dpi_frame.loc[
+                    dpi_frame["target"].notna(),
+                    "date",
+                ]
+
+                latest_date = str(
+                    pd.Timestamp(
+                        defined_dates.iloc[-1]
+                    ).date()
+                )
+
                 dpi_staleness_days = int(
-                    (latest_available - pd.Timestamp(latest_date)).days)
-                dpi_is_current = dpi_staleness_days <= self.max_staleness_days
-            # Only predict when DPI is actually definable (arrivals exist).
-            # LightGBM would still produce a number from NaN arrival
-            # features, but that score would be meaningless.
+                    (
+                        pd.Timestamp(
+                            resp.freshness.latest_available_market_data_date
+                        )
+                        - pd.Timestamp(latest_date)
+                    ).days
+                )
+
+                dpi_is_current = (
+                    dpi_staleness_days <= self.max_staleness_days
+                )
+
+            # Only forecast when a real DPI target exists.
             if latest_date is not None:
                 try:
-                    # Market-scoped artifact resolution (pressure_artifacts.py):
-                    # Pune(Pimpri) falls back to its legacy production artifact;
-                    # every other market resolves to its OWN scoped path and has
-                    # NO fallback. Series identity is still validated below via
-                    # _check_series, so wrong-market artifacts can never be
-                    # silently served.
-                    p_path = pressure_artifact_path(
-                        os.path.dirname(self.pressure_model_fmt) or "data",
-                        ident.market, h_max,
-                        legacy_fmt=self.pressure_model_fmt)
-                    artifact, inc_arr = self._load_artifact(
-                        p_path, h_max, "demand-pressure")
-                    self._check_series(artifact, ident)
-                    feats = add_features(dpi_frame, horizons=[h_max],
-                                         include_arrivals=inc_arr)
+                    # Market-scoped pressure artifact resolution.
+                    pressure_path = pressure_artifact_path(
+                        os.path.dirname(
+                            self.pressure_model_fmt
+                        ) or "data",
+                        ident.market,
+                        h_max,
+                        legacy_fmt=self.pressure_model_fmt,
+                    )
+
+                    artifact, include_arrivals = self._load_artifact(
+                        pressure_path,
+                        h_max,
+                        "demand-pressure",
+                    )
+
+                    # Defense in depth: artifact must belong to this exact series.
+                    self._check_series(
+                        artifact,
+                        ident,
+                    )
+
+                    feats = add_features(
+                        dpi_frame,
+                        horizons=[h_max],
+                        include_arrivals=include_arrivals,
+                    )
+
                     if len(feats):
-                        # Model outputs log-DPI; convert to ratio-DPI for API.
-                        log_pred = float(artifact.predict_matrix(
-                            feats.iloc[[-1]])[0])
-                        predicted = round(_math.exp(log_pred), 3)
+                        log_pred = float(
+                            artifact.predict_matrix(
+                                feats.iloc[[-1]]
+                            )[0]
+                        )
+
+                        predicted = round(
+                            _math.exp(log_pred),
+                            3,
+                        )
+
                         as_of = mbase["date"].iloc[-1]
-                        pred_date = str(pd.Timestamp(as_of).date()
-                                        + pd.Timedelta(days=h_max))
+
+                        pred_date = str(
+                            pd.Timestamp(as_of).date()
+                            + pd.Timedelta(days=h_max)
+                        )
+
+                        # Provenance now describes the pressure model actually
+                        # used by the current API.
+                        resp.provenance.append(
+                            self._provenance(
+                                ident,
+                                artifact,
+                                pressure_path,
+                            )
+                        )
+
                 except ModelNotAvailableError as ex:
-                    logger.warning("pressure outlook unavailable: %s", ex)
+                    logger.warning(
+                        "pressure outlook unavailable: %s",
+                        ex,
+                    )
                     unavailable_reason = str(ex)
+
             if predicted is None and dpi_defined_days == 0:
                 unavailable_reason = (
-                    "no arrival quantity in the merged series; pressure "
-                    "cannot be computed without real arrivals")
+                    "no arrival quantity on a definable day; "
+                    "pressure cannot be computed without real arrivals"
+                )
+
         except (ValueError, SeriesMismatchError) as ex:
-            logger.warning("pressure outlook unavailable: %s", ex)
+            logger.warning(
+                "pressure outlook unavailable: %s",
+                ex,
+            )
             unavailable_reason = str(ex)
 
         resp.demand_pressure = DemandPressureOutlook(
             as_of_date=latest_date,
-            latest_dpi=(round(latest_val, 3)
-                        if latest_val is not None else None),
+            latest_dpi=(
+                round(latest_val, 3)
+                if latest_val is not None
+                else None
+            ),
             interpretation=_interpret_dpi(latest_val),
-            horizon_days=max(int(x) for x in horizons),
+            horizon_days=h_max,
             predicted_dpi=predicted,
             predicted_target_date=pred_date,
             dpi_defined_days=dpi_defined_days,
@@ -656,14 +817,16 @@ class ForecastService:
             dpi_is_current=dpi_is_current,
             pressure_score=predicted,
             pressure_category=_pressure_category(predicted),
-            unavailable_reason=unavailable_reason)
+            unavailable_reason=unavailable_reason,
+        )
+
         if latest_date is not None and not dpi_is_current:
             resp.warnings.append(
                 f"DPI is stale: latest definable demand-pressure index is "
                 f"{latest_date}, {dpi_staleness_days} day(s) behind the "
-                "latest available market data. Arrivals are NOT fabricated "
-                "to fill the gap, so the pressure outlook reflects the last "
-                "day a real arrival quantity existed.")
+                "latest available market data."
+            )
+
         return resp
 
     def _provenance(self, ident: SeriesIdentifier, artifact: Any,

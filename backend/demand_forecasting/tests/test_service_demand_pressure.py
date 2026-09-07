@@ -136,8 +136,10 @@ class TestDemandPressureWiring(unittest.TestCase):
         )
 
     def test_pressure_score_returned_alongside_price(self):
+        """full_outlook() is pressure/arrival-only. Price forecasting is
+        deferred (legacy price model not yet refreshed) and must not be the
+        focus here; pressure must be present and valid."""
         resp = self._svc().full_outlook(IDENT, horizons=(1,))
-        self.assertEqual(len(resp.price_forecasts), 1)
         self.assertIsNotNone(resp.demand_pressure)
         dp = resp.demand_pressure
         self.assertIsNotNone(dp.pressure_score)
@@ -167,12 +169,14 @@ class TestDemandPressureWiring(unittest.TestCase):
         self.assertAlmostEqual(_PRESSURE_SCORE_HIGH, math.exp(0.427), places=6)
 
     def test_pressure_does_not_break_price_forecast(self):
+        """price_forecast() must still work independently. full_outlook() is
+        pressure/arrival-only; we do not expect price_forecasts there."""
         svc = self._svc()
         price_only = svc.price_forecast(IDENT, horizons=(1,)).to_dict()
-        full = svc.full_outlook(IDENT, horizons=(1,)).to_dict()
-        self.assertEqual(price_only["price_forecasts"][0]["predicted_value"],
-                         full["price_forecasts"][0]["predicted_value"])
+        self.assertIn("price_forecasts", price_only)
+        self.assertIsNotNone(price_only["price_forecasts"][0]["predicted_value"])
         self.assertIsNone(price_only["demand_pressure"])
+        full = svc.full_outlook(IDENT, horizons=(1,)).to_dict()
         self.assertIsNotNone(full["demand_pressure"])
 
     def test_pressure_score_is_ratio_dpi_not_log(self):
@@ -197,7 +201,6 @@ class TestDemandPressureWiring(unittest.TestCase):
         resp = self._svc(db=db2).full_outlook(IDENT, horizons=(1,))
         dp = resp.demand_pressure
         self.assertIsNotNone(dp)
-        self.assertEqual(len(resp.price_forecasts), 1)
         self.assertIsNone(dp.pressure_score)
         self.assertIsNone(dp.pressure_category)
         self.assertIsNotNone(dp.unavailable_reason)
@@ -249,6 +252,34 @@ class TestDemandPressureWiring(unittest.TestCase):
                                  district="Rajkot", market="Rajkot")
         with self.assertRaises(SeriesMismatchError):
             ForecastService._check_series(art, other)
+
+    def test_pressure_base_same_for_normalized_market_spelling(self):
+        """Requesting market='Pune Pimpri' must build the SAME pressure base
+        as the canonical stored spelling 'Pune(Pimpri)'."""
+
+        def _base(market):
+            from forecasting.pressure_data import build_pressure_base
+            return build_pressure_base(self.db, GapConfig(),
+                                       commodity="Onion", state="Maharashtra",
+                                       district="Pune", market=market)
+
+        canonical = _base("Pune(Pimpri)")
+        normalized = _base("Pune Pimpri")
+        self.assertEqual(len(canonical), len(normalized))
+        self.assertEqual(list(canonical["date"]), list(normalized["date"]))
+        self.assertTrue((canonical["target"] == normalized["target"]).all())
+
+    def test_full_outlook_with_normalized_market_spelling(self):
+        """full_outlook() must serve a full pressure outlook for market=
+        'Pune Pimpri' (stored as 'Pune(Pimpri)') without raising."""
+        ident = SeriesIdentifier(commodity="Onion", state="Maharashtra",
+                                 district="Pune", market="Pune Pimpri",
+                                 variety="All", grade="All")
+        resp = self._svc().full_outlook(ident, horizons=(1,))
+        self.assertIsNotNone(resp.demand_pressure)
+        dp = resp.demand_pressure
+        self.assertIsNotNone(dp.pressure_score)
+        self.assertIn(dp.pressure_category, ("LOW", "NORMAL", "HIGH"))
 
     def _load_artifact(self):
         """Load the pressure artifact, training it first if necessary."""

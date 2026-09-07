@@ -35,7 +35,7 @@ const STATUS_BY_CODE = {
 const PYTHON = process.env.PYTHON || 'python';
 const SCRIPT_DIR = path.resolve(__dirname, '..', 'demand_forecasting');
 const SCRIPT = path.join(SCRIPT_DIR, 'forecast_service_cli.py');
-const DEFAULT_TIMEOUT_MS = 120000;
+const DEFAULT_TIMEOUT_MS = 105000;
 
 /**
  * Invoke the Python forecast CLI and return the parsed JSON response.

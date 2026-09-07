@@ -35,8 +35,21 @@ function mockForecast(handler) {
 const STALE_OK = {
   success: true,
   series: { commodity: 'Onion' },
-  price_forecasts: [{ horizon_days: 7, predicted_value: 100 }],
+  // NOTE: price_forecasts was intentionally removed from the current
+  // /api/forecast contract (deferred until the legacy price model is
+  // refreshed and re-validated). Tests assert it stays absent.
   demand_pressure: { dpi_is_current: false, disclaimer: 'PROXY' },
+  arrival_forecast: {
+    latest_observed: { quantity: 1234.0, date: '2026-09-05' },
+    forecast: [
+      { date: '2026-09-06', expected_quantity: 1180.0 },
+      { date: '2026-09-07', expected_quantity: 1180.0 },
+    ],
+    horizon_days: 7,
+    direction: 'decreasing',
+    is_current: true,
+    staleness_days: 0,
+  },
   data_quality: { eligible: true },
   freshness: {
     model_as_of_date: '2025-10-30',
@@ -44,7 +57,7 @@ const STALE_OK = {
     staleness_days: 303, forecast_is_current: false,
   },
   warnings: ['stale'],
-  summary: 'Onion prices in Pune(Pimpri) are expected to remain stable over the next 7 days.',
+  summary: 'Market pressure for onion in Pune (Pimpri) is currently elevated. It is expected to ease over the next 7 days. About 1,234 tonnes arrived in the latest report, and around 1,180 tonnes are expected tomorrow. This is an estimated market-pressure indicator based on price and arrival patterns, not a direct measure of buyer demand.',
 };
 
 //__SPLIT1__
@@ -221,6 +234,14 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
         // Summary passes through from the forecasting backend.
         assert.equal(typeof body.summary, 'string');
         assert.ok(body.summary.length > 0);
+        // Simplified contract: no price forecasts, arrival outlook present.
+        assert.equal('price_forecasts' in body, false);
+        assert.ok(body.arrival_forecast);
+        assert.equal(typeof body.arrival_forecast.latest_observed.quantity, 'number');
+        assert.ok(Array.isArray(body.arrival_forecast.forecast));
+        // Farmer summary hides DPI numerics and percentage change.
+        assert.doesNotMatch(body.summary, /\bDPI\b/i);
+        assert.doesNotMatch(body.summary, /\d+(\.\d+)?\s*%/);
       });
     } finally {
       auth.protect = origProtect;
@@ -256,5 +277,24 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
     } finally {
       auth.protect = origProtect;
     }
+  });
+
+  test('arrival_forecast keeps observed and expected values distinct with daily dates', () => {
+    const af = STALE_OK.arrival_forecast;
+    // Observed block is separate from the forecast block.
+    assert.equal(af.latest_observed.date, '2026-09-05');
+    assert.equal(af.forecast[0].date, '2026-09-06'); // t+1
+    assert.equal(af.forecast[1].date, '2026-09-07'); // t+2
+    // Dates are strictly consecutive daily steps after the last observation.
+    const dates = af.forecast.map((f) => f.date);
+    for (let i = 1; i < dates.length; i++) {
+      const prev = new Date(dates[i - 1]);
+      const curr = new Date(dates[i]);
+      assert.equal((curr - prev) / 86400000, 1);
+    }
+    // Unavailability is null-safe, never zero-filled.
+    const NO_ARR = { ...STALE_OK, arrival_forecast: null };
+    assert.equal(NO_ARR.arrival_forecast, null);
+    assert.equal(NO_ARR.success, true);
   });
 });

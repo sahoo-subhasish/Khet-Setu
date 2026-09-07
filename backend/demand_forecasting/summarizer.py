@@ -3,12 +3,14 @@ from langchain_core.prompts import PromptTemplate
 from pathlib import Path
 from dotenv import load_dotenv
 import os
+import queue
+import threading
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT_DIR / ".env")
 
 
-def create_model():
+def create_model(request_timeout: float = 90.0):
     """
     Create and return the LLM used for farmer-friendly
     Market Demand Pressure explanations.
@@ -24,7 +26,8 @@ def create_model():
         model="deepseek-ai/DeepSeek-V4-Flash-0731",
         api_key=api_key,
         base_url="https://api.featherless.ai/v1",
-        max_retries=3,
+        max_retries=0,
+        request_timeout=request_timeout,
     )
 
 
@@ -55,17 +58,15 @@ information.
     "market": "Market being analyzed.",
     "forecast_horizon_days": "Number of days into the future covered by the forecast.",
 
-    "current_conditions.dpi": "The latest observed ratio-DPI.",
-    "current_conditions.interpretation": "A deterministic interpretation of the current DPI supplied by the forecasting system.",
+    "current_conditions.interpretation": "A deterministic, word-based description of the current market pressure supplied by the forecasting system.",
     "current_conditions.as_of_date": "Date of the latest observed pressure data.",
 
-    "forecast.predicted_dpi": "Forecasted ratio-DPI for the specified future horizon.",
-    "forecast.pressure_category": "Deterministic LOW, NORMAL, or HIGH category produced by the forecasting system.",
-    "forecast.target_date": "Date to which the predicted DPI applies.",
+    "forecast.pressure_category": "Deterministic LOW, NORMAL, or HIGH forecast category produced by the forecasting system.",
+    "forecast.target_date": "Date to which the pressure outlook applies.",
 
-    "change.direction": "Precomputed direction of movement from current DPI to predicted DPI.",
-    "change.absolute_change": "Precomputed numerical change from current DPI to predicted DPI.",
-    "change.percentage_change": "Precomputed percentage change from current DPI to predicted DPI.",
+    "arrivals.latest_observed": "Latest observed daily arrival quantity (tonnes) and its date. Observed, not predicted.",
+    "arrivals.expected_tomorrow": "Simple near-term expected arrival quantity (tonnes) for tomorrow. An expectation, not an observation.",
+    "arrivals.direction": "Whether recent arrivals are increasing, decreasing, or stable.",
 
     "data_freshness.latest_arrival_date": "Date of the latest arrival observation used by the pressure system.",
     "data_freshness.staleness_days": "Number of days since the latest pressure observation.",
@@ -76,10 +77,12 @@ information.
     "Treat current_conditions.interpretation as the authoritative description of current pressure.",
     "Treat forecast.pressure_category as the authoritative forecast category.",
     "Do not independently redefine LOW, NORMAL, or HIGH.",
-    "Use change.direction and the supplied values to describe whether pressure is rising, falling, or remaining relatively stable.",
+    "Use arrivals.direction only to describe the recent arrival trend in words.",
     "Describe the forecast as an expectation, not a certainty.",
+    "NEVER state, restate, or approximate any numerical pressure-index value: no DPI numbers, no scores, no percentage change, no absolute change.",
+    "Arrival QUANTITIES in tonnes may be stated; pressure-index values may not.",
     "Do not infer that both price and arrival quantity are above or below their recent levels unless those values are explicitly supplied.",
-    "Do not infer causes from DPI. Only describe what the supplied data shows."
+    "Do not infer causes from pressure or arrivals. Only describe what the supplied data shows."
 ],
 
 "safety_rules": [
@@ -99,10 +102,10 @@ information.
 
 "output_requirements": {{
     "format": "plain text",
-    "maximum_sentences": 6,
+    "maximum_sentences": 4,
     "style": "simple, medium, clear, farmer-friendly",
     "language": "Return the entire explanation in the application's requested language.",
-    "content": "Cover all decision-relevant information from the supplied data, including the current pressure, forecast category and direction, forecast period, data freshness, and the important limitation. Use numerical values only when they help the farmer understand the situation.",
+    "content": "Cover, in at most 4 plain sentences: current market pressure, expected pressure direction over the forecast period, the latest observed arrival quantity and the simple near-term expected arrival (preferably tomorrow), and a short limitation/freshness statement when needed. Never mention pressure-index numerical values or percentage changes; arrival quantities in tonnes are allowed.",
     "avoid": [
         "JSON",
         "bullet points",
@@ -121,61 +124,89 @@ Here is the data given below:
 """
 )
 
-def summarize_market_pressure(data, lang="english"):
+def summarize_market_pressure(data, lang="english", timeout_seconds=90.0):
     """
     Generate a farmer-friendly explanation of Market Demand Pressure.
 
-    The forecasting backend remains the source of truth for:
-    - current interpretation
-    - forecast category
-    - numerical values
-    - change direction
-    - freshness
+    The forecasting backend remains the source of truth. The LLM only turns
+    the supplied result into concise natural language.
 
-    The LLM only converts these results into natural language.
+    A hard wall-clock timeout is enforced around the synchronous LLM call.
+    The worker is a daemon thread so a stuck provider call cannot keep the
+    CLI process alive after the timeout. The HTTP client also receives the
+    same timeout and retries are disabled so the total latency remains
+    predictable.
     """
-    model = create_model()
+    if timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be greater than 0")
 
-    chain = promptTemplate | model
+    model = create_model(request_timeout=timeout_seconds)
+    result_queue = queue.Queue(maxsize=1)
 
-    response = chain.invoke({
-        "lang": lang,
-        "data": data,
-    })
+    def _invoke():
+        try:
+            chain = promptTemplate | model
+            response = chain.invoke({
+                "lang": lang,
+                "data": data,
+            })
+            result_queue.put(("ok", response.content))
+        except Exception as exc:
+            result_queue.put(("error", exc))
 
-    return response.content
+    worker = threading.Thread(
+        target=_invoke,
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout_seconds)
 
+    if worker.is_alive():
+        raise TimeoutError(
+            f"Summarizer timed out after {timeout_seconds}s"
+        )
+
+    kind, value = result_queue.get_nowait()
+
+    if kind == "error":
+        raise value
+
+    return value
 
 if __name__ == "__main__":
     data = {
-        "commodity": "Onion",
-        "market": "Pune(Pimpri)",
-        "forecast_horizon_days": 7,
+    "commodity": "Onion",
+    "market": "Pune(Pimpri)",
+    "forecast_horizon_days": 7,
 
-        "current_conditions": {
-            "dpi": 1.996,
-            "interpretation": "elevated",
-            "as_of_date": "2026-09-05",
-        },
+    "current_conditions": {
+        "interpretation": "elevated",
+        "as_of_date": "2026-09-05",
+    },
 
-        "forecast": {
-            "predicted_dpi": 1.269,
-            "pressure_category": "NORMAL",
-            "target_date": "2026-09-12",
-        },
+    "forecast": {
+        "pressure_category": "NORMAL",
+        "target_date": "2026-09-12",
+    },
 
-        "change": {
-            "direction": "decreasing",
-            "absolute_change": -0.727,
-            "percentage_change": -36.4,
+    "arrivals": {
+        "latest_observed": {
+            "quantity": 1.2,
+            "date": "2026-09-05",
         },
+        "expected_tomorrow": {
+            "expected_quantity": 4.0,
+            "date": "2026-09-06",
+        },
+        "direction": "stable",
+    },
 
-        "data_freshness": {
-            "latest_arrival_date": "2026-09-05",
-            "staleness_days": 0,
-            "is_current": True,
-        },
-    }
+    "data_freshness": {
+        "latest_arrival_date": "2026-09-05",
+        "staleness_days": 1,
+        "is_current": True,
+    },
+}
 
     try:
         result = summarize_market_pressure(

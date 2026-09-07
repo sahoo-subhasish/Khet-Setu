@@ -10,9 +10,13 @@ Protocol
     {"commodity":"Onion","state":"Maharashtra","district":"Pune",
      "market":"Pune Pimpri","horizons":[1,7]}
 * Response: a single JSON object on **stdout**:
-    {"success":true,"series":{...},"price_forecasts":[...],
-     "demand_pressure":{...},"data_quality":{...},
-     "freshness":{...},"warnings":[...]}
+    {"success":true,"series":{...},"demand_pressure":{...},
+     "arrival_forecast":{...}|null,"summary":str|null,
+     "data_quality":{...},"freshness":{...},"warnings":[...]}
+  NOTE: price_forecasts was intentionally REMOVED from the current API
+  contract (2026-09). Price forecasting is a FUTURE feature that will be
+  reintroduced only after the legacy price model is refreshed and
+  re-validated. The legacy price-model code remains in the repository.
 * Every DPI object carries the explicit proxy disclaimer (never a measured
   demand claim). Stale/current metadata is always preserved.
 * On failure we print {"success":false,"error":{"code":...,"message":...}}
@@ -24,9 +28,11 @@ Run:  python forecast_service_cli.py < request.json
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import sys
+from typing import Optional
 
 # Make the forecasting package importable regardless of the caller's CWD.
 _DIR = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +41,7 @@ if _DIR not in sys.path:
 
 from summarizer import summarize_market_pressure  # noqa: E402
 
+from forecasting.arrival_outlook import build_arrival_outlook  # noqa: E402
 from forecasting.dataset import GapConfig  # noqa: E402
 from forecasting.service import (  # noqa: E402
     DemandPressureOutlook,
@@ -55,6 +62,10 @@ PRESSURE_MODEL_FMT = os.path.join(
 INTERVAL_CALIBRATION_PATH = os.path.join(
     _DIR, "data", "price_interval_calibration.json")
 DEFAULT_HORIZONS = [1, 3, 7]
+# Hard ceiling on the farmer-summarizer LLM call. The summarizer enforces a
+# thread-based timeout; if it is exceeded, the forecast still returns with
+# summary=null (never blocks the /api/forecast request indefinitely).
+SUMMARIZER_TIMEOUT_SECONDS = 90.0
 
 
 def _respond(obj: dict, code: int = 0) -> int:
@@ -106,42 +117,44 @@ def _parse_request(raw: str) -> tuple:
 
 
 def _build_summary_input(dp: DemandPressureOutlook, data: dict,
-                         horizons: list) -> dict:
-    """Transform a DemandPressureOutlook into the flat structure the
-    farmer-facing summarizer prompt expects, including the precomputed
-    change direction between current and predicted DPI."""
-    latest = dp.latest_dpi
-    predicted = dp.predicted_dpi
+                         horizons: list, arrival_outlook: Optional[dict]) -> dict:
+    """Build the flat structure the farmer-facing summarizer prompt expects.
 
-    direction = "stable"
-    absolute_change = 0.0
-    percentage_change = 0.0
-    if latest is not None and predicted is not None and latest != 0:
-        absolute_change = predicted - latest
-        percentage_change = (absolute_change / latest) * 100
-        if absolute_change > 0:
-            direction = "increasing"
-        elif absolute_change < 0:
-            direction = "decreasing"
+    Deliberately contains NO numeric DPI/pressure values and no percentage
+    change: the summary must not expose index numbers. Arrival quantities
+    (observed and expected) MAY be included per the API contract.
+    """
+    tomorrow = None
+    latest_arrival = None
+    arrival_direction = None
+    if arrival_outlook:
+        latest_arrival = arrival_outlook.get("latest_observed")
+        fc = arrival_outlook.get("forecast") or []
+        if fc:
+            tomorrow = fc[0]
+        arrival_direction = arrival_outlook.get("direction")
+
+    # Strip the DPI parenthetical from the interpretation: the farmer
+    # summary must never mention DPI values, scores, or thresholds.
+    interpretation = re.sub(r"\s*\([^)]*DPI[^)]*\)", "",
+                            dp.interpretation or "", flags=re.IGNORECASE).strip()
 
     return {
         "commodity": data.get("commodity"),
         "market": data.get("market"),
         "forecast_horizon_days": max(horizons),
         "current_conditions": {
-            "dpi": latest,
-            "interpretation": dp.interpretation,
+            "interpretation": interpretation,
             "as_of_date": dp.as_of_date,
         },
         "forecast": {
-            "predicted_dpi": predicted,
             "pressure_category": dp.pressure_category,
             "target_date": dp.predicted_target_date,
         },
-        "change": {
-            "direction": direction,
-            "absolute_change": round(absolute_change, 3),
-            "percentage_change": round(percentage_change, 1),
+        "arrivals": {
+            "latest_observed": latest_arrival,
+            "expected_tomorrow": tomorrow,
+            "direction": arrival_direction,
         },
         "data_freshness": {
             "latest_arrival_date": dp.latest_arrival_date,
@@ -151,7 +164,8 @@ def _build_summary_input(dp: DemandPressureOutlook, data: dict,
     }
 
 
-def _attach_summary(payload: dict, data: dict, horizons: list) -> None:
+def _attach_summary(payload: dict, data: dict, horizons: list,
+                    arrival_outlook: Optional[dict]) -> None:
     """Attach a farmer-friendly summary string to the payload in place.
 
     The forecasting backend remains the source of truth for all numerical
@@ -168,12 +182,16 @@ def _attach_summary(payload: dict, data: dict, horizons: list) -> None:
         k: v for k, v in dp_dict.items()
         if k in DemandPressureOutlook.__dataclass_fields__
     })
-    summary_input = _build_summary_input(dp, data, horizons)
+    summary_input = _build_summary_input(dp, data, horizons, arrival_outlook)
 
     lang = data.get("lang") or data.get("language") or "english"
 
     try:
-        summary = summarize_market_pressure(summary_input, lang=lang)
+        summary = summarize_market_pressure(
+            summary_input,
+            lang=lang,
+            timeout_seconds=SUMMARIZER_TIMEOUT_SECONDS,
+        )
     except Exception as exc:  # noqa: BLE001 - never fail the forecast on summary
         logger.warning("summarizer failed: %s", exc)
         payload["summary"] = None
@@ -218,9 +236,32 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - unexpected service error
         return _failure("SERVICE_ERROR", f"Unexpected forecasting error: {exc}")
 
+    # Price forecasting is intentionally removed from the current API
+    # contract (deferred until the legacy price model is refreshed and
+    # re-validated). Drop the legacy block here rather than deleting the
+    # underlying price-model code, which may be reused later.
+    payload.pop("price_forecasts", None)
+
+    # Daily expected-arrival outlook (deterministic level+trend+optional
+    # weekday heuristic; rigorous accuracy validation deferred).
+    # None => unavailable, never zero.
+    try:
+        arrival_outlook = build_arrival_outlook(
+            DB_PATH,
+            commodity=ident.commodity,
+            state=ident.state,
+            district=ident.district,
+            market=ident.market,
+            horizon_days=max(horizons),
+        )
+    except Exception as exc:  # noqa: BLE001 - never fail forecast on arrivals
+        logger.warning("arrival outlook failed: %s", exc)
+        arrival_outlook = None
+    payload["arrival_forecast"] = arrival_outlook
+
     # Attach farmer-friendly summary AFTER the forecast succeeds.
     # A summarizer failure never fails the forecast endpoint.
-    _attach_summary(payload, data, horizons)
+    _attach_summary(payload, data, horizons, arrival_outlook)
 
     payload["success"] = True
     return _respond(payload)
