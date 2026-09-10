@@ -231,12 +231,14 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
             )
           );
 
-          const isCoreRole = userRole === 'farmer' || userRole === 'fpo' || userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer';
+          const isCoreRole = userRole === 'farmer' || userRole === 'fpo' || userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer' || userRole === 'hub';
 
           if (hasProfileBuilt && isCoreRole) {
             targetRedirect = (userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer')
               ? '/dealer/products'
-              : '/farmer/profile';
+              : userRole === 'hub'
+                ? '/hub/inventory'
+                : '/farmer/profile';
             try {
               localStorage.setItem('khetsetu_user_profile', JSON.stringify({
                 phone: phoneNumber,
