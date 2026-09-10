@@ -12,6 +12,9 @@ import DealerProducts from './pages/Dealer/DealerProducts';
 import DealerProductDetail from './pages/Dealer/DealerProductDetail';
 import DealerCheckout from './pages/Dealer/DealerCheckout';
 import DealerOrders from './pages/Dealer/DealerOrders';
+import HubLayout from './pages/Hub/HubLayout';
+import HubInventory from './pages/Hub/HubInventory';
+import HubOrders from './pages/Hub/HubOrders';
 
 function App() {
   // Callback when profile is completed and submitted
@@ -63,11 +66,16 @@ function App() {
           <Route path="/buyer" element={<Navigate to="/dealer/products" replace />} />
           <Route path="/buyer/*" element={<Navigate to="/dealer/products" replace />} />
 
-          {/* All other accounts (transporter, hub manager, delivery agents, etc.) lead directly to Profile Building Page */}
+          {/* Hub Manager Dashboard Routes (2 Options: Hub Inventory & Orders) */}
+          <Route path="/hub" element={<HubLayout />}>
+            <Route index element={<Navigate to="/hub/inventory" replace />} />
+            <Route path="inventory" element={<HubInventory />} />
+            <Route path="orders" element={<HubOrders />} />
+          </Route>
+
+          {/* All other accounts (transporter, delivery agents, etc.) lead directly to Profile Building Page */}
           <Route path="/transporter" element={<Navigate to="/profile-completion" replace />} />
           <Route path="/transporter/*" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/hub" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/hub/*" element={<Navigate to="/profile-completion" replace />} />
           <Route path="/delivery" element={<Navigate to="/profile-completion" replace />} />
           <Route path="/delivery/*" element={<Navigate to="/profile-completion" replace />} />
 
