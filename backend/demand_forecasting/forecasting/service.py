@@ -240,24 +240,46 @@ class ForecastResponse:
     series: Dict[str, str]
     generated_at: str
     price_forecasts: List[ForecastPoint]
+    price_history: List[Dict[str, Any]]
     demand_pressure: Optional[DemandPressureOutlook]
     data_quality: Optional[DataQuality]
     provenance: List[Provenance]
     freshness: Optional[Freshness] = None
     warnings: List[str] = field(default_factory=list)
+    price_forecasts_daily: List[ForecastPoint] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "series": self.series,
             "generated_at": self.generated_at,
-            "price_forecasts": [p.to_dict() for p in self.price_forecasts],
-            "demand_pressure": (self.demand_pressure.to_dict()
-                                if self.demand_pressure else None),
-            "data_quality": (self.data_quality.to_dict()
-                             if self.data_quality else None),
-            "provenance": [p.to_dict() for p in self.provenance],
-            "freshness": (self.freshness.to_dict()
-                          if self.freshness else None),
+            "price_forecasts": [
+                p.to_dict()
+                for p in self.price_forecasts
+            ],
+            "price_history": list(self.price_history),
+            "price_forecasts_daily": [
+                p.to_dict()
+                for p in self.price_forecasts_daily
+            ],
+            "demand_pressure": (
+                self.demand_pressure.to_dict()
+                if self.demand_pressure
+                else None
+            ),
+            "data_quality": (
+                self.data_quality.to_dict()
+                if self.data_quality
+                else None
+            ),
+            "provenance": [
+                p.to_dict()
+                for p in self.provenance
+            ],
+            "freshness": (
+                self.freshness.to_dict()
+                if self.freshness
+                else None
+            ),
             "warnings": list(self.warnings),
         }
 
@@ -522,26 +544,62 @@ class ForecastService:
 
 
     # ------------------------------------------------------------ public API
-    def _price_points(self, ident, base, horizons):
-        observed = base.loc[
-            (base["value_status"] == "observed")
-            & base["modal_price"].notna()
-        ]["modal_price"]
-
-        predicted = forecast_moving_average(
-            observed,
-            window=3,
+    def _price_points(self, ident, base, horizons, include_intermediate=False):
+        requested_horizons = sorted(
+            set(int(x) for x in horizons)
         )
 
-        as_of = base["date"].iloc[-1]
-        as_of_str = str(pd.Timestamp(as_of).date())
+        if not requested_horizons:
+            raise ValueError(
+                "at least one price forecast horizon is required"
+            )
+
+        max_horizon = max(requested_horizons)
+
+        observed_frame = base.loc[
+            (base["value_status"] == "observed")
+            & base["modal_price"].notna(),
+            ["date", "modal_price"],
+        ]
+
+        observed = (
+            observed_frame["modal_price"]
+            .astype(float)
+            .tolist()
+        )
+
+        if len(observed) < 3:
+            raise ValueError(
+                "At least 3 observed modal-price values are required "
+                "for deterministic MA3 forecasting."
+            )
+
+        price_history = [
+            {
+                "date": str(pd.Timestamp(row["date"]).date()),
+                "price": round(float(row["modal_price"]), 2),
+            }
+            for _, row in observed_frame.tail(4).iterrows()
+        ]
+
+        as_of = pd.Timestamp(base["date"].iloc[-1])
+        as_of_str = str(as_of.date())
 
         points = []
         prov = []
 
-        for h in sorted(set(int(x) for x in horizons)):
+        rolling_values = list(observed)
+
+        for h in range(1, max_horizon + 1):
+            predicted = round(
+                sum(rolling_values[-3:]) / 3.0,
+                2,
+            )
+
+            rolling_values.append(predicted)
+
             target_date = (
-                pd.Timestamp(as_of) + pd.Timedelta(days=h)
+                as_of + pd.Timedelta(days=h)
             ).date()
 
             points.append(
@@ -565,17 +623,60 @@ class ForecastService:
                 Provenance(
                     series_label=ident.label(),
                     model_path="deterministic:MA3",
+                    artifact_series_label=ident.label(),
                     horizon_days=h,
                     model_params={
                         "method": "trailing_moving_average",
                         "window_days": 3,
-                        "input": "observed_modal_price_history",
+                        "recursive": True,
+                        "arrival_features": False,
                     },
+                    seed=42,
+                    train_time_sec=0.0,
+                    split_sizes={
+                        "train": 0,
+                        "validation": 0,
+                        "test": 0,
+                    },
+                    imputation={
+                        "price_imputed": 0,
+                        "arrival_imputed": 0,
+                    },
+                    feature_names=[
+                        "modal_price_observed_history"
+                    ],
+                    top_feature_importance={},
+                    include_arrivals_features=False,
                 )
             )
-            
 
-        return points, prov
+        if include_intermediate:
+            selected_points = points
+            selected_prov = prov
+        else:
+            requested = set(requested_horizons)
+
+            selected_indices = [
+                index
+                for index, point in enumerate(points)
+                if point.horizon_days in requested
+            ]
+
+            selected_points = [
+                points[index]
+                for index in selected_indices
+            ]
+
+            selected_prov = [
+                prov[index]
+                for index in selected_indices
+            ]
+
+        return (
+            selected_points,
+            selected_prov,
+            price_history,
+        )
 
     def price_forecast(self, ident: SeriesIdentifier,
                        horizons: Sequence[int] = (1, 3, 7),
@@ -585,19 +686,28 @@ class ForecastService:
         quality = self._quality(ident, base) if include_quality else None
         fresh = self._freshness(ident)
         warnings = list(fresh.warnings)
-        points, prov = self._price_points(ident, base, horizons)
+        points, prov, price_history = self._price_points(
+            ident, base, horizons
+        )
         return ForecastResponse(
             series=ident.key().as_dict(),
             generated_at=pd.Timestamp.now("UTC").isoformat(),
-            price_forecasts=points, demand_pressure=None,
-            data_quality=quality, provenance=prov,
-            freshness=fresh, warnings=warnings)
+            price_forecasts=points,
+            price_history=price_history,
+            price_forecasts_daily=[],
+            demand_pressure=None,
+            data_quality=quality,
+            provenance=prov,
+            freshness=fresh,
+            warnings=warnings,
+        )
 
     def full_outlook(
         self,
         ident: SeriesIdentifier,
         horizons: Sequence[int] = (1, 3, 7),
         include_quality: bool = True,
+        include_intermediate=True
     ) -> ForecastResponse:
         """Serve the full market outlook: price + pressure + freshness.
 
@@ -617,6 +727,8 @@ class ForecastService:
             series=ident.key().as_dict(),
             generated_at=pd.Timestamp.now("UTC").isoformat(),
             price_forecasts=[],
+            price_history=[],
+            price_forecasts_daily=[],
             demand_pressure=None,
             data_quality=None,
             provenance=[],
@@ -627,10 +739,22 @@ class ForecastService:
         # Deterministic AGMARKNET-direct modal-price forecasts.
         try:
             pbase = self._dataset(ident)
-            price_points, price_prov = self._price_points(
-                ident, pbase, horizons)
-            resp.price_forecasts = price_points
-            resp.provenance.extend(price_prov)
+            daily_points, daily_prov, price_history = self._price_points(
+                ident,
+                pbase,
+                horizons,
+                include_intermediate=include_intermediate,
+            )
+
+            requested = set(horizons)
+            resp.price_forecasts = [
+                point
+                for point in daily_points
+                if point.horizon_days in requested
+            ]
+            resp.price_forecasts_daily = daily_points
+            resp.price_history = price_history
+            resp.provenance.extend(daily_prov)
         except ValueError as ex:
             logger.warning("price forecasts unavailable for %s: %s",
                            ident.label(), ex)

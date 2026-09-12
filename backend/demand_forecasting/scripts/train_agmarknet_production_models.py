@@ -158,6 +158,24 @@ def parse_args():
         default="Pune(Pimpri)",
     )
 
+    parser.add_argument(
+        "--start-date",
+        default=None,
+        help=(
+            "Optional training-history start date "
+            "(YYYY-MM-DD)."
+        ),
+    )
+
+    parser.add_argument(
+        "--end-date",
+        default=None,
+        help=(
+            "Optional training-history end date "
+            "(YYYY-MM-DD)."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -219,10 +237,12 @@ def build_pressure_features(
     state: str,
     district: str,
     market: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ):
     """
     Build the exact pressure feature matrix for the selected AGMARKNET-direct
-    series.
+    series and optional training date window.
 
     Source integrity is checked directly against DuckDB because
     build_pressure_base() returns the analytical pressure frame rather than
@@ -239,12 +259,20 @@ def build_pressure_features(
         state=state,
         district=district,
         market=market,
+        start_date=start_date,
+        end_date=end_date,
     )
 
     if base is None or base.empty:
         raise ValueError(
             "No AGMARKNET-direct pressure data exists for "
-            f"{commodity} / {state} / {district} / {market}."
+            f"{commodity} / {state} / {district} / {market}"
+            + (
+                f" in range {start_date}..{end_date}"
+                if start_date or end_date
+                else ""
+            )
+            + "."
         )
 
     print(
@@ -273,7 +301,6 @@ def build_pressure_features(
         )
 
     return base, dpi_frame, feats
-
 
 # ---------------------------------------------------------------------------
 # One horizon
@@ -540,6 +567,8 @@ def train_pressure_models(
     state: str,
     district: str,
     market: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> Dict[str, Any]:
     print(
         "\n" + "=" * 72
@@ -560,12 +589,21 @@ def train_pressure_models(
         "Source: AGMARKNET-direct"
     )
 
+    if start_date or end_date:
+        print(
+            "Training range: "
+            f"{start_date or 'beginning'} -> "
+            f"{end_date or 'latest'}"
+        )
+
     _, _, feats = build_pressure_features(
         db_path=db_path,
         commodity=commodity,
         state=state,
         district=district,
         market=market,
+        start_date=start_date,
+        end_date=end_date,
     )
 
     series_label = (
@@ -609,6 +647,10 @@ def train_pressure_models(
             "variety": "All",
             "grade": "All",
         },
+        "training_range": {
+            "start_date": start_date,
+            "end_date": end_date,
+        },
         "pressure_models": outputs,
     }
 
@@ -646,6 +688,8 @@ def main():
         state=args.state,
         district=args.district,
         market=args.market,
+        start_date=args.start_date,
+        end_date=args.end_date,
     )
 
     os.makedirs(

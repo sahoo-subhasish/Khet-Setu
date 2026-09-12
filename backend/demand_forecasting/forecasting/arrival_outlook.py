@@ -255,6 +255,14 @@ def build_arrival_outlook(
             "expected_quantity": round(expected, 1),
         })
 
+    historical = [
+        {
+            "date": _as_date(row[0]).strftime("%Y-%m-%d"),
+            "quantity": round(float(row[1]), 1),
+        }
+        for row in rows[-4:]
+    ]
+
     first_expected = forecast[0]["expected_quantity"]
     last_expected = forecast[-1]["expected_quantity"]
 
@@ -270,6 +278,7 @@ def build_arrival_outlook(
             "quantity": round(recent_values[-1], 1),
             "date": last_date.strftime("%Y-%m-%d"),
         },
+        "historical": historical,
         "forecast": forecast,
         "horizon_days": horizon_days,
         "direction": _direction(

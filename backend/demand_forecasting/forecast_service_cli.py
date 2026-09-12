@@ -63,7 +63,7 @@ DEFAULT_HORIZONS = [1, 3, 7]
 # Hard ceiling on the farmer-summarizer LLM call. The summarizer enforces a
 # thread-based timeout; if it is exceeded, the forecast still returns with
 # summary=null (never blocks the /api/forecast request indefinitely).
-SUMMARIZER_TIMEOUT_SECONDS = 90.0
+SUMMARIZER_TIMEOUT_SECONDS = 2.5
 
 
 def _respond(obj: dict, code: int = 0) -> int:
@@ -157,27 +157,80 @@ def _build_summary_input(dp: DemandPressureOutlook, data: dict,
     }
 
 
-def _attach_summary(payload: dict, data: dict, horizons: list,
-                    arrival_outlook: Optional[dict]) -> None:
-    """Attach a farmer-friendly summary string to the payload in place.
+def _fallback_summary(payload: dict, data: dict, horizons: list,
+                     arrival_outlook: Optional[dict]) -> str:
+    """Deterministic farmer-facing summary used when the optional AI summary
+    is unavailable. It contains no explanation of the AI failure and uses
+    only values already present in the forecast payload."""
+    dp = payload.get("demand_pressure") or {}
+    current = dp.get("current_pressure_category")
+    future = dp.get("pressure_category")
+    direction = (arrival_outlook or {}).get("direction")
 
-    The forecasting backend remains the source of truth for all numerical
-    values. The summarizer only converts them to natural language. If the
-    summarizer fails for any reason (missing key, network error, etc.) we
-    set summary to None so the forecast still returns successfully.
+    current_text = {
+        "HIGH": "Current market pressure is high.",
+        "LOW": "Current market pressure is low.",
+        "NORMAL": "Current market pressure is normal.",
+    }.get(current, "Current market pressure is unavailable.")
+
+    future_text = {
+        "HIGH": "The pressure forecast indicates higher pressure ahead.",
+        "LOW": "The pressure forecast indicates lower pressure ahead.",
+        "NORMAL": "The pressure forecast indicates pressure staying around normal levels.",
+    }.get(future, "The pressure forecast is unavailable.")
+
+    arrival_text = {
+        "increasing": "Market arrivals are expected to increase.",
+        "decreasing": "Market arrivals are expected to decrease.",
+        "stable": "Market arrivals are expected to remain broadly stable.",
+    }.get(direction, "The arrival outlook is unavailable.")
+
+    target_date = dp.get("predicted_target_date")
+    if target_date:
+        future_text = future_text.rstrip(".") + f" for {target_date}."
+
+    return f"{current_text} {future_text} {arrival_text}"
+
+
+def _attach_summary(
+    payload: dict,
+    data: dict,
+    horizons: list,
+    arrival_outlook: Optional[dict],
+) -> None:
+    """Attach the optional AI-generated farmer-facing summary.
+
+    The summary is an enhancement, not a dependency of the forecast.
+    If the summarizer fails or times out, summary remains None so the
+    frontend can provide its deterministic fallback without exposing
+    the reason for the AI failure.
     """
     dp_dict = payload.get("demand_pressure")
+
     if not dp_dict:
         payload["summary"] = None
         return
 
-    dp = DemandPressureOutlook(**{
-        k: v for k, v in dp_dict.items()
-        if k in DemandPressureOutlook.__dataclass_fields__
-    })
-    summary_input = _build_summary_input(dp, data, horizons, arrival_outlook)
+    dp = DemandPressureOutlook(
+        **{
+            k: v
+            for k, v in dp_dict.items()
+            if k in DemandPressureOutlook.__dataclass_fields__
+        }
+    )
 
-    lang = data.get("lang") or data.get("language") or "english"
+    summary_input = _build_summary_input(
+        dp,
+        data,
+        horizons,
+        arrival_outlook,
+    )
+
+    lang = (
+        data.get("lang")
+        or data.get("language")
+        or "english"
+    )
 
     try:
         summary = summarize_market_pressure(
@@ -185,12 +238,22 @@ def _attach_summary(payload: dict, data: dict, horizons: list,
             lang=lang,
             timeout_seconds=SUMMARIZER_TIMEOUT_SECONDS,
         )
-    except Exception as exc:  # noqa: BLE001 - never fail the forecast on summary
-        logger.warning("summarizer failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "summarizer failed: %s",
+            exc,
+        )
         payload["summary"] = None
         return
 
-    payload["summary"] = summary
+    if (
+        not isinstance(summary, str)
+        or not summary.strip()
+    ):
+        payload["summary"] = None
+        return
+
+    payload["summary"] = summary.strip()
 
 
 def main() -> int:

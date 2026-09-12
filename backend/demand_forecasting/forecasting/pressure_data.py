@@ -72,13 +72,21 @@ def build_pressure_base(
     state: str = "Maharashtra",
     district: str = "Pune",
     market: str = "Pune(Pimpri)",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> pd.DataFrame:
-    """Build pressure base from AGMARKNET-direct data."""
-    
+    """Build pressure base from AGMARKNET-direct data.
+
+    Optional start_date/end_date restrict the source history before
+    gap handling and pressure construction. Runtime inference normally
+    leaves them unset so the service can use the full current history.
+    """
+
     resolved_market = _resolve_agmarknet_market(
-    db_path or "data/mandi_data.duckdb",
-    market,
-)
+        db_path or "data/mandi_data.duckdb",
+        market,
+    )
+
     cfg = SeriesConfig(
         key=SeriesKey(
             commodity=commodity,
@@ -88,6 +96,8 @@ def build_pressure_base(
             variety="All",
             grade="All",
         ),
+        start_date=start_date,
+        end_date=end_date,
         target="modal_price",
         horizons=[1, 3, 7],
         source="agmarknet-direct",
