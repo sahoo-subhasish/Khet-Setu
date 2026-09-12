@@ -69,11 +69,23 @@ const orderItemSchema = new mongoose.Schema({
       'placed',
       'accepted_by_seller',   // ✅ Farmer confirmed stock
       'declined_by_seller',   // ❌ Farmer declined
+      'dispatched_by_farmer', // 🚚 Farmer dispatched produce
+      'collecting_at_farm',
+      'origin_hub_received',
       'received_at_origin_hub',
       'quality_approved',
+      'dest_qc_approved',
+      'quality_rejected',
       'in_transit_to_dest_hub',
+      'in_transit',
       'received_at_dest_hub',
+      'consolidating_at_dest_hub',
+      'out_for_delivery',
       'delivered_to_buyer',
+      'delivered',
+      'completed',
+      'cancelled',
+      'disputed',
     ],
     default: 'placed',
   },
@@ -94,6 +106,12 @@ const orderItemSchema = new mongoose.Schema({
   },
   sellerPayoutTxnId: { type: String },
   sellerPayoutAt: { type: Date },
+
+  // Per-Seller / Per-Item Pickup Security Pass OTP
+  pickupOtp: { type: String },
+
+  // Idempotency Flag to prevent duplicate stock restoration
+  isStockRestored: { type: Boolean, default: false },
 });
 
 
@@ -143,6 +161,22 @@ const orderSchema = new mongoose.Schema(
       type: Boolean,
       default: false, // true if totalHubsInvolved > 1
     },
+    consolidationStatus: {
+      type: String,
+      enum: [
+        'awaiting_origin_pickups',
+        'in_inter_hub_transit',
+        'consolidated_at_last_mile',
+        'out_for_final_delivery'
+      ],
+      default: 'awaiting_origin_pickups',
+    },
+    lastMileDeliveryAgent: {
+      agentName: { type: String },
+      agentPhone: { type: String },
+      vehicleNumber: { type: String },
+      assignedAt: { type: Date }
+    },
 
     // MULTI-CROP LISTINGS ARRAY
     items: {
@@ -180,7 +214,9 @@ const orderSchema = new mongoose.Schema(
         'pending',
         'escrowed_at_dest_hub',
         'disbursed_to_all',
+        'farmer_payout_released',
         'partially_refunded',
+        'refund_pending',
         'refunded',
         'released',
         'failed',
@@ -194,6 +230,8 @@ const orderSchema = new mongoose.Schema(
     },
     transactionId: { type: String },
     paidAt: { type: Date },
+    farmerPayoutReleasedAt: { type: Date },
+    escrowReleasedAt: { type: Date },
 
     // TWO-PHASE COMMITMENT ORDER LIFECYCLE STATUS
     orderStatus: {
@@ -202,8 +240,13 @@ const orderSchema = new mongoose.Schema(
         'placed',
         'seller_accepted',              // ✅ Farmer confirmed stock
         'partially_accepted',           // ⏳ Partial seller acceptance
+        'dispatched_by_farmer',         // 🚚 Farmer dispatched produce
         'origin_hub_received',
+        'received_at_origin_hub',
+        'received_at_dest_hub',
         'quality_approved',
+        'dest_qc_approved',
+        'quality_rejected',
         'in_transit',
         'pending_seller_confirmations', // ⏳ Phase 1: Waiting for farmers to accept/decline
         'order_confirmed',              // ✅ Phase 2: All items confirmed, logistics & financials locked
@@ -242,7 +285,14 @@ const orderSchema = new mongoose.Schema(
 
     // LOGISTICS, ADDRESS & EXACT DATE-TIME WINDOW
     deliveryLocation: addressSchema,
-    deliveryOtp: { type: String }, // 4-digit code given to final driver
+    
+    // 🔑 MULTI-LEG HANDOVER SECURITY OTPS
+    farmPickupOtp: { type: String },         // 1. Farmer -> First-Mile Driver
+    originHubDropOtp: { type: String },      // 2. First-Mile Driver -> Origin Hub Manager
+    interHubPickupOtp: { type: String },     // 3. Origin Hub Manager -> Inter-Hub Transporter
+    destHubDropOtp: { type: String },        // 4. Inter-Hub Transporter -> Dest Hub Manager
+    lastMilePickupOtp: { type: String },     // 5. Dest Hub Manager -> Last-Mile Driver
+    deliveryOtp: { type: String },           // 6. Buyer -> Last-Mile Driver (Final Delivery)
 
     // ⏰ Estimated Delivery Date AND Time
     estimatedDeliveryTime: { type: Date, required: true }, // Exact ISO Date + Time
@@ -262,7 +312,19 @@ const orderSchema = new mongoose.Schema(
 // PRE-SAVE HOOK: Auto-calculate Confirmed Hub Sets, Counts & Financial Totals
 // ==================================================================
 orderSchema.pre('save', function (next) {
+  const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+  if (!this.farmPickupOtp) this.farmPickupOtp = generateOtp();
+  if (!this.originHubDropOtp) this.originHubDropOtp = generateOtp();
+  if (!this.interHubPickupOtp) this.interHubPickupOtp = generateOtp();
+  if (!this.destHubDropOtp) this.destHubDropOtp = generateOtp();
+  if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateOtp();
+  if (!this.deliveryOtp) this.deliveryOtp = generateOtp();
+
   if (this.items && this.items.length > 0) {
+    this.items.forEach((item) => {
+      if (!item.pickupOtp) item.pickupOtp = generateOtp();
+    });
+
     let farmersSum = 0;
     let hubFeeSum = 0;
     let logisticsFeeSum = 0;
@@ -312,7 +374,6 @@ orderSchema.pre('save', function (next) {
 // ==================================================================
 // INDEXES FOR FAST QUERYING
 // ==================================================================
-orderSchema.index({ orderId: 1 }, { unique: true });
 orderSchema.index({ buyerId: 1, createdAt: -1 });
 orderSchema.index({ destinationHubId: 1, orderStatus: 1 });
 orderSchema.index({ involvedHubIds: 1, orderStatus: 1 });

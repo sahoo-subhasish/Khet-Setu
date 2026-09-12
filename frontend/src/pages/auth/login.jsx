@@ -193,101 +193,58 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         }
       }
 
-      // Query /api/profile/me to verify if user has already completed their profile
-      let targetRedirect = '/profile-completion';
+      // Determine user role directly from verify-otp payload
+      const userRole = data.role || data.user?.role || 'farmer';
+      const feRole =
+        userRole === 'industrial_buyer' || userRole === 'individual_buyer'
+          ? 'dealer'
+          : userRole === 'delivery_agent'
+            ? 'transporter'
+            : userRole === 'hub'
+              ? 'hub'
+              : userRole;
+
+      const isCoreRole = userRole === 'farmer' || userRole === 'fpo' || userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer' || userRole === 'hub';
+
+      let targetRedirect = isCoreRole
+        ? (userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer')
+          ? '/dealer/products'
+          : userRole === 'hub'
+            ? '/hub/inventory'
+            : '/farmer/profile'
+        : '/profile-completion';
+
+      // Always populate local storage profile session for seamless UI fallback
       try {
-        const profileRes = await apiFetch('/api/profile/me');
-        if (profileRes.ok) {
-          const profileJson = await profileRes.json();
-          const roleProfile = profileJson.roleProfile;
-          const userRole = profileJson.user?.role || 'farmer';
+        localStorage.setItem('khetsetu_user_profile', JSON.stringify({
+          phone: phoneNumber,
+          frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
+          role: userRole,
+          profileCompleted: true,
+          profileData: { fullName: data.name || (feRole === 'farmer' ? 'Kisan Mitra' : 'User') },
+        }));
+      } catch (storageErr) {
+        console.warn('Storage warning:', storageErr);
+      }
 
-          const feRole =
-            userRole === 'industrial_buyer' || userRole === 'individual_buyer'
-              ? 'dealer'
-              : userRole === 'delivery_agent'
-                ? 'transporter'
-                : userRole === 'hub'
-                  ? 'hub'
-                  : userRole;
-
-          const rawUserName = profileJson.user?.name || '';
-          const hasCustomName = Boolean(rawUserName && !/^User\s*\d*$/i.test(rawUserName) && rawUserName !== 'KhetSetu User');
-
-          const hasProfileBuilt = Boolean(
-            roleProfile && (
-              roleProfile._id ||
-              hasCustomName ||
-              roleProfile.fullName ||
-              roleProfile.farmName ||
-              roleProfile.fpoName ||
-              roleProfile.companyName ||
-              roleProfile.hubName ||
-              roleProfile.drivingLicenseNumber ||
-              roleProfile.address?.addressLine ||
-              roleProfile.address?.village ||
-              roleProfile.address?.district ||
-              roleProfile.address?.state
-            )
-          );
-
-          const isCoreRole = userRole === 'farmer' || userRole === 'fpo' || userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer' || userRole === 'hub';
-
-          if (hasProfileBuilt && isCoreRole) {
-            targetRedirect = (userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer')
-              ? '/dealer/products'
-              : userRole === 'hub'
-                ? '/hub/inventory'
-                : '/farmer/profile';
+      // Non-blocking background profile enrichment from /api/profile/me if available
+      apiFetch('/api/profile/me')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((profileJson) => {
+          if (profileJson && isCoreRole) {
             try {
               localStorage.setItem('khetsetu_user_profile', JSON.stringify({
                 phone: phoneNumber,
-                frontendRole: feRole,
+                frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
                 role: userRole,
                 profileCompleted: true,
-                profileData: roleProfile,
+                profileData: profileJson.roleProfile || { fullName: profileJson.user?.name || data.name || 'Kisan Mitra' },
+                user: profileJson.user
               }));
-            } catch (storageErr) {
-              console.warn('Storage warning:', storageErr);
-            }
-          } else {
-            // All other accounts (transporter, hub, delivery, or incomplete profiles) lead directly to profile building page
-            targetRedirect = '/profile-completion';
+            } catch (sErr) {}
           }
-        }
-
-        // Secondary fallback: Check localStorage if backend profile check was ambiguous
-        if (targetRedirect === '/profile-completion') {
-          try {
-            const localProf = localStorage.getItem('khetsetu_user_profile');
-            if (localProf) {
-              const parsed = JSON.parse(localProf);
-              const isCoreRole = parsed.role === 'farmer' || parsed.role === 'fpo' || parsed.role === 'dealer' || parsed.role === 'industrial_buyer' || parsed.role === 'individual_buyer';
-              if (parsed && parsed.profileCompleted && parsed.phone === phoneNumber && isCoreRole) {
-                const feRole = parsed.frontendRole || 'dealer';
-                targetRedirect = feRole === 'dealer' ? '/dealer/products' : '/farmer/profile';
-              }
-            }
-          } catch (e) {
-            console.warn('Local session fallback check error:', e);
-          }
-        }
-      } catch (pErr) {
-        console.warn('Profile fetch check warning:', pErr.message);
-        // Fallback to localStorage session if offline
-        try {
-          const localProf = localStorage.getItem('khetsetu_user_profile');
-          if (localProf) {
-            const parsed = JSON.parse(localProf);
-            if (parsed && parsed.profileCompleted) {
-              const feRole = parsed.frontendRole || 'dealer';
-              targetRedirect = feRole === 'dealer' ? '/dealer/products' : `/${feRole}/profile`;
-            }
-          }
-        } catch (e) {
-          console.warn('Offline session fallback error:', e);
-        }
-      }
+        })
+        .catch(() => {});
 
       showToast(authT.toasts.loginSuccess, 'success');
       if (onLoginSuccess) {

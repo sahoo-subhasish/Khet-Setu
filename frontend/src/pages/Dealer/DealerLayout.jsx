@@ -19,12 +19,15 @@ import {
   CheckCircle2,
   Package,
   ArrowRight,
-  AlertCircle
+  AlertCircle,
+  User,
+  Warehouse,
+  MapPin
 } from 'lucide-react';
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';
 import { dealerTranslations } from '../../utils/dealerTranslations';
-import { resolveSellerName, resolveOriginHub } from '../../utils/sellerHubResolver';
+import { resolveSellerName, resolveOriginHub, resolveHubAddress } from '../../utils/sellerHubResolver';
 import { 
   fetchUserCart, 
   addToCartService, 
@@ -67,26 +70,39 @@ export default function DealerLayout() {
     async function loadBackendCart() {
       try {
         const res = await fetchUserCart();
-        if (res?.cart?.items && res.cart.items.length > 0) {
+        if (res?.cart?.items && Array.isArray(res.cart.items)) {
           const normalized = res.cart.items.map((i) => {
             const cropName = i.cropName || i.name || 'Crop';
             const listingObj = typeof i.cropListingId === 'object' ? i.cropListingId : null;
+            const sellerObj = (typeof i.sellerId === 'object' && i.sellerId) || listingObj?.sellerId || {};
+            const hubObj = (typeof i.originHubId === 'object' && i.originHubId) || listingObj?.assignedHub || {};
+
+            const realSellerName = sellerObj.companyName || sellerObj.fullName || sellerObj.name || i.sellerName;
+            const realHubName = hubObj.hubName || i.originHub;
+
             const maxStock = listingObj?.availableQuantity || i.availableQuantity || i.availableQuantitySnapshot || 500;
+            const targetId = listingObj?._id || (typeof i.cropListingId === 'string' ? i.cropListingId : null) || i.id || i._id;
             return {
-              id: listingObj?._id || i.cropListingId || i.id,
+              id: targetId,
+              cropListingId: targetId,
               cropName,
               cropNameHi: i.cropNameHi || i.cropName || i.name,
-              pricePerUnit: i.pricePerUnit || 0,
-              quantity: Math.min(i.quantity || 1, maxStock),
+              pricePerUnit: Number(i.pricePerUnit) || 0,
+              quantity: Math.min(Number(i.quantity) || 1, maxStock),
               availableQuantity: maxStock,
-              unit: i.unit || 'quintal',
+              unit: (i.unit || 'quintal').toLowerCase().trim(),
               image: i.coverImage || i.image || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
-              sellerName: resolveSellerName(i.sellerName, cropName, i.sellerRole),
-              sellerRole: i.sellerRole || 'farmer',
-              originHub: resolveOriginHub(i.originHub, cropName)
+              sellerName: resolveSellerName(realSellerName, cropName, i.sellerRole || sellerObj.role),
+              sellerRole: i.sellerRole || sellerObj.role || 'farmer',
+              originHub: resolveOriginHub(realHubName, cropName),
+              assignedHub: hubObj,
+              originHubId: hubObj._id || i.originHubId
             };
           });
           setCartItems(normalized);
+          try {
+            localStorage.setItem('khetsetu_dealer_cart', JSON.stringify(normalized));
+          } catch (e) {}
         }
       } catch (err) {
         console.warn('Backend cart load fallback:', err.message);
@@ -106,16 +122,16 @@ export default function DealerLayout() {
 
   // Cart Helper functions with backend API synchronization
   const addToCart = async (crop, quantity = 20) => {
-    const cropId = crop.id || crop.sellerListingId || crop._id;
+    const cropId = crop.id || crop.sellerListingId || crop.cropListingId || crop._id;
     const cropName = crop.cropName || crop.name || 'Fresh Crop';
     const maxStock = crop.availableQuantity || crop.totalQuantity || crop.stock || 500;
-    const itemUnit = crop.unit || 'quintal';
+    const itemUnit = (crop.unit || 'quintal').toLowerCase().trim();
 
     let wasCapped = false;
     let clampedQty = quantity;
 
     setCartItems((prev) => {
-      const existsIdx = prev.findIndex((item) => item.id === cropId);
+      const existsIdx = prev.findIndex((item) => item.id === cropId || item.cropListingId === cropId);
       if (existsIdx > -1) {
         const copy = [...prev];
         const itemMax = copy[existsIdx].availableQuantity || maxStock;
@@ -140,9 +156,10 @@ export default function DealerLayout() {
         ...prev,
         {
           id: cropId,
+          cropListingId: cropId,
           cropName,
           cropNameHi: crop.cropNameHi || crop.nameHi || crop.name,
-          pricePerUnit: crop.pricePerUnit || 0,
+          pricePerUnit: Number(crop.pricePerUnit) || 0,
           quantity: clampedQty,
           availableQuantity: maxStock,
           unit: itemUnit,
@@ -187,7 +204,7 @@ export default function DealerLayout() {
 
     setCartItems((prev) =>
       prev.map((item) => {
-        if (item.id === cropId) {
+        if (item.id === cropId || item.cropListingId === cropId) {
           maxStock = item.availableQuantity || 500;
           unitLabel = item.unit || 'quintal';
           if (newQty > maxStock) {
@@ -203,7 +220,7 @@ export default function DealerLayout() {
     if (wasCapped) {
       showToast(
         lang === 'hi'
-          ? `⚠️ मात्रा उपलब्ध स्टॉक से अधिक नहीं हो सकती (${maxStock} ${unitLabel === 'kg' ? 'किग्रा' : 'क्विंटal'})।`
+          ? `⚠️ मात्रा उपलब्ध स्टॉक से अधिक नहीं हो सकती (${maxStock} ${unitLabel === 'kg' ? 'किग्रा' : 'क्विंटल'})।`
           : `⚠️ Quantity capped to maximum available stock of ${maxStock} ${unitLabel === 'kg' ? 'kg' : 'quintal'}.`,
         'warning'
       );
@@ -221,18 +238,31 @@ export default function DealerLayout() {
   };
 
   const removeFromCart = async (cropId) => {
-    setCartItems((prev) => prev.filter((item) => item.id !== cropId));
+    setCartItems((prev) => {
+      const updated = prev.filter((item) => item.id !== cropId && item.cropListingId !== cropId);
+      try {
+        localStorage.setItem('khetsetu_dealer_cart', JSON.stringify(updated));
+      } catch (e) {}
+      return updated;
+    });
     await removeFromCartService(cropId);
   };
 
-  const clearCart = () => {
+  const clearCart = async () => {
     setCartItems([]);
+    try {
+      localStorage.removeItem('khetsetu_dealer_cart');
+      localStorage.removeItem('khetsetu_guest_cart');
+    } catch (e) {}
+    try {
+      await apiFetch('/api/cart/clear', { method: 'DELETE' });
+    } catch (e) {}
   };
 
   // Cart Totals (Unit-Normalized Hub & Logistics Fees: ₹0.35/kg vs ₹35/Qtl)
   const cartSubtotal = cartItems.reduce((sum, item) => sum + item.quantity * item.pricePerUnit, 0);
-  const cartHubFees = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.35 : 35), 0));
-  const cartLogistics = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.95 : 95), 0));
+  const cartHubFees = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.35 : 35), 0));
+  const cartLogistics = Math.round(cartItems.reduce((sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.95 : 95), 0));
   const cartTax = Math.round(cartSubtotal * 0.025);
   const cartTotal = cartSubtotal + cartHubFees + cartLogistics + cartTax;
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -248,7 +278,9 @@ export default function DealerLayout() {
     });
   };
 
-  // Retrieve user session info from localStorage if present
+  // Retrieve user session info from localStorage & Live Backend API
+  const [liveProfile, setLiveProfile] = useState(null);
+
   let profileData = null;
   try {
     const raw = localStorage.getItem('khetsetu_user_profile');
@@ -257,11 +289,45 @@ export default function DealerLayout() {
     console.warn(e);
   }
 
+  useEffect(() => {
+    const fetchLiveProfile = async () => {
+      try {
+        const res = await apiFetch('/api/profile/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user || data.roleProfile) {
+            setLiveProfile(data);
+          }
+        }
+      } catch (err) {
+        console.warn('⚠️ Dealer live profile fetch notice:', err.message);
+      }
+    };
+    fetchLiveProfile();
+  }, []);
+
   // Active translation dictionary
   const t = dealerTranslations[lang] || dealerTranslations.en;
 
-  const isIndustrial = profileData?.profileData?.buyerType === 'industrial' || profileData?.role === 'industrial_buyer';
-  const userName = profileData?.profileData?.companyName || profileData?.profileData?.fullName || (lang === 'hi' ? 'डीलर मित्र' : 'Dealer Partner');
+  const actualUser = liveProfile?.user || profileData?.user || profileData;
+  const actualRoleProfile = liveProfile?.roleProfile || profileData?.roleProfile || profileData?.profileData;
+
+  const isIndustrial = actualRoleProfile?.buyerType === 'industrial' || profileData?.profileData?.buyerType === 'industrial' || actualUser?.role === 'industrial_buyer' || profileData?.role === 'industrial_buyer';
+  
+  const rawDealerName = 
+    actualRoleProfile?.companyName ||
+    actualRoleProfile?.fullName ||
+    actualUser?.name ||
+    actualUser?.fullName ||
+    profileData?.profileData?.companyName ||
+    profileData?.profileData?.fullName ||
+    profileData?.fullName ||
+    profileData?.name;
+
+  const userName = rawDealerName && rawDealerName.trim()
+    ? rawDealerName.trim()
+    : (lang === 'hi' ? 'डीलर मित्र' : 'Dealer Partner');
+
   const roleName = isIndustrial ? (lang === 'hi' ? 'औद्योगिक खरीदार' : 'Industrial Buyer') : t.portalName;
 
   // Exact 2 Navigation Items for Dealer Sidebar: Products and My Orders
@@ -692,8 +758,24 @@ export default function DealerLayout() {
                         <h4 className="font-extrabold text-xs text-slate-900 truncate">
                           {lang === 'hi' ? item.cropNameHi || item.cropName : item.cropName}
                         </h4>
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
-                          <span className="font-semibold text-emerald-800">₹{item.pricePerUnit?.toLocaleString('en-IN')} / {item.unit === 'kg' ? 'kg' : 'Qtl'}</span>
+
+                        <div className="space-y-0.5 mt-0.5 text-[11px] text-slate-600">
+                          <div className="flex items-center gap-1 font-semibold truncate">
+                            <User className="w-3 h-3 text-emerald-700 shrink-0" />
+                            <span>Owner: <strong className="text-slate-900">{resolveSellerName(item.sellerName, item.cropName)}</strong></span>
+                          </div>
+                          <div className="flex items-center gap-1 font-semibold truncate">
+                            <Warehouse className="w-3 h-3 text-purple-700 shrink-0" />
+                            <span>Hub: <strong className="text-purple-900 font-extrabold">{resolveOriginHub(item.originHub, item.cropName)}</strong></span>
+                          </div>
+                          <div className="flex items-center gap-1 text-[10px] text-slate-500 font-medium truncate">
+                            <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span className="truncate">{resolveHubAddress(item.originHub, item.cropName, item.assignedHub || item.originHubId)}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-1">
+                          <span className="font-bold text-emerald-800">₹{item.pricePerUnit?.toLocaleString('en-IN')} / {item.unit === 'kg' ? 'kg' : 'Qtl'}</span>
                           {item.unit !== 'kg' && (
                             <span className="text-[10px] text-slate-400">
                               (₹{(item.pricePerUnit / 100).toFixed(1)}/kg)

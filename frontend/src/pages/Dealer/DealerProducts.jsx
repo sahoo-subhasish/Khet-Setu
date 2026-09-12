@@ -23,6 +23,7 @@ import {
 import IndianRupee from '../../components/icons/IndianRupee';
 import { dealerTranslations } from '../../utils/dealerTranslations';
 import { apiClient } from '../../utils/apiClient';
+import { resolveSellerName, resolveOriginHub, resolveHubAddress } from '../../utils/sellerHubResolver';
 
 // Helper function: Convert flat MongoDB CropListing documents into multi-seller grouped catalog items
 function groupFlatListingsToCatalog(crops) {
@@ -116,6 +117,7 @@ function groupFlatListingsToCatalog(crops) {
       sellerRole: crop.sellerRole || 'farmer',
       sellerPhoto: defaultImage,
       variety: varietyStr,
+      assignedHub: crop.assignedHub,
       location: {
         district: districtStr,
         state: stateStr,
@@ -157,7 +159,18 @@ function groupFlatListingsToCatalog(crops) {
     }
   });
 
-  return Array.from(groupedMap.values());
+  const catalogList = Array.from(groupedMap.values()).map((product) => {
+    product.sellers.sort((a, b) => {
+      const distA = a.calculatedDistanceKm != null ? a.calculatedDistanceKm : 9999;
+      const distB = b.calculatedDistanceKm != null ? b.calculatedDistanceKm : 9999;
+      return distA - distB;
+    });
+    product.minDistanceKm = product.sellers[0]?.calculatedDistanceKm ?? 9999;
+    return product;
+  });
+
+  catalogList.sort((a, b) => a.minDistanceKm - b.minDistanceKm);
+  return catalogList;
 }
 
 // ============================================================================
@@ -1145,10 +1158,30 @@ export default function DealerProducts() {
     const fetchLiveCropListings = async () => {
       try {
         let endpoint = '/api/crops';
-        const coords = profileData?.profileData?.address?.location?.coordinates;
-        if (Array.isArray(coords) && coords.length === 2) {
-          endpoint += `?lng=${coords[0]}&lat=${coords[1]}`;
-        }
+        const getBuyerCoords = () => {
+          try {
+            const raw = localStorage.getItem('khetsetu_user_profile');
+            if (raw) {
+              const p = JSON.parse(raw);
+              const candidates = [
+                p?.roleProfile?.address?.location?.coordinates,
+                p?.profileData?.address?.location?.coordinates,
+                p?.address?.location?.coordinates,
+                p?.user?.address?.location?.coordinates,
+                profileData?.roleProfile?.address?.location?.coordinates,
+                profileData?.profileData?.address?.location?.coordinates,
+              ];
+              for (const c of candidates) {
+                if (Array.isArray(c) && c.length === 2 && !isNaN(Number(c[0])) && !isNaN(Number(c[1]))) {
+                  return [Number(c[0]), Number(c[1])];
+                }
+              }
+            }
+          } catch (e) {}
+          return [85.8245, 20.2961];
+        };
+        const coords = getBuyerCoords();
+        endpoint += `?lng=${coords[0]}&lat=${coords[1]}`;
         const res = await apiClient.get(endpoint);
         if (isMounted && res && res.success && Array.isArray(res.crops)) {
           const liveGroupedCatalog = groupFlatListingsToCatalog(res.crops);
@@ -1224,18 +1257,25 @@ export default function DealerProducts() {
   // Add Specific Seller Produce to Cart
   const handleAddToCart = (product, seller) => {
     const minQty = seller.minOrderQuantity || 1;
+    const targetCropId = seller.sellerListingId || seller._id || seller.id;
     if (context.addToCart) {
       context.addToCart({
-        id: seller.sellerListingId,
+        id: targetCropId,
+        sellerListingId: targetCropId,
+        cropListingId: targetCropId,
         cropName: `${product.name} (${seller.variety})`,
-        cropNameHi: `${product.nameHi} (${seller.variety})`,
-        image: seller.sellerPhoto,
+        cropNameHi: `${product.nameHi || product.name} (${seller.variety})`,
+        image: seller.sellerPhoto || seller.coverImage,
+        coverImage: seller.sellerPhoto || seller.coverImage,
         category: product.category,
         pricePerUnit: seller.pricePerUnit,
+        sellerId: seller.sellerId || seller.userId || targetCropId,
         sellerName: seller.sellerName,
-        sellerRole: seller.sellerRole,
+        sellerRole: seller.sellerRole || 'farmer',
         originHub: seller.originHub,
         originHubCode: seller.originHubCode,
+        originHubId: seller.assignedHub || seller.originHubId,
+        assignedHub: seller.assignedHub,
         unit: seller.unit || 'quintal',
         minOrderQuantity: minQty,
         availableQuantity: seller.availableQuantity,
@@ -1266,7 +1306,7 @@ export default function DealerProducts() {
   const calculatedTotal = calculatedCropSubtotal + calculatedHubFee + calculatedLogistics + calculatedTax;
 
   // Submit Order Process
-  const handlePlaceOrder = () => {
+  const handlePlaceOrder = async () => {
     if (!selectedSellerListing) return;
     setIsSubmittingOrder(true);
 
@@ -1276,10 +1316,53 @@ export default function DealerProducts() {
       ? `${registeredAddress.addressLine}, ${registeredAddress.village || ''}, ${registeredAddress.district || ''}, ${registeredAddress.state || ''} - ${registeredAddress.pincode || ''}`
       : customAddress || 'Primary Mandi Warehouse Delivery Point';
 
+    const orderItem = {
+      cropListingId: selectedSellerListing.sellerListingId,
+      cropId: selectedSellerListing.sellerListingId,
+      cropName: `${selectedSellerListing.productName} - ${selectedSellerListing.variety}`,
+      cropNameHi: `${selectedSellerListing.productNameHi || selectedSellerListing.productName} - ${selectedSellerListing.variety}`,
+      variety: selectedSellerListing.variety,
+      image: selectedSellerListing.sellerPhoto,
+      coverImage: selectedSellerListing.sellerPhoto,
+      category: selectedSellerListing.productCategory,
+      quantity: orderQuantity,
+      unit: selectedSellerListing.unit || 'quintal',
+      pricePerUnit: selectedSellerListing.pricePerUnit,
+      listedPricePerUnit: selectedSellerListing.pricePerUnit,
+      cropSubtotal: calculatedCropSubtotal,
+      qualityGrade: selectedSellerListing.qualityGrade || 'Grade A',
+      itemStatus: 'placed',
+      sellerId: selectedSellerListing.sellerId || selectedSellerListing.userId,
+      sellerName: selectedSellerListing.sellerName,
+      sellerRole: selectedSellerListing.sellerRole || 'farmer',
+      originHub: selectedSellerListing.originHub,
+      originHubCode: selectedSellerListing.originHubCode,
+    };
+
+    // Post to backend API so database records order for real seller and origin hub
+    try {
+      await apiClient.post('/api/orders', {
+        items: [orderItem],
+        cropListingId: selectedSellerListing.sellerListingId,
+        quantity: orderQuantity,
+        unit: selectedSellerListing.unit || 'quintal',
+        sellerId: selectedSellerListing.sellerId,
+        sellerName: selectedSellerListing.sellerName,
+        sellerRole: selectedSellerListing.sellerRole || 'farmer',
+        originHub: selectedSellerListing.originHub,
+        pricePerUnit: selectedSellerListing.pricePerUnit,
+        deliveryAddress: { addressLine: resolvedAddress },
+        paymentMethod: 'escrow',
+      });
+    } catch (apiErr) {
+      console.warn('Backend order placement notice:', apiErr.message);
+    }
+
     const newOrder = {
       orderId: generatedOrderId,
       createdAt: new Date().toISOString(),
       status: 'placed',
+      orderStatus: 'placed',
       statusLabel: 'Order Placed (Pending Farmer Confirmation)',
       statusLabelHi: 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)',
       seller: {
@@ -1295,18 +1378,8 @@ export default function DealerProducts() {
         deliveryAddress: resolvedAddress,
         notes: deliveryNotes
       },
-      item: {
-        cropId: selectedSellerListing.sellerListingId,
-        cropName: `${selectedSellerListing.productName} - ${selectedSellerListing.variety}`,
-        cropNameHi: `${selectedSellerListing.productNameHi} - ${selectedSellerListing.variety}`,
-        image: selectedSellerListing.sellerPhoto,
-        category: selectedSellerListing.productCategory,
-        quantity: orderQuantity,
-        unit: selectedSellerListing.unit || 'quintal',
-        pricePerUnit: selectedSellerListing.pricePerUnit,
-        cropSubtotal: calculatedCropSubtotal,
-        qualityGrade: selectedSellerListing.qualityGrade
-      },
+      items: [orderItem],
+      item: orderItem,
       costs: {
         cropSubtotal: calculatedCropSubtotal,
         hubHandlingFee: calculatedHubFee,
@@ -1872,12 +1945,16 @@ export default function DealerProducts() {
                     <span className="font-mono font-bold text-slate-900">{lastPlacedOrder?.orderId}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.ordersPage?.card?.seller || 'Seller'}:</span>
-                    <span className="font-bold text-slate-800">{selectedSellerListing.sellerName}</span>
+                    <span>{t.ordersPage?.card?.seller || 'Farmer / Owner'}:</span>
+                    <span className="font-bold text-slate-900">{resolveSellerName(selectedSellerListing.sellerName, selectedSellerListing.productName)}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
-                    <span>{t.ordersPage?.card?.originHub || 'Origin Hub'}:</span>
-                    <span className="font-semibold text-emerald-800">{selectedSellerListing.originHub}</span>
+                    <span>{t.ordersPage?.card?.originHub || 'Assigned Origin Hub'}:</span>
+                    <span className="font-extrabold text-purple-900">{resolveOriginHub(selectedSellerListing.originHub, selectedSellerListing.productName)}</span>
+                  </div>
+                  <div className="flex justify-between items-start text-slate-500 pt-1 border-t border-slate-200/60">
+                    <span>{lang === 'hi' ? 'हब पता' : 'Assigned Hub Address'}:</span>
+                    <span className="font-medium text-slate-700 text-right max-w-[210px] text-[11px]">{resolveHubAddress(selectedSellerListing.originHub, selectedSellerListing.productName, selectedSellerListing.assignedHub)}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-500">
                     <span>{lang === 'hi' ? 'मात्रा' : 'Quantity'}:</span>
@@ -1928,7 +2005,11 @@ export default function DealerProducts() {
                       {lang === 'hi' ? selectedSellerListing.productNameHi : selectedSellerListing.productName} ({selectedSellerListing.variety})
                     </h4>
                     <p className="text-xs text-slate-600 truncate">
-                      {selectedSellerListing.sellerName} • {selectedSellerListing.originHub}
+                      Owner: <strong className="text-slate-900">{resolveSellerName(selectedSellerListing.sellerName, selectedSellerListing.productName)}</strong> • Hub: <strong className="text-purple-900">{resolveOriginHub(selectedSellerListing.originHub, selectedSellerListing.productName)}</strong>
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate flex items-center gap-1 font-medium pt-0.5">
+                      <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                      <span>{resolveHubAddress(selectedSellerListing.originHub, selectedSellerListing.productName, selectedSellerListing.assignedHub)}</span>
                     </p>
                     <div className="flex items-center gap-2 text-[10px] text-slate-500 font-medium flex-wrap pt-0.5">
                       <span className="px-1.5 py-0.5 bg-emerald-100/70 text-emerald-900 font-bold rounded">

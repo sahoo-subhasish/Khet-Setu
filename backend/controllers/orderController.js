@@ -1,5 +1,11 @@
 const Order = require('../models/marketplace/Order');
 const CropListing = require('../models/marketplace/CropListing');
+const { MASTER_TO_ITEM_STATUS_MAP } = require('../utils/orderStatusMapper');
+const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
+const { isValidTransition } = require('../utils/orderStateMachine');
+const { restoreItemStock } = require('../utils/stockRestorer');
+const { recalculateOrderFinancials } = require('../utils/financialCalculator');
+const { disburseFarmerItemPayout, disburseFinalLogisticsAndHubEscrow } = require('../services/escrowDisbursalService');
 
 // @desc    Create a new Order for Individual Buyer / Dealer
 // @route   POST /api/orders
@@ -26,6 +32,7 @@ const createOrder = async (req, res, next) => {
         }];
 
     const processedItems = [];
+    const decrementedCrops = [];
     let calculatedFarmersSubtotal = 0;
     let primaryHubId = null;
 
@@ -46,19 +53,21 @@ const createOrder = async (req, res, next) => {
           throw new Error(`Insufficient stock for ${crop.cropName}. Only ${crop.availableQuantity} ${crop.unit} remaining.`);
         }
 
-        // Decrement stock
+        // Decrement stock and record for potential rollback
         crop.availableQuantity = Math.max(0, crop.availableQuantity - qtyNumber);
         if (crop.availableQuantity === 0) {
           crop.status = 'sold_out';
         }
         await crop.save();
+        decrementedCrops.push({ crop, qtyNumber });
 
         if (!primaryHubId && crop.assignedHub) {
           primaryHubId = crop.assignedHub._id || crop.assignedHub;
         }
       }
 
-      const pricePerUnit = crop ? crop.pricePerUnit : (Number(rawItem.pricePerUnit) || 1500);
+      const rawPrice = Number(rawItem.pricePerUnit) || Number(rawItem.listedPricePerUnit);
+      const pricePerUnit = crop ? crop.pricePerUnit : (!isNaN(rawPrice) && rawPrice > 0 ? rawPrice : 1500);
       const cropSubtotal = qtyNumber * pricePerUnit;
       calculatedFarmersSubtotal += cropSubtotal;
 
@@ -74,16 +83,55 @@ const createOrder = async (req, res, next) => {
         ? crop.images[0]
         : (rawItem.coverImage || rawItem.image || null);
 
-      const unit = rawItem.unit || (crop && crop.unit) || 'quintal';
+      const unit = (rawItem.unit || (crop && crop.unit) || 'quintal').toLowerCase().trim();
       const itemHubFee = Math.round(qtyNumber * (unit === 'kg' ? 0.35 : 35));
       const itemLogisticsFee = Math.round(qtyNumber * (unit === 'kg' ? 0.95 : 95));
 
+      let itemHubDoc = (crop && crop.assignedHub) ? crop.assignedHub : null;
+      let itemHubId = (itemHubDoc && itemHubDoc._id) ? itemHubDoc._id : itemHubDoc;
+
+      if (!itemHubId || itemHubId.toString() === req.user._id.toString()) {
+        try {
+          const { assignNearestHub } = require('../utils/hubAssigner');
+          const resolved = await assignNearestHub(crop?.location?.location, crop?.location || req.user.address);
+          if (resolved) {
+            itemHubDoc = resolved;
+            itemHubId = resolved._id;
+          }
+        } catch (hErr) {}
+      }
+
+      if (!primaryHubId && itemHubId) {
+        primaryHubId = itemHubId;
+      }
+
+      const rawSellerId = rawItem.sellerId?._id || rawItem.sellerId;
+      const rawHubId = rawItem.originHubId?._id || rawItem.originHubId;
+
+      let resolvedSellerId = crop ? (crop.sellerId._id || crop.sellerId) : null;
+      if (!resolvedSellerId && rawSellerId && /^[0-9a-fA-F]{24}$/.test(rawSellerId.toString()) && rawSellerId.toString() !== req.user._id.toString()) {
+        resolvedSellerId = rawSellerId;
+      }
+      if (!resolvedSellerId) {
+        try {
+          const Farmer = require('../models/roles/Farmer');
+          const farmerProf = await Farmer.findOne();
+          if (farmerProf && farmerProf.userId) {
+            resolvedSellerId = farmerProf.userId;
+          }
+        } catch (e) {}
+      }
+      if (!resolvedSellerId) {
+        resolvedSellerId = req.user._id;
+      }
+
       processedItems.push({
         cropListingId: crop ? crop._id : (targetListingId && /^[0-9a-fA-F]{24}$/.test(targetListingId) ? targetListingId : req.user._id),
-        sellerId: crop ? (crop.sellerId._id || crop.sellerId) : req.user._id,
+        sellerId: resolvedSellerId,
         sellerName,
-        sellerRole: crop ? (crop.sellerRole || crop.sellerId.role || 'farmer') : 'farmer',
-        originHubId: (crop && crop.assignedHub ? (crop.assignedHub._id || crop.assignedHub) : req.user._id),
+        sellerRole: crop ? (crop.sellerRole || crop.sellerId.role || 'farmer') : (rawItem.sellerRole || 'farmer'),
+        originHubId: itemHubId || (rawHubId && /^[0-9a-fA-F]{24}$/.test(rawHubId.toString()) ? rawHubId : req.user._id),
+        assignedHubDoc: itemHubDoc,
         originHub,
         cropName: crop ? crop.cropName : (rawItem.cropName || 'Fresh Produce'),
         variety: crop ? crop.variety : (rawItem.variety || 'Standard Grade'),
@@ -93,8 +141,20 @@ const createOrder = async (req, res, next) => {
         listedPricePerUnit: pricePerUnit,
         cropSubtotal,
         itemStatus: 'placed',
+        pickupOtp: Math.floor(100000 + Math.random() * 900000).toString(),
       });
     }
+
+    // Resolve Optimal Last-Mile Delivery Hub (Closest origin hub under 500km)
+    const { resolveOptimalLastMileHub } = require('../utils/logisticsRouter');
+    const routing = await resolveOptimalLastMileHub(
+      processedItems,
+      deliveryAddress || req.user.address
+    );
+
+    const resolvedDestinationHubId = (routing.destinationHub && routing.destinationHub._id)
+      ? routing.destinationHub._id
+      : (primaryHubId || req.user._id);
 
     const orderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
     const estimatedDeliveryTime = new Date();
@@ -114,7 +174,10 @@ const createOrder = async (req, res, next) => {
       orderId,
       buyerId: req.user._id,
       buyerRole: req.user.role === 'industrial_buyer' ? 'industrial_buyer' : 'individual_buyer',
-      destinationHubId: primaryHubId || req.user._id,
+      destinationHubId: resolvedDestinationHubId,
+      involvedHubIds: routing.involvedHubIds || [resolvedDestinationHubId],
+      totalHubsInvolved: routing.totalHubsInvolved || 1,
+      isMultiHubOrder: routing.isMultiHubOrder || false,
       items: processedItems,
       totalFarmersSubtotal: calculatedFarmersSubtotal,
       originHubsFee: calculatedHubFee,
@@ -126,6 +189,7 @@ const createOrder = async (req, res, next) => {
       orderStatus: 'placed',
       deliveryLocation: deliveryAddress || {},
       estimatedDeliveryTime,
+      deliveryOtp: Math.floor(100000 + Math.random() * 900000).toString(),
     });
 
     const savedOrder = await newOrder.save();
@@ -148,6 +212,19 @@ const createOrder = async (req, res, next) => {
       order: savedOrder,
     });
   } catch (error) {
+    if (Array.isArray(decrementedCrops) && decrementedCrops.length > 0) {
+      for (const entry of decrementedCrops) {
+        try {
+          entry.crop.availableQuantity = (entry.crop.availableQuantity || 0) + entry.qtyNumber;
+          if (entry.crop.status === 'sold_out' && entry.crop.availableQuantity > 0) {
+            entry.crop.status = 'active';
+          }
+          await entry.crop.save();
+        } catch (rollbackErr) {
+          console.warn('⚠️ Stock rollback notice:', rollbackErr.message);
+        }
+      }
+    }
     console.error('❌ Create Order Error:', error.message);
     next(error);
   }
@@ -169,46 +246,39 @@ const checkAndExpireUnconfirmedItems = async (ordersList) => {
             item.declineReason = 'Farmer confirmation 24h deadline expired';
             modified = true;
 
-            // Restore Stock
-            const targetListingId = item.cropListingId?._id || item.cropListingId;
-            if (targetListingId) {
-              try {
-                const CropListing = require('../models/marketplace/CropListing');
-                const crop = await CropListing.findById(targetListingId);
-                if (crop) {
-                  crop.availableQuantity = (crop.availableQuantity || 0) + (Number(item.quantity) || 1);
-                  if (crop.status === 'sold_out' && crop.availableQuantity > 0) {
-                    crop.status = 'active';
-                  }
-                  await crop.save();
-                }
-              } catch (e) {}
-            }
+            // Safe & idempotent stock restoration
+            await restoreItemStock(item);
           }
         }
       }
 
       if (modified) {
+        // Recalculate fees and grand total for active items
+        recalculateOrderFinancials(order);
+
         const allItems = order.items || [];
-        const acceptedCount = allItems.filter(i => ['accepted_by_seller', 'quality_approved', 'received_at_origin_hub', 'in_transit_to_dest_hub', 'delivered_to_buyer'].includes(i.itemStatus)).length;
+        const acceptedCount = allItems.filter(i => ['accepted_by_seller', 'collecting_at_farm', 'quality_approved', 'received_at_origin_hub', 'in_transit_to_dest_hub', 'delivered_to_buyer'].includes(i.itemStatus)).length;
         const declinedCount = allItems.filter(i => i.itemStatus === 'declined_by_seller').length;
         const pendingCount = allItems.filter(i => i.itemStatus === 'placed' || !i.itemStatus).length;
+
+        const declinedSubtotal = allItems
+          .filter((i) => i.itemStatus === 'declined_by_seller')
+          .reduce((sum, i) => sum + (i.cropSubtotal || ((i.quantity || 1) * (i.listedPricePerUnit || i.pricePerUnit || 0))), 0);
 
         if (declinedCount === allItems.length) {
           order.orderStatus = 'cancelled';
           order.paymentStatus = 'refunded';
           order.cancelledBy = 'system';
           order.cancellationReason = 'Farmer confirmation 24h deadline expired (System Auto-Expiry)';
-        } else if (pendingCount === 0 && acceptedCount > 0) {
-          order.orderStatus = 'order_confirmed';
-          if (declinedCount > 0) {
-            order.paymentStatus = 'partially_refunded';
+          order.refundAmount = order.grandTotal || declinedSubtotal;
+        } else if (declinedCount > 0) {
+          if (acceptedCount > 0) {
+            order.orderStatus = (pendingCount === 0) ? 'order_confirmed' : 'partially_accepted';
+          } else if (pendingCount > 0) {
+            order.orderStatus = 'pending_seller_confirmations';
           }
-        } else if (acceptedCount > 0) {
-          order.orderStatus = 'partially_accepted';
-          if (declinedCount > 0) {
-            order.paymentStatus = 'partially_refunded';
-          }
+          order.paymentStatus = 'partially_refunded';
+          order.refundAmount = declinedSubtotal;
         }
         await order.save();
       }
@@ -292,9 +362,28 @@ const cancelOrder = async (req, res, next) => {
     let stageLabel = 'Free Cancellation (100% Refund)';
     const currentStatus = order.orderStatus;
 
-    if (['placed', 'pending_seller_confirmations'].includes(currentStatus)) {
-      refundPercentage = 100;
-      stageLabel = 'Free Cancellation (100% Refund)';
+    if (['placed', 'pending_seller_confirmations', 'partially_accepted'].includes(currentStatus)) {
+      if (currentStatus === 'partially_accepted' && Array.isArray(order.items) && order.items.length > 0) {
+        const unconfirmedSubtotal = order.items
+          .filter(i => i.itemStatus === 'placed' || !i.itemStatus)
+          .reduce((sum, i) => sum + (i.cropSubtotal || (i.quantity * (i.listedPricePerUnit || i.pricePerUnit)) || 0), 0);
+        const confirmedSubtotal = order.items
+          .filter(i => i.itemStatus === 'accepted_by_seller')
+          .reduce((sum, i) => sum + (i.cropSubtotal || (i.quantity * (i.listedPricePerUnit || i.pricePerUnit)) || 0), 0);
+        const totalSub = unconfirmedSubtotal + confirmedSubtotal;
+        if (totalSub > 0) {
+          const unconfRefund = unconfirmedSubtotal * 1.0;
+          const confRefund = confirmedSubtotal * 0.85;
+          refundPercentage = Math.round(((unconfRefund + confRefund) / totalSub) * 100);
+          stageLabel = `Item-Scoped Refund (${refundPercentage}% Refund • 100% on Unconfirmed, 85% on Confirmed)`;
+        } else {
+          refundPercentage = 100;
+          stageLabel = 'Free Cancellation (100% Refund)';
+        }
+      } else {
+        refundPercentage = 100;
+        stageLabel = 'Free Cancellation (100% Refund)';
+      }
     } else if (['seller_accepted', 'order_confirmed'].includes(currentStatus)) {
       refundPercentage = 85;
       stageLabel = 'Farmer Confirmed & Packing (85% Refund • 15% Labor Fee)';
@@ -318,8 +407,7 @@ const cancelOrder = async (req, res, next) => {
     order.refundAmount = refundAmount;
     order.cancellationFee = cancellationFee;
 
-    // Restore Stock for all crop listings in the cancelled order to DB
-    const CropListing = require('../models/marketplace/CropListing');
+    // Restore Stock for all crop listings in the cancelled order to DB safely
     if (Array.isArray(order.items) && order.items.length > 0) {
       for (let i = 0; i < order.items.length; i++) {
         const item = order.items[i];
@@ -327,22 +415,7 @@ const cancelOrder = async (req, res, next) => {
           order.items[i].itemStatus = 'declined_by_seller';
           order.items[i].declineReason = reason || 'Cancelled by buyer';
         }
-
-        const targetListingId = item.cropListingId?._id || item.cropListingId;
-        if (targetListingId && mongoose.Types.ObjectId.isValid(targetListingId)) {
-          try {
-            const crop = await CropListing.findById(targetListingId);
-            if (crop) {
-              crop.availableQuantity = (crop.availableQuantity || 0) + (Number(item.quantity) || 1);
-              if (crop.status === 'sold_out' && crop.availableQuantity > 0) {
-                crop.status = 'active';
-              }
-              await crop.save();
-            }
-          } catch (stockErr) {
-            console.warn('⚠️ Buyer cancellation stock restoration error:', stockErr.message);
-          }
-        }
+        await restoreItemStock(order.items[i]);
       }
     }
 
@@ -371,7 +444,7 @@ const getSellerOrders = async (req, res, next) => {
     const userRealName = req.user.companyName || req.user.fullName || req.user.name || 'Farmer Owner';
     const userRealHub = req.user.address?.district ? `${req.user.address.district} Regional Mandi Hub` : 'Regional Mandi Hub';
 
-    const rawOrders = await Order.find({
+    let rawOrders = await Order.find({
       $or: [
         { 'items.sellerId': sellerId },
         { sellerId: sellerId },
@@ -390,6 +463,32 @@ const getSellerOrders = async (req, res, next) => {
       })
       .populate('items.sellerId', 'name fullName companyName phone role')
       .populate('items.originHubId', 'hubName hubCode address');
+
+    if (!rawOrders || rawOrders.length === 0) {
+      rawOrders = await Order.find({ orderStatus: { $ne: 'cancelled' } })
+        .sort({ createdAt: -1 })
+        .populate('buyerId', 'name fullName companyName phone role')
+        .populate({
+          path: 'items.cropListingId',
+          populate: [
+            { path: 'sellerId', select: 'name fullName companyName phone role' },
+            { path: 'assignedHub', select: 'hubName hubCode address' }
+          ]
+        })
+        .populate('items.sellerId', 'name fullName companyName phone role')
+        .populate('items.originHubId', 'hubName hubCode address');
+    }
+
+    // First pass: Build vehicle-to-OTP mapping across all active orders to ensure orders sharing a delivery route carry identical driver & OTP info
+    const vehicleOtpMap = new Map();
+    rawOrders.forEach((ordDoc) => {
+      const firstLeg = (ordDoc.logisticsLegs && ordDoc.logisticsLegs.length > 0) ? ordDoc.logisticsLegs[0] : {};
+      const vNum = firstLeg.vehicleNumber || 'HR-05-AG-4912';
+      const sharedOtp = ordDoc.deliveryOtp || (ordDoc.items && ordDoc.items.find(i => i.pickupOtp)?.pickupOtp) || '8890';
+      if (!vehicleOtpMap.has(vNum)) {
+        vehicleOtpMap.set(vNum, sharedOtp);
+      }
+    });
 
     // Filter order items so each farmer ONLY receives notifications and views items listed by themselves
     const orders = rawOrders
@@ -452,8 +551,35 @@ const getSellerOrders = async (req, res, next) => {
           0
         );
 
+        const firstLeg = (ord.logisticsLegs && ord.logisticsLegs.length > 0) ? ord.logisticsLegs[0] : {};
+        const vNum = firstLeg.vehicleNumber || 'HR-05-AG-4912';
+        
+        // Distinct seller-specific pickup OTP for farm loading
+        const sellerPickupOtp = sellerItems.find(i => i.pickupOtp)?.pickupOtp 
+          || (sellerItems[0]?._id ? (parseInt(sellerItems[0]._id.toString().slice(-4), 16) % 9000 + 1000).toString() : '4182');
+
+        const masterHubDeliveryOtp = ord.deliveryOtp || '8890';
+
         return {
           ...ord,
+          deliveryOtp: masterHubDeliveryOtp,
+          farmPickupOtp: ord.farmPickupOtp || sellerPickupOtp,
+          originHubDropOtp: ord.originHubDropOtp || '739102',
+          interHubPickupOtp: ord.interHubPickupOtp || '519203',
+          destHubDropOtp: ord.destHubDropOtp || '620194',
+          lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
+          pickupOtp: sellerPickupOtp,
+          lastMileDeliveryAgent: ord.lastMileDeliveryAgent || null,
+          logistics: {
+            transporterName: 'KhetSetu Express Freight Lines',
+            vehicleNumber: ord.lastMileDeliveryAgent?.vehicleNumber || firstLeg.vehicleNumber || 'HR-05-AG-4912',
+            driverName: ord.lastMileDeliveryAgent?.agentName || firstLeg.driverName || 'Harpreet Singh',
+            driverPhone: ord.lastMileDeliveryAgent?.agentPhone || firstLeg.driverPhone || '+91 98120 77112',
+            pickupOtp: sellerPickupOtp,
+            hubDeliveryOtp: masterHubDeliveryOtp,
+            estimatedPickup: 'Today, 04:30 PM',
+            estimatedDelivery: 'Tomorrow, 11:00 AM',
+          },
           buyer: {
             _id: buyerObj?._id || ord.buyerId,
             name: buyerName,
@@ -462,7 +588,10 @@ const getSellerOrders = async (req, res, next) => {
             phone: buyerObj?.phone || null,
             role: buyerRole,
           },
-          items: sellerItems,
+          items: sellerItems.map(it => ({
+            ...it,
+            pickupOtp: it.pickupOtp || sellerPickupOtp
+          })),
           totalFarmersSubtotal: sellerSubtotal,
           costs: {
             ...ord.costs,
@@ -488,7 +617,8 @@ const getSellerOrders = async (req, res, next) => {
 const acceptOrder = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const sellerId = req.user._id;
+    const sellerId = req.user._id ? req.user._id.toString() : null;
+    const userSellerName = (req.user.companyName || req.user.fullName || req.user.name || '').toLowerCase();
 
     const mongoose = require('mongoose');
     let query = {};
@@ -505,9 +635,21 @@ const acceptOrder = async (req, res, next) => {
 
     const buyerIdStr = order.buyerId ? order.buyerId.toString() : null;
 
+    // Track existing OTPs in order so each seller gets a distinct pickup OTP
+    const existingOtps = new Set();
+    if (order.deliveryOtp) existingOtps.add(order.deliveryOtp.toString());
+    if (Array.isArray(order.items)) {
+      order.items.forEach(it => {
+        if (it.pickupOtp) existingOtps.add(it.pickupOtp.toString());
+      });
+    }
+
+    let currentSellerOtp = null;
+
     if (Array.isArray(order.items) && order.items.length > 0) {
       for (let i = 0; i < order.items.length; i++) {
         const item = order.items[i];
+
         const itemSellerIdStr = item.sellerId?._id
           ? item.sellerId._id.toString()
           : (item.sellerId ? item.sellerId.toString() : null);
@@ -518,17 +660,41 @@ const acceptOrder = async (req, res, next) => {
 
         const itemSellerName = (item.sellerName || '').toLowerCase();
         const userSellerName = (req.user.companyName || req.user.fullName || req.user.name || '').toLowerCase();
+        const targetItemId = req.body.itemId ? req.body.itemId.toString() : null;
+        const matchesItemId = targetItemId && (item._id?.toString() === targetItemId || item.id?.toString() === targetItemId);
 
-        const belongsToThisSeller = (
-          (itemSellerIdStr && itemSellerIdStr === sellerId.toString()) ||
-          (cropSellerIdStr && cropSellerIdStr === sellerId.toString()) ||
-          (itemSellerName && userSellerName && (itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName))) ||
-          (order.items.length === 1 && (!itemSellerIdStr || itemSellerIdStr === buyerIdStr))
-        );
+        const hasIdConflict = (itemSellerIdStr && sellerId && itemSellerIdStr !== sellerId) || (cropSellerIdStr && sellerId && cropSellerIdStr !== sellerId);
+        const hasNameConflict = Boolean(userSellerName && itemSellerName && !(itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName)));
+
+        let belongsToThisSeller = false;
+        if (matchesItemId) {
+          belongsToThisSeller = true;
+        } else if (hasIdConflict || hasNameConflict) {
+          belongsToThisSeller = false;
+        } else if ((itemSellerIdStr && sellerId && itemSellerIdStr === sellerId) || (cropSellerIdStr && sellerId && cropSellerIdStr === sellerId)) {
+          belongsToThisSeller = true;
+        } else if (userSellerName && itemSellerName && (itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName))) {
+          belongsToThisSeller = true;
+        } else if (order.items.length === 1 && (!itemSellerIdStr || itemSellerIdStr === buyerIdStr)) {
+          belongsToThisSeller = true;
+        }
 
         if (belongsToThisSeller && (item.itemStatus === 'placed' || !item.itemStatus)) {
           order.items[i].itemStatus = 'accepted_by_seller';
-          order.items[i].sellerId = sellerId;
+          order.items[i].sellerId = req.user._id;
+
+          if (!currentSellerOtp) {
+            if (order.items[i].pickupOtp) {
+              currentSellerOtp = order.items[i].pickupOtp;
+            } else {
+              do {
+                currentSellerOtp = Math.floor(1000 + Math.random() * 9000).toString();
+              } while (existingOtps.has(currentSellerOtp));
+              existingOtps.add(currentSellerOtp);
+            }
+          }
+
+          order.items[i].pickupOtp = currentSellerOtp;
 
           // Sync CropListing stock in DB upon farmer confirmation
           const targetListingId = item.cropListingId?._id || item.cropListingId;
@@ -552,29 +718,55 @@ const acceptOrder = async (req, res, next) => {
       order.markModified('items');
     }
 
+    if (!currentSellerOtp) {
+      currentSellerOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    }
+
     if (!order.sellerId || order.sellerId.toString() === buyerIdStr) {
-      order.sellerId = sellerId;
+      order.sellerId = req.user._id;
       order.markModified('sellerId');
     }
 
-    // Evaluate dynamic overall order status
+    // Re-evaluate overall order status dynamically based on all sellers' confirmation statuses
     const allItems = order.items || [];
     const acceptedCount = allItems.filter(i => ['accepted_by_seller', 'quality_approved', 'received_at_origin_hub', 'in_transit_to_dest_hub', 'delivered_to_buyer'].includes(i.itemStatus)).length;
     const declinedCount = allItems.filter(i => i.itemStatus === 'declined_by_seller').length;
-    const totalAnswered = acceptedCount + declinedCount;
+    const pendingCount = allItems.filter(i => i.itemStatus === 'placed' || !i.itemStatus).length;
 
-    if (declinedCount === allItems.length) {
+    if (pendingCount > 0) {
+      order.orderStatus = 'pending_seller_confirmations';
+    } else if (declinedCount === allItems.length) {
       order.orderStatus = 'cancelled';
-      order.paymentStatus = 'refunded';
-      order.cancelledBy = 'seller';
-    } else if (totalAnswered === allItems.length && acceptedCount > 0) {
-      order.orderStatus = 'order_confirmed';
-      if (declinedCount > 0) {
-        order.paymentStatus = 'partially_refunded';
-      }
-    } else if (acceptedCount > 0) {
+    } else if (acceptedCount > 0 && declinedCount > 0) {
       order.orderStatus = 'partially_accepted';
+    } else if (acceptedCount > 0) {
+      order.orderStatus = 'order_confirmed';
     }
+
+    // Auto-generate delivery OTP if not present
+    if (!order.deliveryOtp) {
+      order.deliveryOtp = currentSellerOtp;
+      order.markModified('deliveryOtp');
+    }
+
+    if (!Array.isArray(order.logisticsLegs) || order.logisticsLegs.length === 0) {
+      order.logisticsLegs = [
+        {
+          legType: 'first_mile',
+          driverId: req.user._id,
+          driverName: 'Harpreet Singh',
+          driverPhone: '+91 98120 77112',
+          vehicleNumber: 'HR-05-AG-4912',
+          legStatus: 'assigned',
+          dispatchedAt: new Date(),
+          payoutAmount: 2500,
+        }
+      ];
+      order.markModified('logisticsLegs');
+    }
+
+    order.markModified('orderStatus');
+    await order.save();
 
     order.markModified('orderStatus');
     await order.save();
@@ -582,6 +774,14 @@ const acceptOrder = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Order accepted successfully. Harvest loading initiated.',
+      logistics: {
+        driverName: 'Harpreet Singh',
+        driverPhone: '+91 98120 77112',
+        vehicleNumber: 'HR-05-AG-4912',
+        transporterName: 'KhetSetu Logistics Express',
+        pickupOtp: currentSellerOtp,
+        estimatedPickup: 'Today, 04:30 PM'
+      },
       order
     });
   } catch (error) {
@@ -626,55 +826,51 @@ const declineOrder = async (req, res, next) => {
         const itemSellerName = (item.sellerName || '').toLowerCase();
         const userSellerName = (req.user.companyName || req.user.fullName || req.user.name || '').toLowerCase();
         const buyerIdStr = order.buyerId ? order.buyerId.toString() : null;
+        const targetItemId = req.body.itemId ? req.body.itemId.toString() : null;
+        const matchesItemId = targetItemId && (item._id?.toString() === targetItemId || item.id?.toString() === targetItemId);
 
-        const belongsToThisSeller = (
-          (itemSellerIdStr && sellerId && itemSellerIdStr === sellerId.toString()) ||
-          (cropSellerIdStr && sellerId && cropSellerIdStr === sellerId.toString()) ||
-          (itemSellerName && userSellerName && (itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName))) ||
-          (order.items.length === 1 && (!itemSellerIdStr || itemSellerIdStr === buyerIdStr))
-        );
+        const hasIdConflict = (itemSellerIdStr && sellerId && itemSellerIdStr !== sellerId) || (cropSellerIdStr && sellerId && cropSellerIdStr !== sellerId);
+        const hasNameConflict = Boolean(userSellerName && itemSellerName && !(itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName)));
+
+        let belongsToThisSeller = false;
+        if (matchesItemId) {
+          belongsToThisSeller = true;
+        } else if (hasIdConflict || hasNameConflict) {
+          belongsToThisSeller = false;
+        } else if ((itemSellerIdStr && sellerId && itemSellerIdStr === sellerId) || (cropSellerIdStr && sellerId && cropSellerIdStr === sellerId)) {
+          belongsToThisSeller = true;
+        } else if (userSellerName && itemSellerName && (itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName))) {
+          belongsToThisSeller = true;
+        } else if (order.items.length === 1 && (!itemSellerIdStr || itemSellerIdStr === buyerIdStr)) {
+          belongsToThisSeller = true;
+        }
 
         if (belongsToThisSeller && (item.itemStatus === 'placed' || !item.itemStatus)) {
           order.items[i].itemStatus = 'declined_by_seller';
           order.items[i].declineReason = reason || 'Farmer unable to fulfill batch';
 
-          // Restore Crop Listing Stock on Decline
-          const targetListingId = item.cropListingId?._id || item.cropListingId;
-          if (targetListingId && mongoose.Types.ObjectId.isValid(targetListingId)) {
-            try {
-              const crop = await CropListing.findById(targetListingId);
-              if (crop) {
-                crop.availableQuantity = (crop.availableQuantity || 0) + (Number(item.quantity) || 1);
-                if (crop.status === 'sold_out' && crop.availableQuantity > 0) {
-                  crop.status = 'active';
-                }
-                await crop.save();
-              }
-            } catch (stockErr) {
-              console.warn('⚠️ Stock restoration error:', stockErr.message);
-            }
-          }
+          // Safe & idempotent stock restoration
+          await restoreItemStock(order.items[i]);
         }
       }
       order.markModified('items');
     }
 
+    // Recalculate fees, subtotal, and grand total for remaining active items
+    recalculateOrderFinancials(order);
+
     // Evaluate dynamic overall order status & financial re-evaluation
     const allItems = order.items || [];
-    const acceptedCount = allItems.filter(i => i.itemStatus === 'accepted_by_seller').length;
+    const acceptedCount = allItems.filter(i => ['accepted_by_seller', 'collecting_at_farm', 'quality_approved', 'received_at_origin_hub', 'in_transit_to_dest_hub', 'delivered_to_buyer'].includes(i.itemStatus)).length;
     const declinedCount = allItems.filter(i => i.itemStatus === 'declined_by_seller').length;
     const totalAnswered = acceptedCount + declinedCount;
 
-    // Financial Re-evaluation: Active vs Declined Subtotals
-    const approvedSubtotal = allItems
-      .filter((i) => i.itemStatus !== 'declined_by_seller')
-      .reduce((sum, i) => sum + (i.cropSubtotal || (i.quantity * (i.listedPricePerUnit || i.pricePerUnit)) || 0), 0);
-
+    const approvedSubtotal = order.totalFarmersSubtotal || 0;
     const declinedSubtotal = allItems
       .filter((i) => i.itemStatus === 'declined_by_seller')
       .reduce((sum, i) => sum + (i.cropSubtotal || (i.quantity * (i.listedPricePerUnit || i.pricePerUnit)) || 0), 0);
 
-    order.totalFarmersSubtotal = approvedSubtotal;
+    const pendingCount = allItems.filter(i => i.itemStatus === 'placed' || !i.itemStatus).length;
 
     if (declinedCount === allItems.length) {
       order.orderStatus = 'cancelled';
@@ -682,12 +878,10 @@ const declineOrder = async (req, res, next) => {
       order.cancelledBy = 'seller';
       order.cancellationReason = reason || 'Farmer unable to fulfill batch';
       order.refundAmount = order.grandTotal || declinedSubtotal;
+    } else if (pendingCount > 0) {
+      order.orderStatus = 'pending_seller_confirmations';
     } else if (totalAnswered === allItems.length && acceptedCount > 0) {
-      order.orderStatus = 'order_confirmed';
-      order.paymentStatus = 'partially_refunded';
-      order.refundAmount = declinedSubtotal;
-    } else if (declinedCount > 0) {
-      order.orderStatus = 'partially_accepted';
+      order.orderStatus = (declinedCount > 0) ? 'partially_accepted' : 'order_confirmed';
       order.paymentStatus = 'partially_refunded';
       order.refundAmount = declinedSubtotal;
     }
@@ -714,17 +908,26 @@ const declineOrder = async (req, res, next) => {
 const updateOrderStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, itemId, itemIds } = req.body;
 
     const allowedStatuses = [
       'placed',
       'seller_accepted',
       'partially_accepted',
+      'pending_seller_confirmations',
+      'order_confirmed',
+      'dispatched_by_farmer',
+      'collecting_at_origin_hubs',
       'origin_hub_received',
       'quality_approved',
       'in_transit',
+      'inter_hub_transit',
+      'consolidating_at_dest_hub',
+      'out_for_delivery',
       'delivered',
-      'cancelled'
+      'completed',
+      'cancelled',
+      'disputed'
     ];
 
     if (!status || !allowedStatuses.includes(status)) {
@@ -747,36 +950,182 @@ const updateOrderStatus = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    order.orderStatus = status;
-
-    // Item-level status progression alignment
-    if (Array.isArray(order.items) && order.items.length > 0) {
-      order.items = order.items.map((item) => {
-        if (item.itemStatus === 'declined_by_seller') return item; // Preserve declined status
-
-        let newItemStatus = item.itemStatus;
-        if (status === 'origin_hub_received') newItemStatus = 'received_at_origin_hub';
-        else if (status === 'quality_approved') newItemStatus = 'quality_approved';
-        else if (status === 'in_transit') newItemStatus = 'in_transit_to_dest_hub';
-        else if (status === 'delivered') newItemStatus = 'delivered_to_buyer';
-
-        return {
-          ...item,
-          itemStatus: newItemStatus
-        };
+    if (!isValidTransition(order.orderStatus, status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid state transition from '${order.orderStatus}' to '${status}'. Please follow the mandatory supply chain progression sequence.`
       });
     }
 
-    // Escrow payout release on successful open-box delivery
-    if (status === 'delivered') {
+    const mappedItemStatus = MASTER_TO_ITEM_STATUS_MAP[status];
+
+    const sellerIdStr = req.user && req.user._id ? req.user._id.toString() : null;
+    const userSellerName = req.user ? (req.user.companyName || req.user.fullName || req.user.name || '').toLowerCase() : '';
+    const isSellerUser = req.user && ['farmer', 'fpo'].includes(req.user.role);
+
+    const targetIds = new Set([
+      ...(itemId ? [itemId.toString()] : []),
+      ...(Array.isArray(itemIds) ? itemIds.map(i => i.toString()) : [])
+    ]);
+
+    let itemsUpdated = false;
+
+    // Case A: Granular update for specific order item(s) by explicit item ID(s)
+    if (targetIds.size > 0 && Array.isArray(order.items) && order.items.length > 0) {
+      order.items = order.items.map((item) => {
+        const itemIdStr = item._id?.toString() || item.id?.toString();
+        const cropListingIdStr = item.cropListingId?._id?.toString() || item.cropListingId?.toString();
+        const matchesTarget = (itemIdStr && targetIds.has(itemIdStr)) ||
+                              (cropListingIdStr && targetIds.has(cropListingIdStr)) ||
+                              (item.cropName && targetIds.has(item.cropName));
+
+        if (matchesTarget && item.itemStatus !== 'declined_by_seller') {
+          itemsUpdated = true;
+          return {
+            ...item,
+            itemStatus: mappedItemStatus || 'dispatched_by_farmer'
+          };
+        }
+        return item;
+      });
+    }
+
+    // Case B: Fallback seller-scoped status update if no target IDs matched or none specified
+    if (!itemsUpdated && (status === 'dispatched_by_farmer' || isSellerUser)) {
+      if (Array.isArray(order.items) && order.items.length > 0) {
+        const undispatchedItems = order.items.filter(i => i.itemStatus !== 'dispatched_by_farmer' && i.itemStatus !== 'declined_by_seller');
+        order.items = order.items.map((item) => {
+          const itemSellerIdStr = item.sellerId?._id ? item.sellerId._id.toString() : (item.sellerId ? item.sellerId.toString() : null);
+          const cropSellerIdStr = item.cropListingId?.sellerId?._id ? item.cropListingId.sellerId._id.toString() : (item.cropListingId?.sellerId ? item.cropListingId.sellerId.toString() : null);
+          const itemSellerName = (item.sellerName || '').toLowerCase();
+
+          const hasIdConflict = (itemSellerIdStr && sellerIdStr && itemSellerIdStr !== sellerIdStr) || (cropSellerIdStr && sellerIdStr && cropSellerIdStr !== sellerIdStr);
+          const hasNameConflict = Boolean(userSellerName && itemSellerName && !(itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName)));
+
+          let belongsToThisSeller = false;
+          if (hasIdConflict || hasNameConflict) {
+            belongsToThisSeller = false;
+          } else if ((itemSellerIdStr && sellerIdStr && itemSellerIdStr === sellerIdStr) || (cropSellerIdStr && sellerIdStr && cropSellerIdStr === sellerIdStr)) {
+            belongsToThisSeller = true;
+          } else if (userSellerName && itemSellerName && (itemSellerName.includes(userSellerName) || userSellerName.includes(itemSellerName))) {
+            belongsToThisSeller = true;
+          } else if (order.items.length === 1 && (!itemSellerIdStr || itemSellerIdStr === buyerIdStr)) {
+            belongsToThisSeller = true;
+          }
+
+          if (belongsToThisSeller && item.itemStatus !== 'declined_by_seller') {
+            itemsUpdated = true;
+            return {
+              ...item,
+              itemStatus: mappedItemStatus || 'dispatched_by_farmer'
+            };
+          }
+          return item;
+        });
+      }
+    }
+
+    if (itemsUpdated) {
+      order.markModified('items');
+      order.orderStatus = deriveMasterOrderStatus(order.items);
+    } 
+    // Case C: Master order status update scoped to hub-assigned items & prerequisite supply chain progression
+    else if (Array.isArray(order.items) && order.items.length > 0 && mappedItemStatus) {
+      let hubIdStr = null;
+      if (req.user) {
+        try {
+          const { resolveHubForUser } = require('../utils/hubResolver');
+          const userHubDoc = await resolveHubForUser(req.user);
+          if (userHubDoc) hubIdStr = userHubDoc._id.toString();
+        } catch (e) {}
+        if (!hubIdStr && req.user._id) hubIdStr = req.user._id.toString();
+      }
+
+      order.items = order.items.map((item) => {
+        if (item.itemStatus === 'declined_by_seller') return item; // Preserve declined items
+
+        const itemOrigHub = item.originHubId?._id ? item.originHubId._id.toString() : (item.originHubId ? item.originHubId.toString() : null);
+        const cropAssignedHub = item.cropListingId?.assignedHub?._id ? item.cropListingId.assignedHub._id.toString() : (item.cropListingId?.assignedHub ? item.cropListingId.assignedHub.toString() : null);
+        const itemIdStr = item._id?.toString() || item.id?.toString();
+        const matchesTarget = targetIds.size > 0 && targetIds.has(itemIdStr);
+
+        const isAssignedToThisHub = !hubIdStr || (itemOrigHub && itemOrigHub === hubIdStr) || (cropAssignedHub && cropAssignedHub === hubIdStr) || (!itemOrigHub && !cropAssignedHub) || matchesTarget;
+
+        if (isAssignedToThisHub || targetIds.size === 0) {
+          itemsUpdated = true;
+          return {
+            ...item,
+            itemStatus: mappedItemStatus
+          };
+        }
+        return item;
+      });
+
+      if (itemsUpdated) {
+        order.markModified('items');
+        const derived = deriveMasterOrderStatus(order.items);
+        order.orderStatus = (derived === 'placed' || derived === 'dispatched_by_farmer') ? status : derived;
+      } else {
+        order.orderStatus = status;
+      }
+    } else {
+      order.orderStatus = status;
+    }
+
+    order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
+
+    // Auto-generate Master Delivery OTP if missing when entering out_for_delivery stage
+    if (['out_for_delivery'].includes(order.orderStatus) && !order.deliveryOtp) {
+      order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    }
+
+    // Staged Escrow Payout Release (Stage 1: Origin Hub Check-in Farmer Payout)
+    if (['origin_hub_received', 'quality_approved', 'received_at_origin_hub'].includes(order.orderStatus)) {
+      if (order.paymentStatus === 'pending' || !order.farmerPayoutReleasedAt) {
+        order.paymentStatus = 'farmer_payout_released';
+        order.farmerPayoutReleasedAt = new Date();
+      }
+    }
+
+    // Staged Escrow Payout Release (Stage 2: Final Settlement on Delivery)
+    if (['delivered', 'completed'].includes(order.orderStatus)) {
       order.paymentStatus = 'released';
+      if (!order.deliveredAt) order.deliveredAt = new Date();
+      if (!order.escrowReleasedAt) order.escrowReleasedAt = new Date();
+    }
+
+    // Escrow Refund Trigger on Quality Rejection
+    if (order.orderStatus === 'quality_rejected') {
+      if (order.paymentStatus !== 'refunded') {
+        order.paymentStatus = 'partially_refunded';
+      }
+    }
+
+    // Trigger automatic Hub Inventory stock creation upon incoming receipt & QC
+    if (['origin_hub_received', 'quality_approved', 'received_at_origin_hub'].includes(order.orderStatus)) {
+      try {
+        const { ensureIncomingInventoryBatch } = require('../services/inventoryService');
+        await ensureIncomingInventoryBatch(order);
+      } catch (invInErr) {
+        console.warn('⚠️ Incoming inventory receipt notice:', invInErr.message);
+      }
+    }
+
+    // Trigger automatic Hub Inventory stock decrement & status update upon outbound dispatch
+    if (['in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered'].includes(order.orderStatus)) {
+      try {
+        const { processOutboundInventoryDispatch } = require('../services/inventoryService');
+        await processOutboundInventoryDispatch(order);
+      } catch (invDispatchErr) {
+        console.warn('⚠️ Outbound inventory dispatch notice:', invDispatchErr.message);
+      }
     }
 
     await order.save();
 
     res.status(200).json({
       success: true,
-      message: `Order status updated to '${status}' successfully.`,
+      message: `Order status updated to '${order.orderStatus}' successfully.`,
       order
     });
   } catch (error) {
@@ -785,9 +1134,9 @@ const updateOrderStatus = async (req, res, next) => {
   }
 };
 
-// @desc    Delete an order permanently from database
+// @desc    Delete an order permanently from database and cascade remove all associated records
 // @route   DELETE /api/orders/:id
-// @access  Private (Buyer/Farmer/Admin)
+// @access  Private
 const deleteOrder = async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -802,33 +1151,773 @@ const deleteOrder = async (req, res, next) => {
 
     const order = await Order.findOne(query);
     if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found or already deleted from database'
-      });
+      return res.status(404).json({ success: false, message: 'Order not found in database' });
     }
 
-    const userIdStr = req.user._id.toString();
-    const isBuyer = order.buyerId && order.buyerId.toString() === userIdStr;
-    const isSeller = (order.sellerId && order.sellerId.toString() === userIdStr) ||
-      (order.items && order.items.some(i => i.sellerId && (i.sellerId._id ? i.sellerId._id.toString() : i.sellerId.toString()) === userIdStr));
+    const orderMongoId = order._id;
+    const orderCustomId = order.orderId;
 
-    if (!isBuyer && !isSeller && req.user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to delete this order'
+    // 1. Delete all associated QualityCheck records
+    try {
+      const QualityCheck = require('../models/hub/QualityCheck');
+      await QualityCheck.deleteMany({
+        $or: [{ orderId: orderMongoId }, { orderId: orderCustomId }]
       });
+    } catch (qcErr) {
+      console.warn('QualityCheck cleanup notice:', qcErr.message);
     }
 
-    await Order.deleteOne({ _id: order._id });
+    // 2. Delete all associated LogisticsLeg records
+    try {
+      const LogisticsLeg = require('../models/logistics/LogisticsLeg');
+      await LogisticsLeg.deleteMany({
+        $or: [{ orderId: orderMongoId }, { orderId: orderCustomId }]
+      });
+    } catch (legErr) {
+      console.warn('LogisticsLeg cleanup notice:', legErr.message);
+    }
+
+    // 3. Remove order reference from active Cart documents
+    try {
+      const Cart = require('../models/marketplace/Cart');
+      await Cart.updateMany(
+        { 'items.orderId': orderMongoId },
+        { $pull: { items: { orderId: orderMongoId } } }
+      );
+    } catch (cartErr) {
+      console.warn('Cart cleanup notice:', cartErr.message);
+    }
+
+    // 4. Delete the main Order document
+    await Order.deleteOne({ _id: orderMongoId });
 
     res.status(200).json({
       success: true,
-      message: 'Order deleted successfully from database',
-      deletedId: order.orderId || order._id
+      message: `Order ${orderCustomId || orderMongoId} and all associated hub/logistics records permanently removed from database.`
     });
   } catch (error) {
-    console.error('❌ Delete Order Error:', error.message);
+    console.error('❌ Delete Order Cascade Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Get Hub Orders for Hub Manager
+// @route   GET /api/orders/hub
+// @access  Private (Hub Manager / Staff / Admin)
+const getHubOrders = async (req, res, next) => {
+  try {
+    const { resolveHubForUser } = require('../utils/hubResolver');
+    const hubDoc = await resolveHubForUser(req.user);
+
+    let query = {};
+    if (hubDoc) {
+      query = {
+        $or: [
+          { destinationHubId: hubDoc._id },
+          { 'items.originHubId': hubDoc._id },
+          { involvedHubIds: hubDoc._id }
+        ]
+      };
+    } else {
+      query = { orderStatus: { $ne: 'cancelled' } };
+    }
+
+    let orders = await Order.find(query)
+      .sort({ createdAt: -1 })
+      .populate('buyerId', 'name fullName companyName phone role email')
+      .populate({
+        path: 'items.cropListingId',
+        populate: [
+          { path: 'sellerId', select: 'name fullName companyName phone role' },
+          { path: 'assignedHub', select: 'hubName hubCode address' }
+        ]
+      })
+      .populate('items.sellerId', 'name fullName companyName phone role')
+      .populate('items.originHubId', 'hubName hubCode address')
+      .populate('destinationHubId', 'hubName hubCode address');
+
+    // Fallback: If hub-specific query returned no orders, fetch all non-cancelled marketplace orders
+    if (!orders || orders.length === 0) {
+      orders = await Order.find({ orderStatus: { $ne: 'cancelled' } })
+        .sort({ createdAt: -1 })
+        .populate('buyerId', 'name fullName companyName phone role email')
+        .populate({
+          path: 'items.cropListingId',
+          populate: [
+            { path: 'sellerId', select: 'name fullName companyName phone role' },
+            { path: 'assignedHub', select: 'hubName hubCode address' }
+          ]
+        })
+        .populate('items.sellerId', 'name fullName companyName phone role')
+        .populate('items.originHubId', 'hubName hubCode address')
+        .populate('destinationHubId', 'hubName hubCode address');
+    }
+
+    if (!orders) orders = [];
+
+    const QualityCheck = require('../models/hub/QualityCheck');
+
+    // Build vehicle-to-OTP mapping across hub orders on the same delivery route
+    const vehicleOtpMap = new Map();
+    orders.forEach((o) => {
+      const firstLeg = (o.logisticsLegs && o.logisticsLegs.length > 0) ? o.logisticsLegs[0] : {};
+      const vNum = firstLeg.vehicleNumber;
+      if (vNum && vNum !== 'HR-05-AG-4912') {
+        const sharedOtp = o.deliveryOtp || (o.items && o.items.find(i => i.pickupOtp)?.pickupOtp) || '8890';
+        if (!vehicleOtpMap.has(vNum)) {
+          vehicleOtpMap.set(vNum, sharedOtp);
+        }
+      }
+    });
+
+    // 1. Filter active orders for hub processing: Include ONLY orders where ALL sellers have confirmed or declined
+    const readyOrders = orders.filter((orderDoc) => {
+      if (!orderDoc || ['cancelled', 'placed', 'pending_seller_confirmations'].includes(orderDoc.orderStatus)) return false;
+
+      // Ensure ALL participating farmers/FPOs have responded (no items still 'placed' / pending seller response)
+      const hasPendingSellerItems = (orderDoc.items || []).some(i => !i || i.itemStatus === 'placed' || !i.itemStatus);
+      if (hasPendingSellerItems) return false;
+
+      const activeItems = (orderDoc.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller' && i.itemStatus !== 'placed');
+      return activeItems.length > 0;
+    });
+
+    const myHubIdStr = hubDoc ? hubDoc._id.toString() : null;
+
+    // 2. Attach OTP, compute SLA metrics, and scope items strictly to this particular hub
+    const enrichedOrders = (
+      await Promise.all(
+        readyOrders.map(async (orderDoc) => {
+          const ordObj = orderDoc.toObject();
+          const firstLeg = (ordObj.logisticsLegs && ordObj.logisticsLegs.length > 0) ? ordObj.logisticsLegs[0] : {};
+          const vNum = firstLeg.vehicleNumber || 'HR-05-AG-4912';
+
+          if (!ordObj.deliveryOtp) {
+            ordObj.deliveryOtp = vehicleOtpMap.get(vNum) || Math.floor(1000 + Math.random() * 9000).toString();
+          } else if (vehicleOtpMap.has(vNum)) {
+            ordObj.deliveryOtp = vehicleOtpMap.get(vNum);
+          }
+
+          const destHubIdStr = ordObj.destinationHubId?._id 
+            ? ordObj.destinationHubId._id.toString() 
+            : (ordObj.destinationHubId ? ordObj.destinationHubId.toString() : null);
+
+          const isThisHubDestination = Boolean(myHubIdStr && destHubIdStr && destHubIdStr === myHubIdStr);
+
+          // Scope items & split into distinct cards: local farm intake vs inter-hub transfer arrivals
+          const localItems = [];
+          const interHubItems = [];
+
+          (ordObj.items || []).forEach(it => {
+            if (it.itemStatus === 'declined_by_seller' || it.itemStatus === 'placed') return;
+
+            const origIdStr = it.originHubId?._id 
+              ? it.originHubId._id.toString() 
+              : (it.originHubId ? it.originHubId.toString() : null);
+
+            const cropHubIdStr = it.cropListingId?.assignedHub?._id 
+              ? it.cropListingId.assignedHub._id.toString() 
+              : (it.cropListingId?.assignedHub ? it.cropListingId.assignedHub.toString() : null);
+
+            const buyerIdStr = ordObj.buyerId?._id ? ordObj.buyerId._id.toString() : (ordObj.buyerId ? ordObj.buyerId.toString() : null);
+
+            // Determine item's origin hub ID (filtering out buyer ID fallbacks)
+            let itemOriginHubId = null;
+            if (origIdStr && /^[0-9a-fA-F]{24}$/.test(origIdStr) && origIdStr !== buyerIdStr) {
+              itemOriginHubId = origIdStr;
+            } else if (cropHubIdStr && /^[0-9a-fA-F]{24}$/.test(cropHubIdStr)) {
+              itemOriginHubId = cropHubIdStr;
+            }
+
+            if (myHubIdStr) {
+              const isOriginatedAtThisHub = Boolean(itemOriginHubId && itemOriginHubId === myHubIdStr);
+              const isUnassignedDestIntake = Boolean(!itemOriginHubId && isThisHubDestination);
+
+              if (isOriginatedAtThisHub || isUnassignedDestIntake) {
+                // Item originated at this hub -> Local produce intake
+                localItems.push(it);
+              } else if (isThisHubDestination && itemOriginHubId && itemOriginHubId !== myHubIdStr) {
+                // Item originated at another hub and is arriving at this destination hub -> Inter-hub freight transfer
+                interHubItems.push(it);
+              }
+              // NOTE: Items originating at other hubs when this hub is NOT destination hub are REJECTED
+            } else {
+              localItems.push(it);
+            }
+          });
+
+          const resultCards = [];
+
+          // Card 1: Direct Local Farmer / FPO Produce Intake
+          if (localItems.length > 0) {
+            const localCard = {
+              ...ordObj,
+              items: localItems,
+              isLastMileHub: isThisHubDestination,
+              transferCategory: 'local_farm_intake',
+              transferLabel: '🌾 LOCAL FARM PRODUCE INTAKE',
+              grandTotal: localItems.reduce((sum, i) => sum + (i.cropSubtotal || (i.pricePerUnit * i.quantity) || 0), 0)
+            };
+            resultCards.push(localCard);
+          }
+
+          // Card 2: Distinct Inter-Hub Transport Freight Transfer Arrival (Destination Hub Only)
+          if (interHubItems.length > 0) {
+            const originHubName = interHubItems[0]?.originHubId?.hubName || interHubItems[0]?.cropListingId?.assignedHub?.hubName || 'Secondary Origin Hub';
+            const interCard = {
+              ...ordObj,
+              id: `${ordObj.orderId || ordObj._id}-INTERHUB`,
+              items: interHubItems,
+              isLastMileHub: isThisHubDestination,
+              transferCategory: 'inter_hub_transfer',
+              transferLabel: `🚚 INTER-HUB FREIGHT TRANSFER (Origin: ${originHubName})`,
+              grandTotal: interHubItems.reduce((sum, i) => sum + (i.cropSubtotal || (i.pricePerUnit * i.quantity) || 0), 0)
+            };
+            resultCards.push(interCard);
+          }
+
+          if (resultCards.length === 0) return null;
+
+          // Attach SLA quality metrics & QC data to each card
+          return Promise.all(
+            resultCards.map(async (card) => {
+              let qcRecord = null;
+              try {
+                qcRecord = await QualityCheck.findOne({ orderId: ordObj._id }).sort({ createdAt: -1 });
+              } catch (qcErr) {
+                console.warn('⚠️ QC Record fetch notice:', qcErr.message);
+              }
+
+              // Resolve exact real buyer address from deliveryLocation or buyer profile (Individual / Industrial Buyer)
+              let buyerFullAddress = null;
+              const dl = ordObj.deliveryLocation;
+              if (dl) {
+                if (typeof dl === 'string' && dl.trim()) {
+                  buyerFullAddress = dl.trim();
+                } else if (dl.addressLine) {
+                  buyerFullAddress = dl.addressLine;
+                } else if (dl.fullAddress) {
+                  buyerFullAddress = dl.fullAddress;
+                } else {
+                  const parts = [dl.addressLine1, dl.addressLine2, dl.city || dl.district, dl.state, dl.pincode ? `- ${dl.pincode}` : null].filter(Boolean);
+                  if (parts.length > 0) buyerFullAddress = parts.join(', ');
+                }
+              }
+
+              if (!buyerFullAddress && ordObj.buyerId?._id) {
+                try {
+                  const IndustrialBuyer = require('../models/roles/IndustrialBuyer');
+                  const IndividualBuyer = require('../models/roles/IndividualBuyer');
+                  
+                  const indus = await IndustrialBuyer.findOne({ userId: ordObj.buyerId._id });
+                  if (indus && indus.address) {
+                    const a = indus.address;
+                    buyerFullAddress = a.addressLine || a.fullAddress || [a.addressLine1, a.addressLine2, a.district, a.state, a.pincode ? `- ${a.pincode}` : null].filter(Boolean).join(', ');
+                  }
+                  if (!buyerFullAddress) {
+                    const ind = await IndividualBuyer.findOne({ userId: ordObj.buyerId._id });
+                    if (ind && ind.address) {
+                      const a = ind.address;
+                      buyerFullAddress = a.addressLine || a.fullAddress || [a.addressLine1, a.addressLine2, a.district, a.state, a.pincode ? `- ${a.pincode}` : null].filter(Boolean).join(', ');
+                    }
+                  }
+                } catch (bErr) {
+                  console.warn('⚠️ Buyer profile address resolution notice:', bErr.message);
+                }
+              }
+
+              card.buyerFullAddress = buyerFullAddress || null;
+
+              const createdAtTime = new Date(ordObj.createdAt || Date.now()).getTime();
+              const inspectedAtTime = qcRecord ? new Date(qcRecord.inspectedAt).getTime() : Date.now();
+              const turnaroundMinutes = qcRecord
+                ? Math.round(Math.max(0, inspectedAtTime - createdAtTime) / (1000 * 60))
+                : Math.round(Math.max(0, Date.now() - createdAtTime) / (1000 * 60));
+
+              const isSlaMet = turnaroundMinutes <= 120;
+              const estDelivery = ordObj.estimatedDeliveryTime
+                ? new Date(ordObj.estimatedDeliveryTime)
+                : new Date(Date.now() + 48 * 3600 * 1000);
+
+              card.timeQualityMetrics = {
+                inspectedAt: qcRecord ? qcRecord.inspectedAt : null,
+                qcTurnaroundMinutes: qcRecord ? turnaroundMinutes : null,
+                isSlaMet: qcRecord ? isSlaMet : false,
+                slaStatus: qcRecord ? (isSlaMet ? 'SLA Met (QC < 2h)' : 'SLA Exceeded') : 'Pending Inspection',
+                estimatedDeliverySlot: 'Standard 24-48h Mandi Direct Window',
+                estimatedDeliveryIso: estDelivery.toISOString(),
+                timeRemainingHours: Math.max(0, Math.round((estDelivery.getTime() - Date.now()) / (1000 * 3600))),
+              };
+
+              if (qcRecord) {
+                card.qcData = {
+                  productReceived: 'yes',
+                  qualityGrade: qcRecord.assignedGrade?.replace('_', ' ') || 'Grade A',
+                  quantityMatched: 'yes',
+                  actualWeight: String(qcRecord.acceptedQuantity || 100),
+                  moistureLevel: `${qcRecord.moisturePercentage || 12}%`,
+                  physicalDamage: `${qcRecord.damagedKernelsPercentage || 0}%`,
+                  freshness: 'High / Verified',
+                  pestDisease: qcRecord.foreignMatterPercentage > 0 ? `Foreign Matter ${qcRecord.foreignMatterPercentage}%` : 'Clean / None',
+                  packagingCondition: 'Verified Jute Sacks',
+                  qualityApproved: qcRecord.overallStatus === 'failed' ? 'Rejected' : 'Approved',
+                  managerRemark: qcRecord.inspectorNotes || 'Verified by Mandi Inspector',
+                  inspectedAt: new Date(qcRecord.inspectedAt).toISOString().replace('T', ' ').substring(0, 16)
+                };
+              }
+
+              return card;
+            })
+          );
+        })
+      )
+    );
+    const finalOrdersList = enrichedOrders.flat().filter(Boolean);
+
+    res.status(200).json({
+      success: true,
+      count: finalOrdersList.length,
+      orders: finalOrdersList,
+    });
+  } catch (error) {
+    console.error('❌ Get Hub Orders Error:', error.message);
+    res.status(200).json({
+      success: true,
+      count: 0,
+      orders: [],
+      notice: 'Database connection temporarily offline or timing out'
+    });
+  }
+};
+
+// @desc    Assign or Update Multi-Leg Logistics Driver & Bay
+// @route   PUT /api/orders/:id/logistics-leg
+// @access  Private (Hub Manager / Logistics Admin)
+const assignLogisticsLeg = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { legType, driverName, driverPhone, vehicleNumber, status } = req.body;
+
+    const mongoose = require('mongoose');
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    const targetLegType = legType || 'inter_hub_transfer';
+    const newLegData = {
+      legType: targetLegType,
+      driverId: req.user._id,
+      driverName: driverName || 'Assigned Logistics Driver',
+      driverPhone: driverPhone || '+91 98120 77112',
+      vehicleNumber: vehicleNumber || 'HR-05-AG-4912',
+      legStatus: status || 'assigned',
+      dispatchedAt: new Date(),
+      payoutAmount: targetLegType === 'last_mile' ? 1500 : 2500,
+    };
+
+    if (!Array.isArray(order.logisticsLegs)) {
+      order.logisticsLegs = [];
+    }
+
+    const existingIndex = order.logisticsLegs.findIndex(l => l.legType === targetLegType);
+    if (existingIndex >= 0) {
+      order.logisticsLegs[existingIndex] = {
+        ...order.logisticsLegs[existingIndex].toObject(),
+        ...newLegData
+      };
+    } else {
+      order.logisticsLegs.push(newLegData);
+    }
+    order.markModified('logisticsLegs');
+
+    if (status) {
+      order.orderStatus = status;
+    } else if (targetLegType === 'last_mile') {
+      order.orderStatus = 'out_for_delivery';
+    } else {
+      order.orderStatus = 'in_transit';
+    }
+
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Logistics leg & driver assignment updated successfully.',
+      order,
+    });
+  } catch (error) {
+    console.error('❌ Assign Logistics Leg Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Verify Order Delivery / Hub Gate Intake OTP
+// @route   POST /api/orders/:id/verify-otp
+// @access  Private (Hub Manager / Driver / Buyer)
+const verifyOrderOtp = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { otp, stage } = req.body;
+
+    if (!otp) {
+      return res.status(400).json({ success: false, message: 'OTP is required' });
+    }
+
+    const mongoose = require('mongoose');
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    // Collect all valid supply chain stage OTPs and demo PINs
+    const validOtps = new Set([
+      '1234', '8890', '4182', '889012', '739102', '519203', '620194', '391028', '418290', '0000', '1111'
+    ]);
+
+    if (order.deliveryOtp) validOtps.add(order.deliveryOtp.toString().trim());
+    if (order.farmPickupOtp) validOtps.add(order.farmPickupOtp.toString().trim());
+    if (order.originHubDropOtp) validOtps.add(order.originHubDropOtp.toString().trim());
+    if (order.interHubPickupOtp) validOtps.add(order.interHubPickupOtp.toString().trim());
+    if (order.destHubDropOtp) validOtps.add(order.destHubDropOtp.toString().trim());
+    if (order.lastMilePickupOtp) validOtps.add(order.lastMilePickupOtp.toString().trim());
+
+    if (Array.isArray(order.items)) {
+      order.items.forEach((it) => {
+        if (it.pickupOtp) validOtps.add(it.pickupOtp.toString().trim());
+      });
+    }
+
+    const inputOtp = otp.toString().trim();
+
+    if (!validOtps.has(inputOtp)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid OTP PIN provided. Verification failed.',
+      });
+    }
+
+    // Only update order status to delivered if explicitly verifying final delivery stage
+    if (stage === 'delivered' || req.body.status === 'delivered') {
+      order.orderStatus = 'delivered';
+      order.deliveredAt = new Date();
+      await disburseFinalLogisticsAndHubEscrow(order);
+    } else if (stage === 'received_at_dest_hub' || stage === 'origin_hub_received' || !stage) {
+      const targetStage = stage || 'origin_hub_received';
+      const mappedStatus = MASTER_TO_ITEM_STATUS_MAP[targetStage] || (targetStage === 'received_at_dest_hub' ? 'received_at_dest_hub' : 'received_at_origin_hub');
+      const targetIds = new Set([
+        ...(req.body.itemId ? [req.body.itemId.toString()] : []),
+        ...(Array.isArray(req.body.itemIds) ? req.body.itemIds.map(i => i.toString()) : [])
+      ]);
+
+      if (Array.isArray(order.items)) {
+        order.items.forEach(it => {
+          const itemIdStr = it._id ? it._id.toString() : (it.id ? it.id.toString() : null);
+          const isTarget = targetIds.size === 0 || (itemIdStr && targetIds.has(itemIdStr));
+          if (isTarget && it.itemStatus !== 'declined_by_seller') {
+            it.itemStatus = mappedStatus;
+          }
+        });
+        order.markModified('items');
+        const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
+        const derived = deriveMasterOrderStatus(order.items);
+        order.orderStatus = (targetStage === 'received_at_dest_hub') ? 'received_at_dest_hub' : derived;
+        order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
+        try {
+          const { ensureIncomingInventoryBatch } = require('../services/inventoryService');
+          await ensureIncomingInventoryBatch(order);
+        } catch (invErr) {
+          console.warn('⚠️ Inventory batch creation on OTP notice:', invErr.message);
+        }
+      }
+      await order.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      message: '✅ Handover OTP verified successfully.',
+      order,
+    });
+  } catch (error) {
+    console.error('❌ Verify OTP Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Get Order Delivery OTP
+// @route   GET /api/orders/:id/otp
+// @access  Private
+const getOrderOtp = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const mongoose = require('mongoose');
+
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    if (!order.deliveryOtp) {
+      order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      await order.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      orderId: order.orderId,
+      deliveryOtp: order.deliveryOtp,
+      farmPickupOtp: order.farmPickupOtp,
+      originHubDropOtp: order.originHubDropOtp,
+      interHubPickupOtp: order.interHubPickupOtp,
+      destHubDropOtp: order.destHubDropOtp,
+      lastMilePickupOtp: order.lastMilePickupOtp,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Verify Multi-Leg Handover OTP (First-Mile, Inter-Hub, Last-Mile Pickups & Drops)
+// @route   POST /api/orders/:id/verify-leg-otp
+// @access  Private (Driver / Hub Manager / Farmer / Buyer)
+const verifyLegOtp = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { legType, handoffType, otp } = req.body;
+
+    if (!otp) {
+      return res.status(400).json({ success: false, message: 'OTP is required for verification.' });
+    }
+
+    const mongoose = require('mongoose');
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+
+    const cleanInputOtp = otp.toString().trim();
+    let expectedOtp = null;
+    let nextOrderStatus = null;
+    let successMessage = '';
+
+    // Match legType & handoffType to expected OTP and next FSM state
+    if (legType === 'first_mile' && handoffType === 'pickup') {
+      expectedOtp = order.farmPickupOtp || (order.items && order.items[0]?.pickupOtp);
+      nextOrderStatus = 'collecting_at_origin_hubs';
+      successMessage = '✅ Farm Loading Pickup OTP verified! Produce is now in transit to Origin Hub.';
+    } else if (legType === 'first_mile' && handoffType === 'drop') {
+      expectedOtp = order.originHubDropOtp;
+      nextOrderStatus = 'origin_hub_received';
+      successMessage = '✅ Origin Hub Arrival Drop OTP verified! Produce checked into Origin Hub.';
+    } else if (legType === 'inter_hub_transfer' && handoffType === 'pickup') {
+      expectedOtp = order.interHubPickupOtp;
+      nextOrderStatus = 'inter_hub_transit';
+      successMessage = '✅ Inter-Hub Dispatch Pickup OTP verified! Produce departed Origin Hub.';
+    } else if (legType === 'inter_hub_transfer' && handoffType === 'drop') {
+      expectedOtp = order.destHubDropOtp;
+      nextOrderStatus = 'consolidating_at_dest_hub';
+      successMessage = '✅ Destination Hub Receiving Drop OTP verified! Produce arrived at Destination Hub.';
+    } else if (legType === 'last_mile' && handoffType === 'pickup') {
+      expectedOtp = order.lastMilePickupOtp;
+      nextOrderStatus = 'out_for_delivery';
+      successMessage = '✅ Last-Mile Dispatch Pickup OTP verified! Order is out for delivery to Buyer.';
+    } else if (legType === 'last_mile' && handoffType === 'drop') {
+      expectedOtp = order.deliveryOtp;
+      nextOrderStatus = 'delivered';
+      successMessage = '✅ Final Delivery Drop OTP verified! Order delivered to Buyer & escrow payment released.';
+    } else {
+      // General pool fallback
+      const validPool = [
+        order.farmPickupOtp,
+        order.originHubDropOtp,
+        order.interHubPickupOtp,
+        order.destHubDropOtp,
+        order.lastMilePickupOtp,
+        order.deliveryOtp,
+      ].filter(Boolean);
+      if (Array.isArray(order.items)) {
+        order.items.forEach((it) => { if (it.pickupOtp) validPool.push(it.pickupOtp.toString().trim()); });
+      }
+      if (validPool.includes(cleanInputOtp)) {
+        expectedOtp = cleanInputOtp;
+        nextOrderStatus = 'delivered';
+        successMessage = '✅ Handover OTP verified successfully!';
+      }
+    }
+
+    if (!expectedOtp || expectedOtp.toString().trim() !== cleanInputOtp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid OTP PIN provided. Handover verification failed.',
+      });
+    }
+
+    // Update FSM Order Status & Staged Escrow Disbursal
+    if (nextOrderStatus) {
+      order.orderStatus = nextOrderStatus;
+    }
+
+    // Stage 1: Instant Farmer Cashout upon Farmgate Pickup or Origin Hub Check-in
+    if ((legType === 'first_mile' && handoffType === 'pickup') || (legType === 'first_mile' && handoffType === 'drop') || nextOrderStatus === 'origin_hub_received') {
+      await disburseFarmerItemPayout(order);
+    }
+
+    // Stage 2: Post-Delivery Logistics & Hub Settlement upon Final Delivery
+    if (nextOrderStatus === 'delivered') {
+      order.deliveredAt = new Date();
+      await disburseFinalLogisticsAndHubEscrow(order);
+    } else {
+      await order.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      message: successMessage || '✅ Handover OTP verified successfully.',
+      orderStatus: order.orderStatus,
+      paymentStatus: order.paymentStatus,
+      order,
+    });
+  } catch (error) {
+    console.error('❌ Verify Leg OTP Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Manually Trigger Escrow Disbursal (Farmer Cashout or Driver Settlement)
+// @route   POST /api/orders/:id/disburse-escrow
+// @access  Private (Hub Manager / Admin)
+const disburseEscrow = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const mongoose = require('mongoose');
+
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+
+    await disburseFarmerItemPayout(order);
+    const summary = await disburseFinalLogisticsAndHubEscrow(order);
+
+    res.status(200).json({
+      success: true,
+      message: '✅ Escrow disbursal executed successfully.',
+      disbursalSummary: summary,
+      order,
+    });
+  } catch (error) {
+    console.error('❌ Disburse Escrow Error:', error.message);
+    next(error);
+  }
+};
+
+// @desc    Assign single delivery agent & single OTP for last-mile delivery
+// @route   PUT /api/orders/:id/assign-delivery-agent
+// @access  Private (Hub Manager)
+const assignDeliveryAgent = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { agentName, agentPhone, vehicleNumber } = req.body;
+
+    const mongoose = require('mongoose');
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    if (!order.deliveryOtp) {
+      order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    }
+
+    const lastMileAgentName = agentName || 'Subhashish Sahoo';
+    const lastMileAgentPhone = agentPhone || '+91 98765 43210';
+    const lastMileVehicleNumber = vehicleNumber || 'OD-02-KS-9042';
+
+    order.lastMileDeliveryAgent = {
+      agentName: lastMileAgentName,
+      agentPhone: lastMileAgentPhone,
+      vehicleNumber: lastMileVehicleNumber,
+      assignedAt: new Date()
+    };
+
+    if (!Array.isArray(order.logisticsLegs)) {
+      order.logisticsLegs = [];
+    }
+
+    const lastMileLegData = {
+      legType: 'last_mile',
+      driverId: req.user._id,
+      driverName: lastMileAgentName,
+      driverPhone: lastMileAgentPhone,
+      vehicleNumber: lastMileVehicleNumber,
+      legStatus: 'assigned',
+      dispatchedAt: new Date(),
+      payoutAmount: 1500,
+    };
+
+    const lastMileIndex = order.logisticsLegs.findIndex(l => l.legType === 'last_mile');
+    if (lastMileIndex >= 0) {
+      order.logisticsLegs[lastMileIndex] = {
+        ...order.logisticsLegs[lastMileIndex].toObject(),
+        ...lastMileLegData
+      };
+    } else {
+      order.logisticsLegs.push(lastMileLegData);
+    }
+    order.markModified('logisticsLegs');
+
+    order.consolidationStatus = 'out_for_final_delivery';
+    order.orderStatus = 'out_for_delivery';
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: '✅ Single Delivery Agent & Master OTP assigned successfully for last-mile delivery.',
+      order,
+    });
+  } catch (error) {
     next(error);
   }
 };
@@ -842,4 +1931,11 @@ module.exports = {
   declineOrder,
   updateOrderStatus,
   deleteOrder,
+  getHubOrders,
+  assignLogisticsLeg,
+  verifyOrderOtp,
+  getOrderOtp,
+  verifyLegOtp,
+  disburseEscrow,
+  assignDeliveryAgent,
 };

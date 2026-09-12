@@ -9,7 +9,14 @@ const {
   acceptOrder,
   declineOrder,
   updateOrderStatus,
-  deleteOrder
+  deleteOrder,
+  getHubOrders,
+  assignLogisticsLeg,
+  verifyOrderOtp,
+  getOrderOtp,
+  verifyLegOtp,
+  disburseEscrow,
+  assignDeliveryAgent,
 } = require('../controllers/orderController');
 
 router.route('/')
@@ -18,6 +25,9 @@ router.route('/')
 
 router.route('/seller')
   .get(protect, getSellerOrders);
+
+router.route('/hub')
+  .get(protect, getHubOrders);
 
 router.route('/:id')
   .delete(protect, deleteOrder);
@@ -33,5 +43,23 @@ router.route('/:id/decline')
 
 router.route('/:id/status')
   .put(protect, updateOrderStatus);
+
+router.route('/:id/logistics-leg')
+  .put(protect, assignLogisticsLeg);
+
+router.route('/:id/verify-otp')
+  .post(protect, verifyOrderOtp);
+
+router.route('/:id/verify-leg-otp')
+  .post(protect, verifyLegOtp);
+
+router.route('/:id/disburse-escrow')
+  .post(protect, disburseEscrow);
+
+router.route('/:id/assign-delivery-agent')
+  .put(protect, assignDeliveryAgent);
+
+router.route('/:id/otp')
+  .get(protect, getOrderOtp);
 
 module.exports = router;

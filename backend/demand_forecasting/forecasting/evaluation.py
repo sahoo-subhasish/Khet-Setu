@@ -4,6 +4,7 @@ No random splitting anywhere: train -> validation -> test are contiguous
 chronological blocks, and all features/forecasts at time t use only data <= t.
 """
 
+from typing import Dict
 import numpy as np
 import pandas as pd
 from dataclasses import dataclass

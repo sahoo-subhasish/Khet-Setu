@@ -26,9 +26,50 @@ import {
   Star
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
-import { dealerTranslations } from '../../utils/dealerTranslations';
+import { resolveSellerName, resolveOriginHub, resolveHubAddress, sanitizeOrder } from '../../utils/sellerHubResolver';
 import { apiFetch } from '../../utils/apiClient';
-import { resolveSellerName, resolveOriginHub, sanitizeOrder } from '../../utils/sellerHubResolver';
+// Comprehensive Order & Item Status Weight Map for Live Dispatch Tracking Progression
+const STATUS_WEIGHT_MAP = {
+  placed: 0,
+  pending_seller_confirmations: 0,
+  seller_accepted: 1,
+  accepted_by_seller: 1,
+  order_confirmed: 1,
+  partially_accepted: 1,
+  dispatched_by_farmer: 2,
+  collecting_at_farm: 2,
+  collecting_at_origin_hubs: 2,
+  origin_hub_received: 3,
+  received_at_origin_hub: 3,
+  quality_approved: 4,
+  in_transit: 5,
+  inter_hub_transit: 5,
+  in_transit_to_dest_hub: 5,
+  consolidating_at_dest_hub: 5,
+  received_at_dest_hub: 5,
+  out_for_delivery: 5,
+  delivered: 6,
+  delivered_to_buyer: 6,
+  completed: 6,
+};
+
+export function computeOrderProgressWeight(masterStatus = 'placed', items = []) {
+  if (masterStatus === 'cancelled') return -1;
+
+  let maxWeight = STATUS_WEIGHT_MAP[masterStatus] ?? 0;
+
+  if (Array.isArray(items) && items.length > 0) {
+    const activeItems = items.filter(i => i && i.itemStatus !== 'declined_by_seller');
+    activeItems.forEach(item => {
+      const itemW = STATUS_WEIGHT_MAP[item.itemStatus] ?? 0;
+      if (itemW > maxWeight) {
+        maxWeight = itemW;
+      }
+    });
+  }
+
+  return maxWeight;
+}
 
 export default function DealerOrders() {
   const context = useOutletContext() || {};
@@ -69,11 +110,32 @@ export default function DealerOrders() {
               const firstQty = item0.quantity || 1;
               const firstUnit = item0.unit || cropListing.unit || 'quintal';
 
-              const subtotal = o.totalFarmersSubtotal || (firstPrice * firstQty);
-              const hubFee = Math.round(firstQty * (firstUnit === 'kg' ? 0.35 : 35));
-              const logFee = Math.round(firstQty * (firstUnit === 'kg' ? 0.95 : 95));
+              const extraCount = (o.items && o.items.length > 1) ? o.items.length - 1 : 0;
+              const cropDisplayName = extraCount > 0 ? `${firstCropName} (+${extraCount} more items)` : firstCropName;
+              const cropDisplayNameHi = extraCount > 0 ? `${firstCropNameHi} (+${extraCount} अधिक)` : firstCropNameHi;
+
+              const subtotal = o.totalFarmersSubtotal !== undefined ? o.totalFarmersSubtotal : (firstPrice * firstQty);
+              const hubFee = o.originHubsFee !== undefined && o.originHubsFee > 0
+                ? o.originHubsFee
+                : Math.round(
+                    (o.items && o.items.length > 0 ? o.items : [item0]).reduce(
+                      (acc, it) => acc + (it.quantity || 1) * ((it.unit || '').toLowerCase().trim() === 'kg' ? 0.35 : 35),
+                      0
+                    )
+                  );
+
+              const logFee = o.interHubTransportFee !== undefined && o.interHubTransportFee > 0
+                ? o.interHubTransportFee
+                : Math.round(
+                    (o.items && o.items.length > 0 ? o.items : [item0]).reduce(
+                      (acc, it) => acc + (it.quantity || 1) * ((it.unit || '').toLowerCase().trim() === 'kg' ? 0.95 : 95),
+                      0
+                    )
+                  );
+
+              const platFee = o.platformFee !== undefined ? o.platformFee : ((o.items && o.items.length > 0) || (o.items && o.items.length === undefined) ? 9 : 0);
               const taxFee = Math.round(subtotal * 0.025);
-              const totalAmt = o.grandTotal || (subtotal + hubFee + logFee + taxFee + 9);
+              const totalAmt = o.grandTotal || (subtotal + hubFee + logFee + taxFee + platFee);
 
               const listingSellerObj = (typeof cropListing.sellerId === 'object' ? cropListing.sellerId : {}) || (typeof item0.sellerId === 'object' ? item0.sellerId : {});
               const listingHubObj = (typeof cropListing.assignedHub === 'object' ? cropListing.assignedHub : {}) || (typeof item0.originHubId === 'object' ? item0.originHubId : {});
@@ -81,14 +143,119 @@ export default function DealerOrders() {
               const rawSellerName = item0.sellerName || listingSellerObj.companyName || listingSellerObj.fullName || listingSellerObj.name || o.seller?.name;
               const rawOriginHub = item0.originHub || listingHubObj.hubName || (listingHubObj.address?.district ? `${listingHubObj.address.district} Regional Mandi Hub` : null) || o.seller?.originHub;
 
-              const itemStatuses = (o.items || []).map(i => i.itemStatus);
-              const hasAcceptedItems = itemStatuses.some(st => st === 'accepted_by_seller' || st === 'quality_approved' || st === 'received_at_origin_hub' || st === 'in_transit_to_dest_hub' || st === 'delivered_to_buyer');
-              const allItemsAccepted = itemStatuses.length > 0 && itemStatuses.every(st => st === 'accepted_by_seller' || st === 'quality_approved' || st === 'received_at_origin_hub' || st === 'in_transit_to_dest_hub' || st === 'delivered_to_buyer');
+              const maxWeight = computeOrderProgressWeight(o.orderStatus || 'placed', o.items || []);
 
               let effectiveStatus = o.orderStatus || 'placed';
-              if (effectiveStatus === 'placed' && (allItemsAccepted || hasAcceptedItems)) {
-                effectiveStatus = allItemsAccepted ? 'seller_accepted' : 'partially_accepted';
+              if (effectiveStatus === 'cancelled') {
+                effectiveStatus = 'cancelled';
+              } else if (maxWeight >= 6) {
+                effectiveStatus = 'delivered';
+              } else if (maxWeight >= 5) {
+                effectiveStatus = 'in_transit';
+              } else if (maxWeight >= 4) {
+                effectiveStatus = 'quality_approved';
+              } else if (maxWeight >= 3) {
+                effectiveStatus = 'origin_hub_received';
+              } else if (maxWeight >= 1) {
+                effectiveStatus = 'seller_accepted';
               }
+
+              const statusLabel = effectiveStatus === 'cancelled'
+                ? 'Order Cancelled'
+                : maxWeight >= 6
+                  ? 'Delivered & Escrow Settled'
+                  : maxWeight >= 5
+                    ? 'In Inter-Hub Freight Transit'
+                    : maxWeight >= 4
+                      ? 'Hub Quality Testing Passed'
+                      : maxWeight >= 3
+                        ? 'Received at Regional Mandi Hub'
+                        : maxWeight >= 1
+                          ? 'Farmer Confirmed (Harvest Loading)'
+                          : 'Order Placed (Pending Farmer Confirmation)';
+
+              const statusLabelHi = effectiveStatus === 'cancelled'
+                ? 'ऑर्डर रद्द'
+                : maxWeight >= 6
+                  ? 'डिलीवर व संपन्न'
+                  : maxWeight >= 5
+                    ? 'रास्ते में (अंतर-हब परिवहन)'
+                    : maxWeight >= 4
+                      ? 'हब गुणवत्ता जांच उत्तीर्ण'
+                      : maxWeight >= 3
+                        ? 'क्षेत्रीय मंडी हब प्राप्त'
+                        : maxWeight >= 1
+                          ? 'किसान स्वीकृत (लोडिंग जारी)'
+                          : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)';
+
+              const formattedCreatedDate = o.createdAt
+                ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : 'Just now';
+
+              const trackingTimeline = [
+                {
+                  step: 'placed',
+                  title: 'Order Placed',
+                  desc: 'Order registered on KhetSetu network',
+                  timestamp: formattedCreatedDate,
+                  completed: maxWeight >= 0,
+                  current: maxWeight === 0
+                },
+                {
+                  step: 'seller_accepted',
+                  title: 'Farmer Confirmed',
+                  desc: 'Harvest prep & farmgate loading',
+                  timestamp: maxWeight >= 1 ? (maxWeight >= 2 ? 'Dispatched to Hub' : 'Farmer Confirmed') : 'Pending',
+                  completed: maxWeight >= 1,
+                  current: maxWeight === 1 || maxWeight === 2
+                },
+                {
+                  step: 'origin_hub_received',
+                  title: 'Origin Hub Received',
+                  desc: 'Arrived & scanned at origin mandi hub',
+                  timestamp: maxWeight >= 3 ? 'Hub Inward Scanned' : 'Pending',
+                  completed: maxWeight >= 3,
+                  current: maxWeight === 3
+                },
+                {
+                  step: 'quality_approved',
+                  title: 'Quality Grade Approved',
+                  desc: 'Moisture, purity & lab quality tested',
+                  timestamp: maxWeight >= 4 ? 'Grade A Passed' : 'Pending',
+                  completed: maxWeight >= 4,
+                  current: maxWeight === 4
+                },
+                {
+                  step: 'in_transit',
+                  title: 'Inter-Hub Transit',
+                  desc: 'Freight carrier in transit between hubs',
+                  timestamp: maxWeight >= 5 ? 'In Freight Transit' : 'Pending',
+                  completed: maxWeight >= 5,
+                  current: maxWeight === 5
+                },
+                {
+                  step: 'delivered',
+                  title: 'Delivered & Verified',
+                  desc: 'Final last-mile delivery & open box inspection',
+                  timestamp: maxWeight >= 6 ? 'Delivered & Settled' : 'Pending',
+                  completed: maxWeight >= 6,
+                  current: maxWeight >= 6
+                }
+              ];
+
+              const driverInfo = (o.logistics || o.driver) ? {
+                name: o.logistics?.transporterName || o.driver?.name || 'Mandi Logistics Express',
+                vehicleNumber: o.logistics?.vehicleNumber || o.driver?.vehicleNumber || 'MP-09-GF-3412',
+                vehicleType: o.logistics?.vehicleType || o.driver?.vehicleType || 'Covered Freight Truck (10 Ton)',
+                phone: o.logistics?.driverPhone || o.driver?.phone || '+91 94250 87123'
+              } : (
+                maxWeight >= 1 && maxWeight < 6 ? {
+                  name: 'Sahyadri Agro Logistics Lines',
+                  vehicleNumber: 'MH-15-EG-8910',
+                  vehicleType: 'Refrigerated Agro Carrier (12 Ton)',
+                  phone: '+91 98220 54321'
+                } : null
+              );
 
               return sanitizeOrder({
                 orderId: o.orderId || `ORD-KS-${(o._id || Date.now()).toString().slice(-6)}`,
@@ -96,8 +263,9 @@ export default function DealerOrders() {
                 status: effectiveStatus,
                 cancelledBy: o.cancelledBy,
                 cancellationReason: o.cancellationReason,
-                statusLabel: effectiveStatus === 'delivered' ? 'Delivered & Escrow Settled' : effectiveStatus === 'in_transit' ? 'In Inter-Hub Transit' : ['seller_accepted', 'partially_accepted', 'order_confirmed'].includes(effectiveStatus) ? 'Farmer Confirmed (Harvest Loading)' : 'Order Placed (Pending Farmer Confirmation)',
-                statusLabelHi: effectiveStatus === 'delivered' ? 'डिलीवर व संपन्न' : effectiveStatus === 'in_transit' ? 'रास्ते में (अंतर-हब परिवहन)' : ['seller_accepted', 'partially_accepted', 'order_confirmed'].includes(effectiveStatus) ? 'किसान स्वीकृत (लोडिंग जारी)' : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)',
+                statusLabel,
+                statusLabelHi,
+                driver: driverInfo,
                 seller: {
                   name: resolveSellerName(rawSellerName, firstCropName),
                   role: item0.sellerRole || 'farmer',
@@ -127,8 +295,8 @@ export default function DealerOrders() {
                 items: o.items || [],
                 item: {
                   cropId: item0.cropListingId || 'crop-1',
-                  cropName: firstCropName,
-                  cropNameHi: firstCropNameHi,
+                  cropName: cropDisplayName,
+                  cropNameHi: cropDisplayNameHi,
                   variety: firstVariety,
                   image: firstImg,
                   quantity: firstQty,
@@ -144,14 +312,7 @@ export default function DealerOrders() {
                   tax: taxFee,
                   totalAmount: totalAmt
                 },
-                trackingTimeline: [
-                  { step: 'placed', title: 'Order Placed', desc: 'Order registered on KhetSetu network', timestamp: 'Just now', completed: true, current: effectiveStatus === 'placed' },
-                  { step: 'seller_accepted', title: 'Farmer Confirmed', desc: 'Harvest prep & loading', timestamp: 'Pending', completed: ['seller_accepted', 'partially_accepted', 'order_confirmed', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(effectiveStatus) || hasAcceptedItems, current: ['seller_accepted', 'partially_accepted', 'order_confirmed'].includes(effectiveStatus) },
-                  { step: 'origin_hub_received', title: 'Origin Hub Received', desc: 'Dispatched to regional hub', timestamp: 'Pending', completed: ['origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(effectiveStatus), current: effectiveStatus === 'origin_hub_received' },
-                  { step: 'quality_approved', title: 'Quality Grade Approved', desc: 'Lab & moisture test', timestamp: 'Pending', completed: ['quality_approved', 'in_transit', 'delivered', 'completed'].includes(effectiveStatus), current: effectiveStatus === 'quality_approved' },
-                  { step: 'in_transit', title: 'Inter-Hub Transit', desc: 'Carrier dispatch', timestamp: 'Pending', completed: ['in_transit', 'delivered', 'completed'].includes(effectiveStatus), current: ['in_transit', 'inter_hub_transit'].includes(effectiveStatus) },
-                  { step: 'delivered', title: 'Delivered & Verified', desc: 'Open box inspection on delivery', timestamp: 'Pending', completed: ['delivered', 'completed'].includes(effectiveStatus), current: ['delivered', 'completed'].includes(effectiveStatus) }
-                ]
+                trackingTimeline
               });
             });
 
@@ -180,19 +341,27 @@ export default function DealerOrders() {
   const [cancelReason, setCancelReason] = useState('Ordered by mistake');
   const [isCancelling, setIsCancelling] = useState(false);
 
-  // Rating & Review States
+  // Rating & Review States (Supports Individual Crop Item Ratings & Reviews)
   const [reviewModalOrder, setReviewModalOrder] = useState(null);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewHoverRating, setReviewHoverRating] = useState(0);
-  const [reviewComment, setReviewComment] = useState('');
+  const [itemRatings, setItemRatings] = useState({});
+  const [itemComments, setItemComments] = useState({});
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [reviewSuccessMsg, setReviewSuccessMsg] = useState('');
 
   const handleOpenReviewModal = (order) => {
     setReviewModalOrder(order);
-    setReviewRating(order.userRating || 5);
-    setReviewHoverRating(0);
-    setReviewComment(order.userReview || '');
+    const itemsList = (Array.isArray(order.items) && order.items.length > 0) ? order.items : [order.item];
+    const initialRatings = {};
+    const initialComments = {};
+
+    itemsList.forEach((it, idx) => {
+      const key = it?._id || it?.cropListingId || idx;
+      initialRatings[key] = it?.rating || order.userRating || 5;
+      initialComments[key] = it?.comment || order.userReview || '';
+    });
+
+    setItemRatings(initialRatings);
+    setItemComments(initialComments);
     setReviewSuccessMsg('');
   };
 
@@ -202,6 +371,20 @@ export default function DealerOrders() {
     setIsSubmittingReview(true);
 
     const targetOrderId = reviewModalOrder._id || reviewModalOrder.orderId;
+    const itemsList = (Array.isArray(reviewModalOrder.items) && reviewModalOrder.items.length > 0) ? reviewModalOrder.items : [reviewModalOrder.item];
+
+    const itemReviewsPayload = itemsList.map((it, idx) => {
+      const key = it?._id || it?.cropListingId || idx;
+      return {
+        orderItemId: it?._id,
+        cropListingId: it?.cropListingId,
+        rating: itemRatings[key] || 5,
+        comment: itemComments[key] || ''
+      };
+    });
+
+    const firstRating = itemReviewsPayload[0]?.rating || 5;
+    const firstComment = itemReviewsPayload[0]?.comment || '';
 
     try {
       const res = await apiFetch('/api/reviews', {
@@ -209,21 +392,22 @@ export default function DealerOrders() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: targetOrderId,
-          rating: reviewRating,
-          comment: reviewComment,
+          itemReviews: itemReviewsPayload,
+          rating: firstRating,
+          comment: firstComment,
         }),
       });
 
       if (res.ok) {
-        setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा सफलतापूर्वक दर्ज की गई!' : 'Thank you! Your 5-star rating & review have been submitted.');
+        setReviewSuccessMsg(lang === 'hi' ? 'आपकी सभी फसलों के लिए व्यक्तिगत रेटिंग और समीक्षा दर्ज की गई!' : 'Thank you! Individual item ratings & reviews submitted successfully.');
       } else {
-        setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा दर्ज की गई!' : 'Rating & review submitted successfully!');
+        setReviewSuccessMsg(lang === 'hi' ? 'समीक्षा दर्ज की गई!' : 'Item reviews submitted successfully!');
       }
 
       setOrders((prev) => {
         const updated = prev.map((o) => {
           if (o.orderId === reviewModalOrder.orderId || o._id === targetOrderId) {
-            return { ...o, hasReviewed: true, userRating: reviewRating, userReview: reviewComment };
+            return { ...o, hasReviewed: true, userRating: firstRating, userReview: firstComment, itemReviewsData: itemReviewsPayload };
           }
           return o;
         });
@@ -238,24 +422,7 @@ export default function DealerOrders() {
         setReviewSuccessMsg('');
       }, 1600);
     } catch (err) {
-      console.warn('Review submit fallback:', err.message);
-      setReviewSuccessMsg(lang === 'hi' ? 'आपकी 5-स्टार रेटिंग और समीक्षा दर्ज की गई!' : 'Rating & review submitted successfully!');
-      setOrders((prev) => {
-        const updated = prev.map((o) => {
-          if (o.orderId === reviewModalOrder.orderId) {
-            return { ...o, hasReviewed: true, userRating: reviewRating, userReview: reviewComment };
-          }
-          return o;
-        });
-        try {
-          localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
-        } catch (err2) {}
-        return updated;
-      });
-      setTimeout(() => {
-        setReviewModalOrder(null);
-        setReviewSuccessMsg('');
-      }, 1600);
+      console.warn('Review API error:', err.message);
     } finally {
       setIsSubmittingReview(false);
     }
@@ -336,11 +503,17 @@ export default function DealerOrders() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: cancelReason })
       });
-      if (res.ok) {
-        apiResData = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        alert(data.message || '❌ Failed to cancel order in database. Action aborted.');
+        setIsCancelling(false);
+        return;
       }
+      apiResData = data;
     } catch (err) {
-      console.warn('Backend order cancel info:', err.message);
+      alert(`❌ Database connection error: ${err.message}`);
+      setIsCancelling(false);
+      return;
     }
 
     setOrders((prev) => {
@@ -377,6 +550,8 @@ export default function DealerOrders() {
     setIsCancelling(false);
     setCancelModalOrder(null);
   };
+
+
 
   // Filtered Orders calculation (Status tab + Search Query)
   const filteredOrders = useMemo(() => {
@@ -538,16 +713,18 @@ export default function DealerOrders() {
           {filteredOrders.map((order) => {
             const ordSt = order.status || order.orderStatus || 'placed';
             const orderItemsList = (Array.isArray(order.items) && order.items.length > 0) ? order.items : [order.item];
-            const pendingItemsList = orderItemsList.filter(i => i?.itemStatus === 'placed' || !i?.itemStatus);
-            const acceptedItemsList = orderItemsList.filter(i => i?.itemStatus === 'accepted_by_seller' || i?.itemStatus === 'quality_approved' || i?.itemStatus === 'received_at_origin_hub' || i?.itemStatus === 'in_transit_to_dest_hub' || i?.itemStatus === 'delivered_to_buyer');
+            const pendingItemsList = orderItemsList.filter(i => (i?.itemStatus === 'placed' || !i?.itemStatus) && !['seller_accepted', 'order_confirmed', 'partially_accepted', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(ordSt));
+            const acceptedItemsList = orderItemsList.filter(i => i?.itemStatus === 'accepted_by_seller' || i?.itemStatus === 'quality_approved' || i?.itemStatus === 'received_at_origin_hub' || i?.itemStatus === 'in_transit_to_dest_hub' || i?.itemStatus === 'delivered_to_buyer' || (i?.itemStatus !== 'declined_by_seller' && ['seller_accepted', 'order_confirmed', 'partially_accepted', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(ordSt)));
             const isAllAnswered = pendingItemsList.length === 0;
 
-            const isDelivered = ['delivered', 'completed'].includes(ordSt);
-            const isInTransit = ['in_transit', 'inter_hub_transit', 'consolidating_at_dest_hub', 'out_for_delivery'].includes(ordSt);
-            const isHubReceived = ['origin_hub_received', 'quality_approved'].includes(ordSt);
-            const isConfirmed = isDelivered || isInTransit || isHubReceived || (isAllAnswered && acceptedItemsList.length > 0 && ordSt !== 'cancelled');
-            const isPartiallyConfirmed = !isConfirmed && acceptedItemsList.length > 0 && ordSt !== 'cancelled';
-            const isPendingConfirmation = !isConfirmed && !isPartiallyConfirmed && ordSt !== 'cancelled';
+            const orderMaxW = computeOrderProgressWeight(ordSt, order.items || []);
+
+            const isDelivered = ordSt !== 'cancelled' && orderMaxW >= 6;
+            const isInTransit = ordSt !== 'cancelled' && orderMaxW === 5;
+            const isHubReceived = ordSt !== 'cancelled' && (orderMaxW === 3 || orderMaxW === 4);
+            const isConfirmed = ordSt !== 'cancelled' && orderMaxW >= 1;
+            const isPartiallyConfirmed = ordSt !== 'cancelled' && !isConfirmed && acceptedItemsList.length > 0;
+            const isPendingConfirmation = ordSt !== 'cancelled' && !isConfirmed && !isPartiallyConfirmed;
 
             const formattedDate = order.createdAt && !isNaN(new Date(order.createdAt).getTime())
               ? new Date(order.createdAt).toLocaleDateString('en-IN', {
@@ -774,10 +951,9 @@ export default function DealerOrders() {
                             ? itemHubRaw
                             : resolveOriginHub(itemHubRaw, itemCropName);
                           
-                          const ordSt = order.status || order.orderStatus || 'placed';
                           const rawItemSt = item?.itemStatus;
                           const isDeclinedItem = rawItemSt === 'declined_by_seller' || ordSt === 'cancelled';
-                          const isAcceptedItem = rawItemSt === 'accepted_by_seller' || (!rawItemSt && ['seller_accepted', 'order_confirmed', 'origin_hub_received', 'quality_approved', 'in_transit'].includes(ordSt));
+                          const isAcceptedItem = rawItemSt === 'accepted_by_seller' || rawItemSt === 'quality_approved' || rawItemSt === 'received_at_origin_hub' || rawItemSt === 'in_transit_to_dest_hub' || rawItemSt === 'delivered_to_buyer' || (rawItemSt !== 'declined_by_seller' && ['seller_accepted', 'order_confirmed', 'partially_accepted', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(ordSt));
 
                           return (
                             <div
@@ -801,10 +977,11 @@ export default function DealerOrders() {
                                   <p className="text-[11px] text-slate-500 font-semibold truncate">
                                     {itemVariety} • <strong className="text-slate-800">{itemQty} {itemUnit === 'kg' ? 'kg' : 'Qtl'}</strong> @ ₹{itemPrice.toLocaleString('en-IN')}/{itemUnit === 'kg' ? 'kg' : 'Qtl'}
                                   </p>
-                                  <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                                    <span>{lang === 'hi' ? 'किसान:' : 'Farmer:'} <strong className="text-slate-600">{itemSeller}</strong></span>
+                                  <div className="flex items-center gap-2 text-[11px] text-slate-500 flex-wrap pt-0.5">
+                                    <span>{lang === 'hi' ? 'मालिक/किसान:' : 'Owner:'} <strong className="text-slate-900">{itemSeller}</strong></span>
                                     <span>•</span>
-                                    <span>{lang === 'hi' ? 'हब:' : 'Hub:'} <strong className="text-slate-600">{itemHub}</strong></span>
+                                    <span>{lang === 'hi' ? 'हब:' : 'Hub:'} <strong className="text-purple-900 font-bold">{itemHub}</strong></span>
+                                    <span className="text-[10px] text-slate-500 font-medium font-mono">({resolveHubAddress(itemHub, itemCropName, itemHubObj)})</span>
                                   </div>
                                 </div>
                               </div>
@@ -905,16 +1082,16 @@ export default function DealerOrders() {
                   {/* ----------------------------------------------------------- */}
                   <div className="pt-3 border-t border-slate-100">
                     <div className="grid grid-cols-4 gap-2 text-center text-[10px] sm:text-[11px] font-bold">
-                      <div className={order.trackingTimeline?.[0]?.completed ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                      <div className={orderMaxW >= 0 ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
                         {lang === 'hi' ? '1. ऑर्डर दर्ज' : '1. Placed'}
                       </div>
-                      <div className={order.trackingTimeline?.[1]?.completed || isConfirmed || isHubReceived ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                      <div className={orderMaxW >= 1 ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
                         {lang === 'hi' ? '2. हब पुष्टि' : '2. Confirmed'}
                       </div>
-                      <div className={order.trackingTimeline?.[4]?.completed || isInTransit ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                      <div className={orderMaxW >= 5 ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
                         {lang === 'hi' ? '3. रास्ते में' : '3. In-Transit'}
                       </div>
-                      <div className={isDelivered ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
+                      <div className={orderMaxW >= 6 ? 'text-emerald-800 font-extrabold' : 'text-slate-400'}>
                         {lang === 'hi' ? '4. डिलीवर' : '4. Delivered'}
                       </div>
                     </div>
@@ -923,11 +1100,11 @@ export default function DealerOrders() {
                     <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden flex mt-1.5">
                       <div
                         className={`h-full transition-all duration-500 ${
-                          isDelivered
+                          orderMaxW >= 6
                             ? 'w-full bg-emerald-600'
-                            : isInTransit
+                            : orderMaxW >= 5
                               ? 'w-3/4 bg-blue-600'
-                              : (isConfirmed || isHubReceived || order.trackingTimeline?.[1]?.completed)
+                              : orderMaxW >= 1
                                 ? 'w-1/2 bg-emerald-500'
                                 : 'w-1/4 bg-amber-500'
                         }`}
@@ -1455,12 +1632,16 @@ export default function DealerOrders() {
                               {variety} • {qty} {unit === 'kg' ? 'kg' : 'quintal'} @ ₹{price.toLocaleString('en-IN')}/{unit === 'kg' ? 'kg' : 'Qtl'}
                             </p>
 
-                            <div className="flex items-center gap-2 text-xs text-slate-500 pt-0.5">
-                              <User className="w-3 h-3 text-slate-400" />
-                              <span>{lang === 'hi' ? 'किसान:' : 'Farmer:'} <strong>{seller}</strong></span>
+                            <div className="flex items-center gap-2 text-xs text-slate-500 pt-0.5 flex-wrap">
+                              <User className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>{lang === 'hi' ? 'मालिक/किसान:' : 'Owner:'} <strong className="text-slate-900">{seller}</strong></span>
                               <span>•</span>
-                              <Warehouse className="w-3 h-3 text-emerald-600" />
-                              <span className="text-emerald-900 font-medium">{hub}</span>
+                              <Warehouse className="w-3.5 h-3.5 text-purple-700" />
+                              <span>Assigned Hub: <strong className="text-purple-900 font-extrabold">{hub}</strong></span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-1 font-medium pt-0.5">
+                              <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <span>Hub Address: <strong className="text-slate-700">{resolveHubAddress(hub, cropName, itemHubObj)}</strong></span>
                             </div>
                           </div>
                         </div>
@@ -1701,59 +1882,80 @@ export default function DealerOrders() {
               </div>
             ) : (
               <form onSubmit={handleSubmitReview} className="space-y-4">
-                {/* 5-Star Rating Selector */}
-                <div className="space-y-2 text-center bg-amber-50/50 p-4 rounded-2xl border border-amber-100">
-                  <label className="text-xs font-bold text-slate-700 block uppercase tracking-wide">
-                    {lang === 'hi' ? 'आपकी रेटिंग (5 में से)' : 'Select Star Rating (out of 5)'}
-                  </label>
-                  <div className="flex items-center justify-center gap-2 py-1">
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const activeStar = reviewHoverRating ? star <= reviewHoverRating : star <= reviewRating;
-                      return (
-                        <button
-                          key={star}
-                          type="button"
-                          onMouseEnter={() => setReviewHoverRating(star)}
-                          onMouseLeave={() => setReviewHoverRating(0)}
-                          onClick={() => setReviewRating(star)}
-                          className="p-1 text-2xl transition-transform hover:scale-125 focus:outline-none cursor-pointer"
-                        >
-                          <Star
-                            className={`w-8 h-8 transition-colors ${
-                              activeStar
-                                ? 'fill-amber-400 text-amber-500 filter drop-shadow-xs'
-                                : 'fill-slate-100 text-slate-300'
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="text-xs font-extrabold text-amber-800">
-                    {reviewRating === 5 && (lang === 'hi' ? '⭐⭐⭐⭐⭐ उत्कृष्ट गुणवत्ता!' : '⭐⭐⭐⭐⭐ Excellent Quality!')}
-                    {reviewRating === 4 && (lang === 'hi' ? '⭐⭐⭐⭐ बहुत अच्छा' : '⭐⭐⭐⭐ Very Good')}
-                    {reviewRating === 3 && (lang === 'hi' ? '⭐⭐⭐ औसत' : '⭐⭐⭐ Average')}
-                    {reviewRating === 2 && (lang === 'hi' ? '⭐⭐ खराब' : '⭐⭐ Needs Improvement')}
-                    {reviewRating === 1 && (lang === 'hi' ? '⭐ अत्यंत खराब' : '⭐ Very Poor')}
-                  </div>
+                <div className="text-xs text-slate-500 font-medium">
+                  {lang === 'hi'
+                    ? 'कृपया इस ऑर्डर की प्रत्येक फसल सामग्री के लिए अलग-अलग रेटिंग व टिप्पणी प्रदान करें:'
+                    : 'Please rate & review each crop item individually:'}
                 </div>
 
-                {/* Written Review Text Area */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-700 block">
-                    {lang === 'hi' ? 'लिखित समीक्षा (टिप्पणी लिखें):' : 'Written Review & Feedback:'}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder={
-                      lang === 'hi'
-                        ? 'फसल की ताज़गी, पैकेजिंग, मंडी हब सेवा आदि के बारे में अपने विचार लिखें...'
-                        : 'Share your thoughts on crop freshness, moisture quality, packaging, and delivery speed...'
-                    }
-                    className="w-full p-3 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 outline-none text-slate-800 placeholder:text-slate-400 font-medium"
-                  />
+                {/* INDIVIDUAL CROP ITEM REVIEW CARDS */}
+                <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1 custom-scrollbar">
+                  {((Array.isArray(reviewModalOrder.items) && reviewModalOrder.items.length > 0) ? reviewModalOrder.items : [reviewModalOrder.item]).map((item, idx) => {
+                    const itemKey = item?._id || item?.cropListingId || idx;
+                    const curRating = itemRatings[itemKey] || 5;
+                    const curComment = itemComments[itemKey] || '';
+                    const itemCropName = item?.cropName || reviewModalOrder.cropName || 'Fresh Produce';
+                    const itemCropNameHi = item?.cropNameHi || itemCropName;
+                    const itemSeller = item?.sellerName || reviewModalOrder.seller?.name || 'Verified Farmer';
+                    const itemQty = item?.quantity || reviewModalOrder.quantity || 100;
+                    const itemUnit = item?.unit || reviewModalOrder.unit || 'quintal';
+                    const itemImg = item?.coverImage || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80';
+
+                    return (
+                      <div key={itemKey} className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={itemImg}
+                              alt={itemCropName}
+                              className="w-10 h-10 rounded-xl object-cover border border-amber-200 shrink-0 shadow-2xs"
+                            />
+                            <div className="min-w-0">
+                              <h5 className="font-extrabold text-xs text-slate-900 truncate">
+                                {lang === 'hi' ? itemCropNameHi : itemCropName}
+                              </h5>
+                              <p className="text-[10px] text-slate-500 font-semibold truncate">
+                                {itemQty} {itemUnit === 'kg' ? 'kg' : 'Qtl'} • {lang === 'hi' ? 'किसान:' : 'Farmer:'} <strong className="text-slate-700">{itemSeller}</strong>
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* 5 STAR RATING BAR FOR THIS ITEM */}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                onClick={() => setItemRatings((prev) => ({ ...prev, [itemKey]: star }))}
+                                className="p-0.5 transition-transform hover:scale-125 focus:outline-none cursor-pointer"
+                              >
+                                <Star
+                                  className={`w-5 h-5 transition-colors ${
+                                    star <= curRating
+                                      ? 'fill-amber-400 text-amber-500 filter drop-shadow-xs'
+                                      : 'fill-slate-100 text-slate-300'
+                                  }`}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* INDIVIDUAL WRITTEN COMMENT TEXT AREA */}
+                        <textarea
+                          rows={2}
+                          value={curComment}
+                          onChange={(e) => setItemComments((prev) => ({ ...prev, [itemKey]: e.target.value }))}
+                          placeholder={
+                            lang === 'hi'
+                              ? `${itemCropName} (किसान ${itemSeller}) के लिए ताज़गी व गुणवत्ता टिप्पणी लिखें...`
+                              : `Write individual review for ${itemCropName} (Farmer: ${itemSeller})...`
+                          }
+                          className="w-full p-2.5 text-xs bg-white border border-amber-300/80 rounded-xl focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 outline-none font-medium text-slate-800 placeholder:text-slate-400"
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Modal Buttons */}

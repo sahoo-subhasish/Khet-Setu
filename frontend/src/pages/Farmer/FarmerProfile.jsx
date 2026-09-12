@@ -3,12 +3,20 @@ import { useOutletContext, useNavigate } from 'react-router-dom';
 import { 
   Package, 
   ShoppingCart, 
-  Star 
+  Star,
+  Warehouse,
+  MapPin,
+  Phone,
+  Truck,
+  Navigation,
+  ShieldCheck,
+  Building
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { farmerTranslations } from '../../utils/farmerTranslations';
 import SoldProductsChart from '../../components/farmer/SoldProductsChart';
 import { apiFetch } from '../../utils/apiClient';
+import { resolveOriginHub, resolveHubAddress, resolveHubDistance } from '../../utils/sellerHubResolver';
 
 export default function FarmerProfile() {
   const context = useOutletContext() || {};
@@ -38,8 +46,9 @@ export default function FarmerProfile() {
     return null;
   });
 
-  // Backend Dynamic Stats State
+  // Backend Dynamic Stats & Real Seller Orders State
   const [serverStats, setServerStats] = useState(null);
+  const [sellerOrders, setSellerOrders] = useState([]);
 
   // Fetch real-time stats from backend API + sync profile
   useEffect(() => {
@@ -58,7 +67,20 @@ export default function FarmerProfile() {
       }
 
       try {
-        // 2. Fetch full profile from /api/profile/me
+        // 2. Fetch real seller orders from /api/orders/seller
+        const ordersRes = await apiFetch('/api/orders/seller');
+        if (ordersRes.ok) {
+          const ordersJson = await ordersRes.json();
+          if (ordersJson.success && Array.isArray(ordersJson.orders)) {
+            setSellerOrders(ordersJson.orders);
+          }
+        }
+      } catch (err) {
+        console.warn('Backend seller orders fetch fallback:', err.message);
+      }
+
+      try {
+        // 3. Fetch full profile from /api/profile/me
         const profRes = await apiFetch('/api/profile/me');
         if (profRes.ok) {
           const profJson = await profRes.json();
@@ -67,6 +89,7 @@ export default function FarmerProfile() {
               ...prev,
               user: profJson.user,
               profileData: profJson.roleProfile || prev?.profileData,
+              savedFields: profJson.savedFields || prev?.savedFields
             }));
           }
         }
@@ -95,16 +118,47 @@ export default function FarmerProfile() {
     '';
 
   // Dynamic real-time calculations (Backend API primary, localStorage fallback)
-  const totalProducts = serverStats?.totalProducts ?? liveCrops.length;
-
-  const formattedRevenue = serverStats?.formattedRevenue || '₹0';
-
-  const totalOrders = serverStats?.totalOrders ?? (profileData?.totalOrders || 0);
-
-  const averageRating = serverStats?.averageRating || profileData?.rating || 0;
-  const reviewCount = serverStats?.reviewCount || profileData?.reviewCount || 0;
+  const totalProducts = Number(serverStats?.totalProducts ?? liveCrops.length) || 0;
+  const rawRev = serverStats?.revenue ?? 0;
+  const formattedRevenue = typeof serverStats?.formattedRevenue === 'string'
+    ? serverStats.formattedRevenue
+    : `₹${(Number(rawRev) || 0).toLocaleString('en-IN')}`;
+  const totalOrders = Number(serverStats?.totalOrders ?? (profileData?.totalOrders || 0)) || 0;
+  const averageRating = Number(serverStats?.averageRating || profileData?.rating || 0) || 0;
+  const reviewCount = Number(serverStats?.reviewCount || profileData?.reviewCount || 0) || 0;
 
   const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
+
+  // Assigned Hub & Location Distance Details
+  const assignedHubObj = profileData?.profileData?.assignedHub;
+  const farmerAddress = profileData?.profileData?.address || profileData?.savedFields?.address;
+  const isValidHubObj = Boolean(assignedHubObj && typeof assignedHubObj === 'object');
+
+  const assignedHubName = (isValidHubObj && assignedHubObj.hubName)
+    ? assignedHubObj.hubName
+    : resolveOriginHub(null, '', farmerAddress);
+
+  const assignedHubCode = (isValidHubObj && assignedHubObj.hubCode)
+    ? assignedHubObj.hubCode
+    : 'HUB-KNL-01';
+
+  const assignedHubPhone = (isValidHubObj && assignedHubObj.contactPhone)
+    ? assignedHubObj.contactPhone
+    : '+91 98120 77112';
+
+  const assignedHubManager = (isValidHubObj && assignedHubObj.managerId?.name)
+    ? assignedHubObj.managerId.name
+    : 'Regional Mandi Incharge';
+
+  const assignedHubAddress = resolveHubAddress(
+    assignedHubName,
+    '',
+    isValidHubObj ? assignedHubObj : null
+  );
+
+  const hubDistance = (isValidHubObj && assignedHubObj.distanceKm)
+    ? `${assignedHubObj.distanceKm} km`
+    : resolveHubDistance(farmerAddress, assignedHubName);
 
   // Translations / strings mapped cleanly
   const content = {
@@ -144,6 +198,11 @@ export default function FarmerProfile() {
 
   const currentText = content[lang] || content.en;
 
+  const numProducts = Number(totalProducts) || 0;
+  const numOrders = Number(totalOrders) || 0;
+  const numRating = Number(averageRating) || 0;
+  const numReviews = Number(reviewCount) || 0;
+
   return (
     <div className="space-y-5 pb-8">
       {/* MAIN HEADER SECTION */}
@@ -154,6 +213,70 @@ export default function FarmerProfile() {
         <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
           {currentText.subtitle}
         </p>
+      </div>
+
+      {/* ASSIGNED REGIONAL MANDI HUB & LOCATION DISTANCE BANNER */}
+      <div className="bg-gradient-to-r from-emerald-900 via-emerald-850 to-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-emerald-800 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-800/80 pb-3.5">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-emerald-700/60 text-emerald-200 border border-emerald-500/30">
+              <Warehouse className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/30">
+                  {lang === 'hi' ? 'संबद्ध कृषि मंडी हब' : 'Assigned Regional Mandi Hub'}
+                </span>
+                {hubDistance && (
+                  <span className="text-[10px] font-extrabold bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded border border-amber-400/30 flex items-center gap-1">
+                    <Navigation className="w-3 h-3 text-amber-400" />
+                    <span>{hubDistance} {lang === 'hi' ? 'खेत से दूर' : 'from your farm'}</span>
+                  </span>
+                )}
+              </div>
+              <h3 className="text-lg font-extrabold text-white mt-1">
+                {assignedHubName}
+              </h3>
+            </div>
+          </div>
+
+          <div className="font-mono text-xs bg-emerald-950/80 px-3 py-1.5 rounded-xl text-emerald-300 border border-emerald-800 self-start sm:self-auto">
+            Code: <strong className="text-white">{assignedHubCode}</strong>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          {/* Box 1: Hub Address & Location */}
+          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
+            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>{lang === 'hi' ? 'हब का पता' : 'Assigned Hub Address'}</span>
+            </span>
+            <div className="font-bold text-slate-100 leading-snug">
+              {assignedHubAddress}
+            </div>
+          </div>
+
+          {/* Box 2: Hub Contact & Helplines */}
+          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
+            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
+              <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>{lang === 'hi' ? 'हब संपर्क एवं प्रबंधक' : 'Hub Phone & Manager'}</span>
+            </span>
+            <div className="font-bold text-slate-100">{assignedHubPhone}</div>
+            <div className="text-[11px] text-emerald-200/80">Incharge: {assignedHubManager}</div>
+          </div>
+
+          {/* Box 3: Distance & Logistics Slot */}
+          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
+            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
+              <Truck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>{lang === 'hi' ? 'खेत से दूरी व लॉजिस्टिक्स' : 'Farm Proximity & Logistics'}</span>
+            </span>
+            <div className="font-bold text-amber-300 text-sm">{hubDistance} {lang === 'hi' ? 'दूरी' : 'Distance'}</div>
+            <div className="text-[11px] text-emerald-200/80">First-Mile Farmgate Pickup Active</div>
+          </div>
+        </div>
       </div>
 
       {/* 4 STATS METRIC CARDS ROW */}
@@ -170,7 +293,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {totalProducts}
+              {numProducts}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.activeListings}
@@ -193,7 +316,7 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {totalOrders}
+              {numOrders}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
               {currentText.cards.allTimeOrders}
@@ -233,17 +356,17 @@ export default function FarmerProfile() {
           </div>
           <div className="mt-2.5">
             <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {averageRating > 0 ? averageRating.toFixed(1) : 'N/A'}
+              {numRating > 0 ? numRating.toFixed(1) : 'N/A'}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 font-medium">
-              {currentText.cards.ratingSub}
+              {numReviews > 0 ? (lang === 'hi' ? `${numReviews} समीक्षाओं से` : `From ${numReviews} reviews`) : (lang === 'hi' ? 'अभी तक कोई समीक्षा नहीं' : 'No reviews yet')}
             </p>
           </div>
         </div>
       </div>
 
       {/* PRODUCTS SOLD RECHARTS ANALYTICS */}
-      <SoldProductsChart totalOrders={totalOrders} lang={lang} t={t} />
+      <SoldProductsChart orders={sellerOrders} totalOrders={totalOrders} lang={lang} t={t} />
     </div>
   );
 }

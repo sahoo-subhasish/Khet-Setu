@@ -198,6 +198,17 @@ cropListingSchema.pre('save', async function (next) {
           this.location = sellerProfile.address;
         }
       }
+
+      if (!this.assignedHub) {
+        const { assignNearestHub } = require('../../utils/hubAssigner');
+        const resolvedHub = await assignNearestHub(
+          this.location?.location || sellerProfile?.address?.location,
+          this.location || sellerProfile?.address
+        );
+        if (resolvedHub) {
+          this.assignedHub = resolvedHub._id;
+        }
+      }
     } catch (err) {
       console.warn('⚠️ Warning resolving seller assignedHub/location:', err.message);
     }

@@ -29,7 +29,9 @@ export default function FarmerLayout() {
   const navigate = useNavigate();
   const mainRef = useRef(null);
 
-  // Retrieve user session info from localStorage if present
+  // Retrieve user session info from localStorage & Live Backend API
+  const [liveProfile, setLiveProfile] = useState(null);
+
   let profileData = null;
   try {
     const raw = localStorage.getItem('khetsetu_user_profile');
@@ -38,12 +40,46 @@ export default function FarmerLayout() {
     console.warn(e);
   }
 
+  useEffect(() => {
+    const fetchLiveProfile = async () => {
+      try {
+        const res = await apiFetch('/api/profile/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user || data.roleProfile) {
+            setLiveProfile(data);
+          }
+        }
+      } catch (err) {
+        console.warn('⚠️ Farmer live profile fetch notice:', err.message);
+      }
+    };
+    fetchLiveProfile();
+  }, []);
+
   // Active translation dictionary
   const t = farmerTranslations[lang] || farmerTranslations.en;
 
-  const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
+  const actualUser = liveProfile?.user || profileData?.user || profileData;
+  const actualRoleProfile = liveProfile?.roleProfile || profileData?.roleProfile || profileData?.profileData;
+
+  const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || actualUser?.role === 'fpo';
   const roleName = isFpo ? t.fpoPortalName : t.portalName;
-  const userName = profileData?.profileData?.fpoName || profileData?.profileData?.fullName || (isFpo ? (lang === 'hi' ? 'एफ.पी.ओ. प्रतिनिधि' : 'FPO Representative') : (lang === 'hi' ? 'किसान मित्र' : 'Kisan Mitra'));
+
+  const rawFarmerName = 
+    (typeof actualRoleProfile?.fpoName === 'string' && actualRoleProfile.fpoName) ||
+    (typeof actualRoleProfile?.fullName === 'string' && actualRoleProfile.fullName) ||
+    (typeof actualUser?.name === 'string' && actualUser.name) ||
+    (typeof actualUser?.fullName === 'string' && actualUser.fullName) ||
+    (typeof profileData?.profileData?.fpoName === 'string' && profileData.profileData.fpoName) ||
+    (typeof profileData?.profileData?.fullName === 'string' && profileData.profileData.fullName) ||
+    (typeof profileData?.fullName === 'string' && profileData.fullName) ||
+    (typeof profileData?.name === 'string' && profileData.name) ||
+    '';
+
+  const userName = (typeof rawFarmerName === 'string' && rawFarmerName.trim())
+    ? rawFarmerName.trim()
+    : (isFpo ? (lang === 'hi' ? 'एफ.पी.ओ. प्रतिनिधि' : 'FPO Representative') : (lang === 'hi' ? 'किसान मित्र' : 'Kisan Mitra'));
 
   // Pending Incoming Orders Count for Notification Badge
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);

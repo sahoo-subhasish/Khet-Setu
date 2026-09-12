@@ -61,6 +61,10 @@ const hubSchema = new mongoose.Schema(
       enum: ['active', 'maintenance', 'inactive'],
       default: 'active',
     },
+    isDemoHub: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

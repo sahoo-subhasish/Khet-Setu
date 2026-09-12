@@ -218,10 +218,17 @@ exports.updateCartItem = async (req, res, next) => {
 
     let isCapped = false;
     let maxAvailable = 500;
+    let itemPrice = Number(cart.items[itemIndex].pricePerUnit) || 0;
+
     const mongoose = require('mongoose');
     if (mongoose.Types.ObjectId.isValid(cropListingId)) {
       const listing = await CropListing.findById(cropListingId).catch(() => null);
-      if (listing) maxAvailable = listing.availableQuantity;
+      if (listing) {
+        maxAvailable = listing.availableQuantity;
+        if (listing.pricePerUnit) {
+          itemPrice = Number(listing.pricePerUnit);
+        }
+      }
     }
 
     if (quantity !== undefined) {
@@ -234,7 +241,8 @@ exports.updateCartItem = async (req, res, next) => {
           isCapped = true;
         }
         cart.items[itemIndex].quantity = numQty;
-        cart.items[itemIndex].itemSubtotal = numQty * cart.items[itemIndex].pricePerUnit;
+        cart.items[itemIndex].pricePerUnit = itemPrice;
+        cart.items[itemIndex].itemSubtotal = numQty * itemPrice;
       }
     }
 
@@ -274,8 +282,11 @@ exports.removeFromCart = async (req, res, next) => {
       });
     }
 
+    const targetIdStr = cropListingId.toString().trim();
     cart.items = cart.items.filter(
-      (item) => item.cropListingId.toString() !== cropListingId.toString()
+      (item) =>
+        item.cropListingId.toString().trim() !== targetIdStr &&
+        item._id.toString().trim() !== targetIdStr
     );
 
     await cart.save();

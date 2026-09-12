@@ -29,145 +29,160 @@ const CROP_COLORS = {
   chana: { stroke: '#ec4899', fill: '#ec4899', bg: 'bg-pink-500', lightBg: 'bg-pink-50', text: 'text-pink-700', border: 'border-pink-200' },
 };
 
-// 7-DAY REALISTIC SALES DATA
-const DATA_7_DAYS = [
-  { 
-    dateEn: '27 Aug', 
-    dateHi: '27 अग', 
-    dayEn: 'Day 1', 
-    dayHi: 'दिन 1',
-    wheat: 6.5, 
-    soybean: 3.2, 
-    mustard: 1.5, 
-    rice: 0, 
-    chana: 0,
-    totalQtl: 11.2, 
-    revenue: 39425
-  },
-  { 
-    dateEn: '28 Aug', 
-    dateHi: '28 अग', 
-    dayEn: 'Day 2', 
-    dayHi: 'दिन 2',
-    wheat: 4.0, 
-    soybean: 0, 
-    mustard: 0, 
-    rice: 2.0, 
-    chana: 1.8,
-    totalQtl: 7.8, 
-    revenue: 27160
-  },
-  { 
-    dateEn: '29 Aug', 
-    dateHi: '29 अग', 
-    dayEn: 'Day 3', 
-    dayHi: 'दिन 3',
-    wheat: 0, 
-    soybean: 5.0, 
-    mustard: 2.5, 
-    rice: 0, 
-    chana: 0,
-    totalQtl: 7.5, 
-    revenue: 35500
-  },
-  { 
-    dateEn: '30 Aug', 
-    dateHi: '30 अग', 
-    dayEn: 'Day 4', 
-    dayHi: 'दिन 4',
-    wheat: 8.0, 
-    soybean: 0, 
-    mustard: 0, 
-    rice: 0, 
-    chana: 2.2,
-    totalQtl: 10.2, 
-    revenue: 32640
-  },
-  { 
-    dateEn: '31 Aug', 
-    dateHi: '31 अग', 
-    dayEn: 'Day 5', 
-    dayHi: 'दिन 5',
-    wheat: 0, 
-    soybean: 2.8, 
-    mustard: 1.0, 
-    rice: 3.5, 
-    chana: 0,
-    totalQtl: 7.3, 
-    revenue: 30400
-  },
-  { 
-    dateEn: '01 Sep', 
-    dateHi: '01 सित', 
-    dayEn: 'Day 6', 
-    dayHi: 'दिन 6',
-    wheat: 5.5, 
-    soybean: 4.0, 
-    mustard: 0, 
-    rice: 0, 
-    chana: 0,
-    totalQtl: 9.5, 
-    revenue: 32575
-  },
-  { 
-    dateEn: '02 Sep', 
-    dateHi: '02 सित', 
-    dayEn: 'Day 7', 
-    dayHi: 'दिन 7',
-    wheat: 7.0, 
-    soybean: 0, 
-    mustard: 2.0, 
-    rice: 1.5, 
-    chana: 0,
-    totalQtl: 10.5, 
-    revenue: 34350
+// Dynamically aggregate sales data from real seller orders
+function buildRealSalesData(orders = [], timeframe = '7d') {
+  const daysCount = timeframe === '7d' ? 7 : 30;
+  const now = new Date();
+  
+  const timeBuckets = [];
+  for (let i = daysCount - 1; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    
+    const dateKey = d.toISOString().split('T')[0];
+    const day = d.getDate().toString().padStart(2, '0');
+    const monthIndex = d.getMonth();
+    const monthsEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthsHi = ['जन', 'फर', 'मार्च', 'प्रै', 'मई', 'जून', 'जुला', 'अग', 'सित', 'अक्टू', 'नव', 'दिस'];
+    
+    timeBuckets.push({
+      dateKey,
+      dateEn: `${day} ${monthsEn[monthIndex]}`,
+      dateHi: `${day} ${monthsHi[monthIndex]}`,
+      wheat: 0,
+      soybean: 0,
+      mustard: 0,
+      rice: 0,
+      chana: 0,
+      totalQtl: 0,
+      revenue: 0
+    });
   }
-];
 
-// 30-DAY REALISTIC SALES DATA
-const DATA_30_DAYS = [
-  { dateEn: '04 Aug', dateHi: '04 अग', wheat: 5.0, soybean: 2.5, mustard: 0.0, rice: 1.0, chana: 0.0, totalQtl: 8.5, revenue: 28100 },
-  { dateEn: '05 Aug', dateHi: '05 अग', wheat: 4.2, soybean: 3.0, mustard: 1.2, rice: 0.0, chana: 0.0, totalQtl: 8.4, revenue: 29870 },
-  { dateEn: '06 Aug', dateHi: '06 अग', wheat: 6.0, soybean: 0.0, mustard: 2.0, rice: 0.0, chana: 1.5, totalQtl: 9.5, revenue: 34100 },
-  { dateEn: '07 Aug', dateHi: '07 अग', wheat: 0.0, soybean: 4.5, mustard: 0.0, rice: 2.2, chana: 0.0, totalQtl: 6.7, revenue: 28170 },
-  { dateEn: '08 Aug', dateHi: '08 अग', wheat: 7.5, soybean: 1.5, mustard: 1.0, rice: 0.0, chana: 0.0, totalQtl: 10.0, revenue: 31825 },
-  { dateEn: '09 Aug', dateHi: '09 अग', wheat: 3.5, soybean: 0.0, mustard: 2.5, rice: 1.8, chana: 1.2, totalQtl: 9.0, revenue: 34990 },
-  { dateEn: '10 Aug', dateHi: '10 अग', wheat: 5.8, soybean: 3.8, mustard: 0.0, rice: 0.0, chana: 0.0, totalQtl: 9.6, revenue: 32470 },
-  { dateEn: '11 Aug', dateHi: '11 अग', wheat: 4.0, soybean: 2.0, mustard: 1.5, rice: 0.0, chana: 2.0, totalQtl: 9.5, revenue: 37800 },
-  { dateEn: '12 Aug', dateHi: '12 अग', wheat: 8.2, soybean: 0.0, mustard: 0.0, rice: 2.5, chana: 0.0, totalQtl: 10.7, revenue: 30730 },
-  { dateEn: '13 Aug', dateHi: '13 अग', wheat: 0.0, soybean: 5.2, mustard: 1.8, rice: 0.0, chana: 0.0, totalQtl: 7.0, revenue: 32760 },
-  { dateEn: '14 Aug', dateHi: '14 अग', wheat: 6.4, soybean: 2.4, mustard: 0.0, rice: 1.2, chana: 0.0, totalQtl: 10.0, revenue: 32080 },
-  { dateEn: '15 Aug', dateHi: '15 अग', wheat: 4.5, soybean: 0.0, mustard: 2.2, rice: 0.0, chana: 1.6, totalQtl: 8.3, revenue: 31690 },
-  { dateEn: '16 Aug', dateHi: '16 अग', wheat: 5.5, soybean: 4.2, mustard: 0.0, rice: 0.0, chana: 0.0, totalQtl: 9.7, revenue: 33475 },
-  { dateEn: '17 Aug', dateHi: '17 अग', wheat: 7.0, soybean: 0.0, mustard: 1.5, rice: 2.0, chana: 0.0, totalQtl: 10.5, revenue: 33550 },
-  { dateEn: '18 Aug', dateHi: '18 अग', wheat: 0.0, soybean: 3.5, mustard: 2.0, rice: 0.0, chana: 1.8, totalQtl: 7.3, revenue: 35510 },
-  { dateEn: '19 Aug', dateHi: '19 अग', wheat: 6.8, soybean: 2.0, mustard: 0.0, rice: 1.5, chana: 0.0, totalQtl: 10.3, revenue: 32420 },
-  { dateEn: '20 Aug', dateHi: '20 अग', wheat: 5.0, soybean: 0.0, mustard: 2.8, rice: 0.0, chana: 2.1, totalQtl: 9.9, revenue: 38730 },
-  { dateEn: '21 Aug', dateHi: '21 अग', wheat: 4.2, soybean: 4.6, mustard: 0.0, rice: 1.8, chana: 0.0, totalQtl: 10.6, revenue: 38310 },
-  { dateEn: '22 Aug', dateHi: '22 अग', wheat: 7.8, soybean: 0.0, mustard: 1.2, rice: 0.0, chana: 0.0, totalQtl: 9.0, revenue: 26910 },
-  { dateEn: '23 Aug', dateHi: '23 अग', wheat: 3.0, soybean: 3.0, mustard: 2.0, rice: 2.4, chana: 0.0, totalQtl: 10.4, revenue: 40540 },
-  { dateEn: '24 Aug', dateHi: '24 अग', wheat: 6.2, soybean: 0.0, mustard: 0.0, rice: 0.0, chana: 1.9, totalQtl: 8.1, revenue: 26310 },
-  { dateEn: '25 Aug', dateHi: '25 अग', wheat: 0.0, soybean: 5.0, mustard: 1.6, rice: 1.5, chana: 0.0, totalQtl: 8.1, revenue: 36220 },
-  { dateEn: '26 Aug', dateHi: '26 अग', wheat: 8.5, soybean: 1.8, mustard: 0.0, rice: 0.0, chana: 0.0, totalQtl: 10.3, revenue: 30625 },
-  { dateEn: '27 Aug', dateHi: '27 अग', wheat: 6.5, soybean: 3.2, mustard: 1.5, rice: 0.0, chana: 0.0, totalQtl: 11.2, revenue: 39425 },
-  { dateEn: '28 Aug', dateHi: '28 अग', wheat: 4.0, soybean: 0.0, mustard: 0.0, rice: 2.0, chana: 1.8, totalQtl: 7.8, revenue: 27160 },
-  { dateEn: '29 Aug', dateHi: '29 अग', wheat: 0.0, soybean: 5.0, mustard: 2.5, rice: 0.0, chana: 0.0, totalQtl: 7.5, revenue: 35500 },
-  { dateEn: '30 Aug', dateHi: '30 अग', wheat: 8.0, soybean: 0.0, mustard: 0.0, rice: 0.0, chana: 2.2, totalQtl: 10.2, revenue: 32640 },
-  { dateEn: '31 Aug', dateHi: '31 अग', wheat: 0.0, soybean: 2.8, mustard: 1.0, rice: 3.5, chana: 0.0, totalQtl: 7.3, revenue: 30400 },
-  { dateEn: '01 Sep', dateHi: '01 सित', wheat: 5.5, soybean: 4.0, mustard: 0.0, rice: 0.0, chana: 0.0, totalQtl: 9.5, revenue: 32575 },
-  { dateEn: '02 Sep', dateHi: '02 सित', wheat: 7.0, soybean: 0.0, mustard: 2.0, rice: 1.5, chana: 0.0, totalQtl: 10.5, revenue: 34350 }
-];
+  const bucketMap = {};
+  timeBuckets.forEach(b => { bucketMap[b.dateKey] = b; });
 
-export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {} }) {
-  // Timeframe state: '7d' for Last 7 Days, '30d' for Last 30 Days
+  let hasAnyRealSales = false;
+
+  (orders || []).forEach(order => {
+    if (!order) return;
+    const createdAtStr = order.createdAt ? new Date(order.createdAt).toISOString().split('T')[0] : '';
+    const targetBucket = bucketMap[createdAtStr];
+    
+    const items = Array.isArray(order.items) && order.items.length > 0
+      ? order.items
+      : (order.item ? [order.item] : []);
+
+    items.forEach(item => {
+      if (!item || item.itemStatus === 'declined_by_seller') return;
+
+      let qtl = Number(item.quantity) || 0;
+      const unit = (item.unit || 'quintal').toLowerCase();
+      if (unit === 'kg') qtl = qtl / 100;
+
+      const price = Number(item.pricePerUnit || item.listedPricePerUnit) || 0;
+      const rev = Number(item.cropSubtotal) || (qtl * price);
+
+      const name = (item.cropName || item.cropCategory || '').toLowerCase();
+      let cropKey = 'wheat';
+      if (name.includes('wheat') || name.includes('gehu') || name.includes('gehun')) cropKey = 'wheat';
+      else if (name.includes('soybean') || name.includes('soya')) cropKey = 'soybean';
+      else if (name.includes('mustard') || name.includes('sarson')) cropKey = 'mustard';
+      else if (name.includes('rice') || name.includes('chawal') || name.includes('paddy') || name.includes('dhan')) cropKey = 'rice';
+      else if (name.includes('chana') || name.includes('gram') || name.includes('pulse') || name.includes('dal')) cropKey = 'chana';
+      else {
+        if (name.includes('tomato') || name.includes('vegetable')) cropKey = 'wheat';
+        else if (name.includes('onion') || name.includes('root')) cropKey = 'soybean';
+        else if (name.includes('apple') || name.includes('fruit')) cropKey = 'mustard';
+        else cropKey = 'wheat';
+      }
+
+      if (qtl > 0 || rev > 0) {
+        hasAnyRealSales = true;
+      }
+
+      if (targetBucket) {
+        targetBucket[cropKey] += Math.round(qtl * 10) / 10;
+        targetBucket.totalQtl += Math.round(qtl * 10) / 10;
+        targetBucket.revenue += Math.round(rev);
+      }
+    });
+  });
+
+  return { activeRawData: timeBuckets, hasAnyRealSales };
+}
+
+export default function SoldProductsChart({ orders = [], totalOrders = 0, lang = 'en', t = {} }) {
   const [timeframe, setTimeframe] = useState('7d');
-  // Metric state: 'volume' (Quintals) or 'revenue' (₹)
   const [metric, setMetric] = useState('volume');
 
-  const chartLang = t.salesChart || {};
+  const safeT = t || {};
+  const chartLang = safeT.salesChart || {};
   const isHindi = lang === 'hi';
 
-  if (totalOrders === 0) {
+  const { activeRawData, hasAnyRealSales } = useMemo(() => {
+    return buildRealSalesData(orders, timeframe);
+  }, [orders, timeframe]);
+
+  const stats = useMemo(() => {
+    let totalVolume = 0;
+    let totalRevenue = 0;
+    let cropVolumes = { wheat: 0, soybean: 0, mustard: 0, rice: 0, chana: 0 };
+    let cropRevenues = { wheat: 0, soybean: 0, mustard: 0, rice: 0, chana: 0 };
+
+    (activeRawData || []).forEach((item) => {
+      if (!item) return;
+      const qtl = Number(item.totalQtl) || 0;
+      const rev = Number(item.revenue) || 0;
+      totalVolume += qtl;
+      totalRevenue += rev;
+
+      cropVolumes.wheat += Number(item.wheat) || 0;
+      cropVolumes.soybean += Number(item.soybean) || 0;
+      cropVolumes.mustard += Number(item.mustard) || 0;
+      cropVolumes.rice += Number(item.rice) || 0;
+      cropVolumes.chana += Number(item.chana) || 0;
+    });
+
+    Object.keys(cropVolumes).forEach(k => {
+      if (totalVolume > 0 && cropVolumes[k] > 0) {
+        cropRevenues[k] = Math.round((cropVolumes[k] / totalVolume) * totalRevenue);
+      }
+    });
+
+    let topCropKey = 'wheat';
+    let maxVol = 0;
+    Object.keys(cropVolumes).forEach((key) => {
+      if (cropVolumes[key] > maxVol) {
+        maxVol = cropVolumes[key];
+        topCropKey = key;
+      }
+    });
+
+    const avgPricePerQtl = totalVolume > 0 ? Math.round(totalRevenue / totalVolume) : 0;
+    const topCropShare = totalVolume > 0 ? Math.round((maxVol / totalVolume) * 100) : 0;
+
+    return {
+      totalVolume: (Number(totalVolume) || 0).toFixed(1),
+      totalRevenue: (Number(totalRevenue) || 0).toLocaleString('en-IN'),
+      avgPricePerQtl: (Number(avgPricePerQtl) || 0).toLocaleString('en-IN'),
+      topCropKey,
+      topCropShare,
+      cropVolumes,
+      cropRevenues
+    };
+  }, [activeRawData]);
+
+  const cropNames = {
+    wheat: chartLang.crops?.wheat || (isHindi ? 'गेहूं / खाद्यान्न' : 'Wheat & Grains'),
+    soybean: chartLang.crops?.soybean || (isHindi ? 'सोयाबीन' : 'Soybean'),
+    mustard: chartLang.crops?.mustard || (isHindi ? 'सरसों / तिलहन' : 'Mustard & Oilseeds'),
+    rice: chartLang.crops?.rice || (isHindi ? 'चावल / धान' : 'Rice & Paddy'),
+    chana: chartLang.crops?.chana || (isHindi ? 'चना / दालें' : 'Gram & Pulses')
+  };
+
+  // Authentic Empty state when no real products/orders sold yet
+  if (totalOrders === 0 || !hasAnyRealSales || parseFloat(stats.totalVolume) === 0) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200/80 p-8 sm:p-12 shadow-xs text-center animate-in fade-in duration-200">
         <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center mx-auto mb-3.5 shadow-2xs">
@@ -185,75 +200,14 @@ export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {}
     );
   }
 
-  // Active dataset based on timeframe
-  const activeRawData = timeframe === '7d' ? DATA_7_DAYS : DATA_30_DAYS;
-
-  // Process and compute totals
-  const stats = useMemo(() => {
-    let totalVolume = 0;
-    let totalRevenue = 0;
-    let cropVolumes = { wheat: 0, soybean: 0, mustard: 0, rice: 0, chana: 0 };
-    let cropRevenues = { wheat: 0, soybean: 0, mustard: 0, rice: 0, chana: 0 };
-
-    // Average price estimates per quintal
-    const priceRates = { wheat: 2650, soybean: 4500, mustard: 5200, rice: 3600, chana: 5200 };
-
-    activeRawData.forEach((item) => {
-      totalVolume += item.totalQtl;
-      totalRevenue += item.revenue;
-
-      cropVolumes.wheat += item.wheat;
-      cropVolumes.soybean += item.soybean;
-      cropVolumes.mustard += item.mustard;
-      cropVolumes.rice += item.rice;
-      cropVolumes.chana += item.chana;
-
-      cropRevenues.wheat += item.wheat * priceRates.wheat;
-      cropRevenues.soybean += item.soybean * priceRates.soybean;
-      cropRevenues.mustard += item.mustard * priceRates.mustard;
-      cropRevenues.rice += item.rice * priceRates.rice;
-      cropRevenues.chana += item.chana * priceRates.chana;
-    });
-
-    // Determine top selling crop
-    let topCropKey = 'wheat';
-    let maxVol = 0;
-    Object.keys(cropVolumes).forEach((key) => {
-      if (cropVolumes[key] > maxVol) {
-        maxVol = cropVolumes[key];
-        topCropKey = key;
-      }
-    });
-
-    const avgPricePerQtl = totalVolume > 0 ? Math.round(totalRevenue / totalVolume) : 0;
-    const topCropShare = totalVolume > 0 ? Math.round((maxVol / totalVolume) * 100) : 0;
-
-    return {
-      totalVolume: totalVolume.toFixed(1),
-      totalRevenue: totalRevenue.toLocaleString('en-IN'),
-      avgPricePerQtl: avgPricePerQtl.toLocaleString('en-IN'),
-      topCropKey,
-      topCropShare,
-      cropVolumes,
-      cropRevenues
-    };
-  }, [activeRawData]);
-
-  // Crop display names mapping
-  const cropNames = {
-    wheat: chartLang.crops?.wheat || (isHindi ? 'शरबती गेहूं' : 'Sharbati Wheat'),
-    soybean: chartLang.crops?.soybean || (isHindi ? 'जैविक सोयाबीन' : 'Organic Soybean'),
-    mustard: chartLang.crops?.mustard || (isHindi ? 'पीली सरसों' : 'Yellow Mustard'),
-    rice: chartLang.crops?.rice || (isHindi ? 'बासमती चावल' : 'Basmati Rice'),
-    chana: chartLang.crops?.chana || (isHindi ? 'चना (देसी)' : 'Gram (Chana)')
-  };
-
   // Custom Glassmorphic Tooltip
   const CustomTooltip = ({ active, payload }) => {
-    if (active && payload && payload.length) {
+    if (active && payload && payload.length && payload[0] && payload[0].payload) {
       const dataPoint = payload[0].payload;
       const displayDate = isHindi ? dataPoint.dateHi : dataPoint.dateEn;
       const isRev = metric === 'revenue';
+      const revVal = Number(dataPoint.revenue) || 0;
+      const qtlVal = Number(dataPoint.totalQtl) || 0;
 
       return (
         <div className="bg-slate-900/95 backdrop-blur-md text-white p-3 rounded-xl shadow-xl border border-slate-700/60 min-w-[190px] text-xs z-50">
@@ -263,24 +217,24 @@ export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {}
               {displayDate}
             </span>
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold text-[10px]">
-              {isRev ? `₹${dataPoint.revenue.toLocaleString('en-IN')}` : `${dataPoint.totalQtl} Qtl`}
+              {isRev ? `₹${revVal.toLocaleString('en-IN')}` : `${qtlVal} Qtl`}
             </span>
           </div>
 
           <div className="space-y-1">
             {Object.keys(CROP_COLORS).map((cropKey) => {
-              const val = dataPoint[cropKey];
-              if (!val || val === 0) return null;
-              const colorInfo = CROP_COLORS[cropKey];
+              const val = Number(dataPoint[cropKey]) || 0;
+              if (val === 0) return null;
+              const colorInfo = CROP_COLORS[cropKey] || { bg: 'bg-emerald-500' };
               return (
                 <div key={cropKey} className="flex items-center justify-between text-[11px] gap-3">
                   <div className="flex items-center gap-1.5">
                     <span className={`w-2 h-2 rounded-full ${colorInfo.bg}`} />
-                    <span className="text-slate-300">{cropNames[cropKey]}</span>
+                    <span className="text-slate-300">{cropNames[cropKey] || cropKey}</span>
                   </div>
                   <span className="font-semibold text-white">
                     {isRev 
-                      ? `₹${Math.round(val * (cropKey === 'wheat' ? 2650 : cropKey === 'soybean' ? 4500 : 5200)).toLocaleString('en-IN')}`
+                      ? `₹${Math.round((val / (qtlVal || 1)) * revVal).toLocaleString('en-IN')}`
                       : `${val} Qtl`}
                   </span>
                 </div>
@@ -404,7 +358,7 @@ export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {}
           </div>
           <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-emerald-600">
             <ArrowUpRight className="w-3 h-3 text-emerald-500" />
-            <span>+14.8% {chartLang.growthVsPrevious || (isHindi ? 'वृद्धि' : 'growth')}</span>
+            <span>Real-time settled</span>
           </div>
         </div>
 
@@ -448,7 +402,7 @@ export default function SoldProductsChart({ totalOrders = 0, lang = 'en', t = {}
         </div>
       </div>
 
-      {/* IMPROVISED COMPACT BAR CHART AREA */}
+      {/* COMPACT BAR CHART AREA */}
       <div className="bg-slate-50/50 p-3 sm:p-4 rounded-xl border border-slate-200/60">
         <div className="flex items-center justify-between mb-2 text-xs text-slate-500 font-semibold">
           <span className="font-bold text-slate-800 text-[11px]">

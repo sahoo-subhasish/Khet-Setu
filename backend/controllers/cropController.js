@@ -79,6 +79,25 @@ const createCropListing = async (req, res, next) => {
 // @access  Private
 const getMyCropListings = async (req, res, next) => {
   try {
+    // Sync active seller profile assignedHub to all owned crop listings
+    try {
+      const farmerProfile = await Farmer.findOne({ userId: req.user._id });
+      const fpoProfile = await Fpo.findOne({ userId: req.user._id });
+      const sellerProfile = farmerProfile || fpoProfile;
+
+      if (sellerProfile && sellerProfile.assignedHub) {
+        const updateFields = { assignedHub: sellerProfile.assignedHub };
+        if (sellerProfile.address) updateFields.location = sellerProfile.address;
+
+        await CropListing.updateMany(
+          { sellerId: req.user._id, assignedHub: { $ne: sellerProfile.assignedHub } },
+          { $set: updateFields }
+        );
+      }
+    } catch (syncErr) {
+      console.warn('⚠️ Error syncing seller assignedHub to CropListings:', syncErr.message);
+    }
+
     const crops = await CropListing.find({ sellerId: req.user._id })
       .sort({ createdAt: -1 })
       .populate('assignedHub', 'hubName hubCode address');
@@ -117,11 +136,28 @@ const getFarmerProfileStats = async (req, res, next) => {
     let completedRevenue = 0;
     try {
       if (Order) {
-        const orders = await Order.find({ sellerId });
+        const sellerIdStr = sellerId.toString();
+        const orders = await Order.find({
+          $or: [
+            { sellerId: sellerId },
+            { 'items.sellerId': sellerId }
+          ]
+        });
         totalOrders = orders.length;
-        completedRevenue = orders
-          .filter((o) => o.status === 'delivered' || o.paymentStatus === 'paid')
-          .reduce((acc, o) => acc + (o.totalAmount || 0), 0);
+
+        orders.forEach((o) => {
+          const isOrderDelivered = ['delivered', 'completed'].includes(o.orderStatus) || ['paid', 'released', 'disbursed_to_all', 'farmer_payout_released'].includes(o.paymentStatus);
+          (o.items || []).forEach((item) => {
+            const itemSellerIdStr = item.sellerId?._id ? item.sellerId._id.toString() : (item.sellerId ? item.sellerId.toString() : null);
+            if (!itemSellerIdStr || itemSellerIdStr === sellerIdStr) {
+              const isItemDelivered = isOrderDelivered || ['delivered_to_buyer', 'quality_approved', 'received_at_origin_hub'].includes(item.itemStatus);
+              if (isItemDelivered && item.itemStatus !== 'declined_by_seller') {
+                const itemAmount = item.cropSubtotal || ((Number(item.quantity) || 0) * (Number(item.listedPricePerUnit || item.pricePerUnit) || 0));
+                completedRevenue += itemAmount;
+              }
+            }
+          });
+        });
       }
     } catch (e) {
       console.warn('Orders query fallback:', e.message);
@@ -354,27 +390,81 @@ const getAllCropListings = async (req, res, next) => {
       }
     }
 
-    // Distance & Perishability radius filtering if buyer coordinates are supplied
-    const buyerLat = parseFloat(lat);
-    const buyerLng = parseFloat(lng);
-    if (!isNaN(buyerLat) && !isNaN(buyerLng)) {
-      crops = crops.filter((crop) => {
-        const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
-        const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
-        
-        const cropCoords =
-          crop.location?.location?.coordinates ||
-          crop.assignedHub?.address?.location?.coordinates;
+    // Batch fetch active Farmer & FPO profiles for all unique sellers in the retrieved crops
+    const sellerUserIds = [...new Set(crops.map((c) => String(c.sellerId?._id || c.sellerId)).filter(Boolean))];
+    const farmerProfiles = await Farmer.find({ userId: { $in: sellerUserIds } }).populate('assignedHub');
+    const fpoProfiles = await Fpo.find({ userId: { $in: sellerUserIds } }).populate('assignedHub');
 
-        if (Array.isArray(cropCoords) && cropCoords.length === 2) {
-          const [cropLng, cropLat] = cropCoords;
-          const distKm = calculateHaversineDistanceKm(buyerLat, buyerLng, cropLat, cropLng);
-          crop._doc.calculatedDistanceKm = distKm;
-          return distKm <= maxRadius;
-        }
-        return true;
-      });
+    const profileMap = {};
+    [...farmerProfiles, ...fpoProfiles].forEach((p) => {
+      if (p.userId) {
+        profileMap[String(p.userId)] = p;
+      }
+    });
+
+    // District coordinates map for fallback spatial calculations
+    const DISTRICT_COORDINATES = {
+      khordha: [85.8245, 20.2961],
+      bhubaneswar: [85.8245, 20.2961],
+      cuttack: [85.8828, 20.4625],
+      kolar: [78.1291, 13.1367],
+      nashik: [73.7898, 19.9975],
+      karnal: [76.9905, 29.6857],
+      kurukshetra: [76.8783, 29.9695],
+      chittoor: [79.1003, 13.2172],
+      annamayya: [78.5024, 13.5524],
+      madanapalle: [78.5024, 13.5524],
+      pune: [73.8567, 18.5204],
+      fazilka: [74.0270, 30.4037],
+      abohar: [74.0270, 30.4037],
+      shimla: [77.1734, 31.1048],
+      kalaburagi: [76.8343, 17.3297],
+      guntur: [80.4365, 16.3067],
+    };
+
+    // Buyer coordinates resolution (query params > default Bhubaneswar/Khordha Central Hub)
+    let buyerLat = parseFloat(lat);
+    let buyerLng = parseFloat(lng);
+
+    if (isNaN(buyerLat) || isNaN(buyerLng)) {
+      buyerLat = 20.2961;
+      buyerLng = 85.8245;
     }
+
+    // Distance & Perishability radius filtering and spatial distance calculation
+    crops = crops.filter((crop) => {
+      const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
+      const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
+      const sellerUserId = String(crop.sellerId?._id || crop.sellerId);
+      const sellerProfile = profileMap[sellerUserId];
+      const activeHub = (sellerProfile && sellerProfile.assignedHub) ? sellerProfile.assignedHub : crop.assignedHub;
+      const activeHubDoc = activeHub && typeof activeHub === 'object' ? (activeHub._doc || activeHub) : null;
+
+      // Extract coordinates from crop location, assigned hub, seller profile, or district map
+      let coords = crop.location?.location?.coordinates || activeHubDoc?.address?.location?.coordinates;
+      if (!Array.isArray(coords) || coords.length !== 2 || isNaN(coords[0]) || isNaN(coords[1])) {
+        const profileCoords = sellerProfile?.address?.location?.coordinates || sellerProfile?.assignedHub?.address?.location?.coordinates;
+        if (Array.isArray(profileCoords) && profileCoords.length === 2 && !isNaN(profileCoords[0]) && !isNaN(profileCoords[1])) {
+          coords = profileCoords;
+        } else {
+          const distStr = (crop.location?.district || activeHubDoc?.address?.district || sellerProfile?.address?.district || '').toLowerCase().trim();
+          coords = DISTRICT_COORDINATES[distStr] || [85.8245, 20.2961];
+        }
+      }
+
+      const [cropLng, cropLat] = coords;
+      const distKm = calculateHaversineDistanceKm(buyerLat, buyerLng, cropLat, cropLng);
+      crop._doc.calculatedDistanceKm = distKm;
+
+      return distKm <= maxRadius;
+    });
+
+    // Sort crops by calculated distance ASCENDING (closest produce first!)
+    crops.sort((a, b) => {
+      const distA = a._doc?.calculatedDistanceKm ?? 9999;
+      const distB = b._doc?.calculatedDistanceKm ?? 9999;
+      return distA - distB;
+    });
 
     const sanitizeBackendText = (val, defaultVal) => {
       if (!val || typeof val !== 'string') return defaultVal;
@@ -391,10 +481,28 @@ const getAllCropListings = async (req, res, next) => {
     const enrichedCrops = crops.map((crop) => {
       const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
       const doc = crop._doc || crop;
+      const sellerUserId = String(doc.sellerId?._id || doc.sellerId);
+      const sellerProfile = profileMap[sellerUserId];
 
-      const hubDist = doc.assignedHub?.address?.district;
-      const hubState = doc.assignedHub?.address?.state;
-      const rawHubName = doc.assignedHub?.hubName;
+      // Always prioritize the seller's active assignedHub from their profile if available!
+      let activeHub = (sellerProfile && sellerProfile.assignedHub) ? sellerProfile.assignedHub : doc.assignedHub;
+
+      // Auto-sync crop listing document in background if outdated
+      if (sellerProfile && sellerProfile.assignedHub) {
+        const currentCropHubId = doc.assignedHub?._id ? String(doc.assignedHub._id) : (doc.assignedHub ? String(doc.assignedHub) : null);
+        const profileHubId = sellerProfile.assignedHub._id ? String(sellerProfile.assignedHub._id) : String(sellerProfile.assignedHub);
+        if (currentCropHubId !== profileHubId) {
+          CropListing.updateOne(
+            { _id: doc._id },
+            { $set: { assignedHub: sellerProfile.assignedHub._id || sellerProfile.assignedHub } }
+          ).catch((e) => console.warn('Crop assignedHub auto-sync notice:', e.message));
+        }
+      }
+
+      const activeHubDoc = activeHub && typeof activeHub === 'object' ? (activeHub._doc || activeHub) : null;
+      const hubDist = activeHubDoc?.address?.district || doc.location?.district;
+      const hubState = activeHubDoc?.address?.state || doc.location?.state;
+      const rawHubName = activeHubDoc?.hubName || doc.assignedHub?.hubName;
 
       const d1 = sanitizeBackendText(doc.location?.district, null);
       const d2 = sanitizeBackendText(hubDist, null);
@@ -407,7 +515,7 @@ const getAllCropListings = async (req, res, next) => {
       const hubFallback = `${cleanDistrict} Central Logistics Hub`;
       const cleanHubName = sanitizeBackendText(rawHubName, hubFallback);
 
-      const rawSellerName = doc.sellerId?.name || doc.sellerId?.fullName;
+      const rawSellerName = doc.sellerId?.name || sellerProfile?.fullName || sellerProfile?.fpoName;
       const sellerFallback = doc.sellerRole === 'fpo' ? 'Progressive Farmer Collective (FPO)' : 'KhetSetu Producer';
       const cleanSellerName = sanitizeBackendText(rawSellerName, sellerFallback);
 
@@ -424,8 +532,8 @@ const getAllCropListings = async (req, res, next) => {
         name: cleanSellerName,
       } : { name: cleanSellerName };
 
-      const cleanHubObj = doc.assignedHub ? {
-        ...(doc.assignedHub._doc || doc.assignedHub),
+      const cleanHubObj = activeHubDoc ? {
+        ...activeHubDoc,
         hubName: cleanHubName,
       } : { hubName: cleanHubName };
 
@@ -437,6 +545,7 @@ const getAllCropListings = async (req, res, next) => {
         location: cleanLoc,
         perishabilityLevel: doc.perishabilityLevel || rule.perishability,
         maxDeliveryRadiusKm: doc.maxDeliveryRadiusKm || rule.maxRadiusKm,
+        calculatedDistanceKm: doc.calculatedDistanceKm,
       };
     });
 
@@ -462,6 +571,17 @@ const getCropListingById = async (req, res, next) => {
     if (!crop) {
       res.status(404);
       throw new Error('Crop listing not found');
+    }
+
+    if (crop.sellerId) {
+      const sellerUserId = crop.sellerId._id || crop.sellerId;
+      const farmerProfile = await Farmer.findOne({ userId: sellerUserId }).populate('assignedHub');
+      const fpoProfile = await Fpo.findOne({ userId: sellerUserId }).populate('assignedHub');
+      const sellerProfile = farmerProfile || fpoProfile;
+
+      if (sellerProfile && sellerProfile.assignedHub) {
+        crop._doc.assignedHub = sellerProfile.assignedHub;
+      }
     }
 
     // Increment view count
@@ -528,20 +648,31 @@ const deleteCropListing = async (req, res, next) => {
     const cropId = req.params.id;
     const isValidObjectId = /^[0-9a-fA-F]{24}$/.test(cropId);
 
-    if (isValidObjectId) {
-      const crop = await CropListing.findById(cropId);
-
-      if (crop) {
-        // Owner authorization guard
-        if (String(crop.sellerId) !== String(req.user._id)) {
-          res.status(403);
-          throw new Error('Not authorized to delete this crop listing');
-        }
-
-        await CropListing.findByIdAndDelete(cropId);
-        console.log(`🗑️ Crop Listing ${cropId} deleted successfully from MongoDB Atlas`);
-      }
+    if (!isValidObjectId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid crop listing ID format',
+      });
     }
+
+    const crop = await CropListing.findById(cropId);
+    if (!crop) {
+      return res.status(404).json({
+        success: false,
+        message: 'Crop listing not found in database',
+      });
+    }
+
+    // Owner authorization guard
+    if (String(crop.sellerId) !== String(req.user._id) && req.user?.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to delete this crop listing',
+      });
+    }
+
+    await CropListing.findByIdAndDelete(cropId);
+    console.log(`🗑️ Crop Listing ${cropId} deleted successfully from MongoDB Atlas`);
 
     res.status(200).json({
       success: true,

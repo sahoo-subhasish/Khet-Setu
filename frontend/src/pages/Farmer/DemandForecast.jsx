@@ -528,7 +528,7 @@ export default function DemandForecast() {
 
             <div className="flex items-baseline gap-2 mb-1.5">
               <span className="text-3xl font-black text-slate-900 tracking-tight">
-                {tomorrowQty.toLocaleString('en-IN')}
+                {(Number(tomorrowQty) || 0).toLocaleString('en-IN')}
               </span>
               <span className="text-xs font-semibold text-slate-500">
                 {lang === 'hi' ? 'टन (अनुमानित)' : 'Tonnes (Tomorrow)'}
@@ -538,7 +538,7 @@ export default function DemandForecast() {
             <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-1">
               <span>{lang === 'hi' ? 'आज की दर्ज आवक:' : 'Today Observed:'}</span>
               <span className="font-bold text-slate-800">
-                {observedToday.toLocaleString('en-IN')} Tonnes
+                {(Number(observedToday) || 0).toLocaleString('en-IN')} Tonnes
               </span>
             </div>
           </div>

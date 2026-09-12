@@ -29,6 +29,13 @@ const logisticsLegSchema = new mongoose.Schema({
     default: 'assigned',
   },
   transferOtp: { type: String }, // Code passed between hub manager & driver
+  pickupOtp: { type: String },   // Code given by Sender to Driver upon pickup
+  dropOtp: { type: String },     // Code given by Receiver to Driver upon drop
+  isPickupVerified: { type: Boolean, default: false },
+  isDropVerified: { type: Boolean, default: false },
+  pickupVerifiedAt: { type: Date },
+  dropVerifiedAt: { type: Date },
+  failedOtpAttempts: { type: Number, default: 0 },
 
   // ⏰ EXACT DATE AND TIME TIMESTAMPS
   dispatchedAt: { type: Date },       // Full ISO Date + Time when driver departed

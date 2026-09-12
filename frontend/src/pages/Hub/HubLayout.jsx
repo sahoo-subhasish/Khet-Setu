@@ -16,6 +16,7 @@ import {
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';
 import { hubTranslations } from '../../utils/hubTranslations';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function HubLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -26,20 +27,79 @@ export default function HubLayout() {
   const navigate = useNavigate();
   const mainRef = useRef(null);
 
-  // Retrieve user profile from LocalStorage
+  // Retrieve user profile from LocalStorage & Live Backend API
+  const [liveProfile, setLiveProfile] = useState(null);
+
   let profileData = null;
   try {
-    const raw = localStorage.getItem('khetsetu_user_profile');
+    const raw = localStorage.getItem('khetsetu_user_profile') || localStorage.getItem('user');
     if (raw) profileData = JSON.parse(raw);
   } catch (e) {
     console.warn(e);
   }
 
+  useEffect(() => {
+    const fetchLiveProfile = async () => {
+      try {
+        const res = await apiFetch('/api/profile/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user || data.roleProfile) {
+            setLiveProfile(data);
+          }
+        }
+      } catch (err) {
+        console.warn('⚠️ Live profile fetch notice:', err.message);
+      }
+    };
+    fetchLiveProfile();
+  }, []);
+
   // Active translation dictionary
   const t = hubTranslations[lang] || hubTranslations.en;
 
-  const hubName = profileData?.profileData?.hubName || (lang === 'hi' ? 'करनाल एग्री हब' : 'Karnal Agri Central Hub');
-  const userName = profileData?.profileData?.fullName || (lang === 'hi' ? 'हब प्रबंधक' : 'Hub Manager');
+  const actualUser = liveProfile?.user || profileData?.user || profileData;
+  const actualRoleProfile = liveProfile?.roleProfile || profileData?.roleProfile || profileData?.profileData;
+
+  const rawName = 
+    actualUser?.name ||
+    actualUser?.fullName ||
+    actualRoleProfile?.fullName ||
+    actualRoleProfile?.managerName ||
+    profileData?.profileData?.fullName ||
+    profileData?.profileData?.managerName ||
+    profileData?.fullName ||
+    profileData?.name;
+
+  const isGenericName = !rawName || rawName.toLowerCase().includes('hub manager') || /^user\s*\d+/i.test(rawName.trim());
+
+  const userName = (!isGenericName && rawName.trim())
+    ? rawName.trim()
+    : (profileData?.profileData?.fullName || profileData?.profileData?.managerName || (lang === 'hi' ? 'हब प्रबंधक' : 'Hub Manager'));
+
+  const rawPhone = 
+    actualUser?.phone || 
+    actualRoleProfile?.contactPhone || 
+    actualRoleProfile?.phone || 
+    profileData?.phone || 
+    profileData?.profileData?.contactPhone || 
+    profileData?.profileData?.phone || 
+    '';
+
+  const userPhone = rawPhone;
+
+  const rawHubName = 
+    actualRoleProfile?.hubName || 
+    profileData?.profileData?.hubName || 
+    profileData?.hubName || 
+    actualUser?.assignedHub?.hubName || 
+    actualRoleProfile?.assignedHub?.hubName;
+
+  const hubName = (rawHubName && rawHubName.trim())
+    ? rawHubName.trim()
+    : (userName && userName !== 'Hub Manager' && userName !== 'हब प्रबंधक'
+        ? `${userName} Central Hub`
+        : (lang === 'hi' ? 'करनाल एग्री हब' : 'Karnal Agri Central Hub'));
 
   // Navigation Items (Strictly 2 Options: Hub Inventory & Orders)
   const navItems = [
@@ -343,7 +403,7 @@ export default function HubLayout() {
               </div>
               <div className="hidden sm:flex flex-col text-left">
                 <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">{userName}</span>
-                <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{lang === 'hi' ? 'प्रोफ़ाइल संपादित करें' : 'Edit Profile'}</span>
+                <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{userPhone || (actualUser?.role ? actualUser.role.replace('_', ' ') : 'Hub Manager')}</span>
               </div>
             </button>
           </div>
