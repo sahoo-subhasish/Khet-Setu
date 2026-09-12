@@ -498,8 +498,8 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                         onKeyDown={(e) => handleKeyDown(index, e)}
                         onFocus={(e) => e.target.select()}
                         className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${digit
-                            ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
-                            : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'
+                          ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
+                          : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'
                           } focus:border-[#2e7d32] focus:ring-4 focus:ring-emerald-600/15`}
                         aria-label={`OTP Digit ${index + 1}`}
                       />

@@ -540,15 +540,15 @@ export default function ProfileCompletion({
                   key={role.id}
                   onClick={() => setSelectedRole(role.id)}
                   className={`relative flex items-center gap-3 p-3 sm:p-3.5 rounded-xl border-2 cursor-pointer transition-all duration-150 select-none ${isSelected
-                      ? 'bg-emerald-50/90 border-[#2e7d32] shadow-xs ring-2 ring-emerald-600/15'
-                      : 'bg-white border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/20'
+                    ? 'bg-emerald-50/90 border-[#2e7d32] shadow-xs ring-2 ring-emerald-600/15'
+                    : 'bg-white border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/20'
                     }`}
                 >
                   {/* Check Circle */}
                   <div
                     className={`w-5 h-5 rounded-full shrink-0 flex items-center justify-center transition-all duration-150 ${isSelected
-                        ? 'bg-[#2e7d32] text-white shadow-xs'
-                        : 'border-2 border-slate-300 bg-white'
+                      ? 'bg-[#2e7d32] text-white shadow-xs'
+                      : 'border-2 border-slate-300 bg-white'
                       }`}
                   >
                     {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
@@ -568,8 +568,8 @@ export default function ProfileCompletion({
 
                       {role.badge && (
                         <span className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0 ${isSelected
-                            ? 'bg-emerald-200 text-emerald-900'
-                            : 'bg-slate-100 text-slate-600'
+                          ? 'bg-emerald-200 text-emerald-900'
+                          : 'bg-slate-100 text-slate-600'
                           }`}>
                           {role.badge}
                         </span>
