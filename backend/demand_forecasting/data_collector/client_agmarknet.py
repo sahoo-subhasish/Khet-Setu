@@ -11,8 +11,9 @@ NOT used: /v1/daily-price-arrival/report (CAPTCHA-required) and
 agmarknet PyPI package. No browser automation. No API key needed.
 
 Rate limiting: one year/month per request with a pacing delay between calls
-(default 1.5s). Intended for FUTURE incremental updates only -- historical
-data already exists in the local CSV and is NOT re-downloaded.
+(default 1.5s).Intended for incremental production updates. Historical data should be
+backfilled only through an explicit, verified scope and should not be
+silently downloaded for arbitrary series.
 """
 
 from __future__ import annotations
@@ -22,8 +23,11 @@ import time
 from typing import Any, Dict, List, Optional
 
 import requests
-
-from .client_ceda import _normalize_market_name
+from .agmarknet_scope import (
+    AgmarknetScope,
+    PUNE_PIMPRI_ONION,
+)
+from .market_normalization import normalize_market_name
 from .validator import MandiDataValidator
 
 logger = logging.getLogger(__name__)
@@ -31,11 +35,6 @@ logger = logging.getLogger(__name__)
 AGMARKNET_BASE = "https://api.agmarknet.gov.in/v1"
 MONTHLY_ENDPOINT = f"{AGMARKNET_BASE}/prices-and-arrivals/date-wise/specific-commodity"
 
-STATE_ID_MAHARASHTRA = 20
-DISTRICT_ID_PUNE = 364
-COMMODITY_ID_ONION = 23
-MARKET_ID_PUNE_PIMPRI = 2148
-TARGET_MARKET = "Pune(Pimpri)"
 
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_PACING = 1.5
@@ -47,7 +46,7 @@ class AgmarknetError(RuntimeError):
 
 
 class AgmarknetClient:
-    """Fetches monthly AGMARKNET reports; parses all markets returned."""
+    """Fetches monthly AGMARKNET reports for an explicit verified scope."""
 
     def __init__(self, session: Optional[requests.Session] = None,
                  timeout: float = DEFAULT_TIMEOUT,
@@ -88,42 +87,111 @@ class AgmarknetClient:
                 raise AgmarknetError(f"AGMARKNET request failed: {exc}") from exc
         raise AgmarknetError("AGMARKNET request retries exhausted")
 
-    def fetch_month(self, year: int, month: int,
-                    state_id: int = STATE_ID_MAHARASHTRA,
-                    commodity_id: int = COMMODITY_ID_ONION) -> List[Dict[str, Any]]:
-        """Fetch one year/month; return structured records for ALL markets."""
+    def fetch_month(
+        self,
+        year: int,
+        month: int,
+        scope: AgmarknetScope = PUNE_PIMPRI_ONION,
+    ) -> List[Dict[str, Any]]:
         if not (1 <= month <= 12):
             raise ValueError(f"month must be 1..12, got {month}")
+
         self._pace()
+
         payload = self._get({
-            "year": year, "month": month,
-            "stateId": state_id, "commodityId": commodity_id,
+            "year": year,
+            "month": month,
+            "stateId": scope.state_id,
+            "commodityId": scope.commodity_id,
             "includeExcel": "false",
         })
+
         return parse_month_response(payload)
 
-    def fetch_month_for_market(self, year: int, month: int,
-                               market: str = TARGET_MARKET,
-                               state_id: int = STATE_ID_MAHARASHTRA,
-                               commodity_id: int = COMMODITY_ID_ONION
-                               ) -> List[Dict[str, Any]]:
-        """fetch_month filtered to the exact market (whitespace-normalized)."""
-        return select_market(parse_month_response_keys(
-            self._get({"year": year, "month": month, "stateId": state_id,
-                       "commodityId": commodity_id, "includeExcel": "false"})),
-            market)
+    def fetch_month_for_market(
+        self,
+        year: int,
+        month: int,
+        scope: AgmarknetScope = PUNE_PIMPRI_ONION,
+    ) -> List[Dict[str, Any]]:
+        records = self.fetch_month(
+            year,
+            month,
+            scope=scope,
+        )
+
+        return select_market(
+            records,
+            scope.market,
+        )
 
 
 # --------------------------------------------------------------------- #
 # Response parsing (pure functions, unit-testable without HTTP)
 # --------------------------------------------------------------------- #
+def _flatten_market_blocks(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Flatten the live nested shape into flat per-variety row dicts.
+
+    Verified live shape (2026-09):
+        {"success": ..., "markets": [
+            {"marketName": "Pune(Pimpri)", "dates": [
+                {"arrivalDate": "01/09/2026", "total_arrivals": 2.5,
+                 "data": [{"arrivals": 2.5, "variety": "Local",
+                           "minimumPrice": 1500.0, "modalPrice": 2750.0,
+                           "maximumPrice": 4000.0}, ...]}, ...]}, ...]}
+    Returns rows keyed exactly like the legacy flat rows (arrival_date,
+    state/district unknown at this level -> empty strings; market/variety/
+    quantity/prices under the parser's canonical names) so a single
+    parser handles both shapes.
+    """
+    rows: List[Dict[str, Any]] = []
+    for mkt in payload.get("markets", []):
+        if not isinstance(mkt, dict):
+            continue
+        market_name = (mkt.get("marketName") or mkt.get("market") or "")
+        for day in mkt.get("dates", []):
+            if not isinstance(day, dict):
+                continue
+            # Raw DD/MM/YYYY string; parse_month_response -> parse_date
+            # normalizes it (single parsing point for both shapes).
+            arrival_date = (day.get("arrivalDate")
+                            or day.get("arrival_date"))
+            for r in day.get("data", []):
+                if not isinstance(r, dict):
+                    continue
+                qty = r.get("arrivals")
+                if qty is None:
+                    qty = r.get("arrival_quantity")
+                # Only the keys parse_month_response consumes; units/source
+                # are re-derived there (Rs/Quintal, Metric Tonnes,
+                # Agmarknet-direct).
+                rows.append({
+                    "arrival_date": arrival_date,
+                    "market": str(market_name).strip(),
+                    "variety": str(r.get("variety") or "Standard").strip()
+                               or "Standard",
+                    "arrival_quantity": MandiDataValidator.parse_float(qty),
+                    "min_price": MandiDataValidator.parse_float(
+                        r.get("minimumPrice")),
+                    "modal_price": MandiDataValidator.parse_float(
+                        r.get("modalPrice")),
+                    "max_price": MandiDataValidator.parse_float(
+                        r.get("maximumPrice")),
+                })
+    return rows
+
+
 def _unwrap_rows(payload: Any) -> List[Dict[str, Any]]:
-    """AGMARKNET returns either a list or {"records": [...]} / {"data": [...]}."""
+    """AGMARKNET returns either a list or {"records": [...]} / {"data": [...]}
+    (legacy flat shapes) or the live nested {"markets": [{"dates": [...]}]}."""
     if payload is None:
         return []
     if isinstance(payload, list):
         return [r for r in payload if isinstance(r, dict)]
     if isinstance(payload, dict):
+        # Live nested shape (verified 2026-09): markets -> dates -> data.
+        if isinstance(payload.get("markets"), list):
+            return _flatten_market_blocks(payload)
         for key in ("records", "data", "result", "rows", "report"):
             if isinstance(payload.get(key), list):
                 return [r for r in payload[key] if isinstance(r, dict)]
@@ -173,10 +241,14 @@ def parse_month_response_keys(payload: Any) -> List[Dict[str, Any]]:
     return parse_month_response(payload)
 
 
-def select_market(records: List[Dict[str, Any]],
-                  market: str = TARGET_MARKET) -> List[Dict[str, Any]]:
-    """Keep records whose market matches `market` after whitespace/admin
-    normalization (reuses the CEDA normalizer: 'Pune(Pimpri) Apmc' == 'Pune(Pimpri)')."""
-    want = _normalize_market_name(market)
-    return [r for r in records if _normalize_market_name(r["market"]) == want]
+def select_market(
+    records: List[Dict[str, Any]],
+    market: str,
+) -> List[Dict[str, Any]]:
+    """Keep records whose market matches `market` after normalization."""
+    want = normalize_market_name(market)
+    return [
+        r for r in records
+        if normalize_market_name(r["market"]) == want
+    ]
 

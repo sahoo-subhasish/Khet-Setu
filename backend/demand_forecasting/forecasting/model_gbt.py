@@ -288,9 +288,21 @@ def evaluate_against_baselines(
         "seasonal_naive": np.asarray(sn_preds, dtype=float),
     }
     result["models"] = {n: _metrics(a, p) for n, p in preds_all.items()}
-    strict = np.asarray(strict_mask)
-    result["models_strict_observed"] = {
-        n: _metrics(a[strict], p[strict]) for n, p in preds_all.items()}
+    strict = np.asarray(
+        strict_mask,
+        dtype=bool,
+    )
+
+    if strict.size == 0 or not strict.any():
+        result["models_strict_observed"] = {}
+    else:
+        result["models_strict_observed"] = {
+            n: _metrics(
+                a[strict],
+                p[strict],
+            )
+            for n, p in preds_all.items()
+        }
     return result
 
 

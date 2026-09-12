@@ -10,13 +10,13 @@ Protocol
     {"commodity":"Onion","state":"Maharashtra","district":"Pune",
      "market":"Pune Pimpri","horizons":[1,7]}
 * Response: a single JSON object on **stdout**:
-    {"success":true,"series":{...},"demand_pressure":{...},
-     "arrival_forecast":{...}|null,"summary":str|null,
-     "data_quality":{...},"freshness":{...},"warnings":[...]}
-  NOTE: price_forecasts was intentionally REMOVED from the current API
-  contract (2026-09). Price forecasting is a FUTURE feature that will be
-  reintroduced only after the legacy price model is refreshed and
-  re-validated. The legacy price-model code remains in the repository.
+    {"success":true,"series":{...},"price_forecasts":[...],
+     "demand_pressure":{...},"arrival_forecast":{...}|null,
+     "summary":str|null,"data_quality":{...},"freshness":{...},
+     "warnings":[...]}
+  price_forecasts contains deterministic AGMARKNET-direct
+  modal-price forecasts produced by the causal trailing MA3 baseline.
+  No trained price artifact is required.
 * Every DPI object carries the explicit proxy disclaimer (never a measured
   demand claim). Stale/current metadata is always preserved.
 * On failure we print {"success":false,"error":{"code":...,"message":...}}
@@ -53,13 +53,12 @@ from forecasting.service import (  # noqa: E402
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.path.join(_DIR, "data", "mandi_data.duckdb")
-PRICE_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_h{h}.joblib")
-DPI_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_dpi_h{h}.joblib")
-PRESSURE_MODEL_FMT = os.path.join(
-    _DIR, "data", "_gbt_pressure_h{h}.joblib"
+PRESSURE_DATA_DIR = os.path.join(
+    _DIR, "data"
 )
-INTERVAL_CALIBRATION_PATH = os.path.join(
-    _DIR, "data", "price_interval_calibration.json")
+
+# The price AND pressure pipelines are trained/validated on
+# AGMARKNET-direct data only.
 DEFAULT_HORIZONS = [1, 3, 7]
 # Hard ceiling on the farmer-summarizer LLM call. The summarizer enforces a
 # thread-based timeout; if it is exceeded, the forecast still returns with
@@ -85,11 +84,8 @@ def _build_service() -> ForecastService:
     # Absolute paths so the service works regardless of the process CWD.
     svc = ForecastService(
         db_path=DB_PATH,
-        price_model_fmt=PRICE_MODEL_FMT,
-        dpi_model_fmt=DPI_MODEL_FMT,
-        pressure_model_fmt=PRESSURE_MODEL_FMT,
+        pressure_data_dir=PRESSURE_DATA_DIR,
         gap_cfg=GapConfig(),
-        interval_calibration_path=INTERVAL_CALIBRATION_PATH,
     )
     return svc
 
@@ -233,11 +229,10 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - unexpected service error
         return _failure("SERVICE_ERROR", f"Unexpected forecasting error: {exc}")
 
-    # Price forecasting is intentionally removed from the current API
-    # contract (deferred until the legacy price model is refreshed and
-    # re-validated). Drop the legacy block here rather than deleting the
-    # underlying price-model code, which may be reused later.
-    payload.pop("price_forecasts", None)
+    # price_forecasts (deterministic AGMARKNET-direct MA3 forecasts)
+    # now REMAINS in the payload as served by full_outlook(): a list of
+    # per-horizon points for markets with series-scoped validated
+    # artifacts, or [] with a warning otherwise. Never fabricated.
 
     # Daily expected-arrival outlook (deterministic level+trend+optional
     # weekday heuristic; rigorous accuracy validation deferred).

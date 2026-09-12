@@ -1,0 +1,1580 @@
+{
+  "series": {
+    "commodity": "Onion",
+    "state": "Maharashtra",
+    "district": "Pune",
+    "market": "Pune(Pimpri)",
+    "variety": "All",
+    "grade": "All"
+  },
+  "source": "agmarknet-direct",
+  "target": "modal_price",
+  "horizons": [
+    1,
+    3,
+    7
+  ],
+  "candidate_windows_years": [
+    3,
+    5,
+    7
+  ],
+  "selection_years": [
+    2023,
+    2024,
+    2025
+  ],
+  "untouched_test_year": 2026,
+  "validation_fraction": 0.15,
+  "seed": 42,
+  "dataset": {
+    "rows": 6087,
+    "first_date": "2010-01-10",
+    "last_date": "2026-09-09",
+    "status_counts": {
+      "observed": 3080,
+      "missing": 1871,
+      "imputed": 1136
+    },
+    "source": "agmarknet-direct",
+    "target": "modal_price",
+    "series_label": "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All",
+    "gap_config": {
+      "short_gap_max": 7,
+      "method": "ffill"
+    }
+  },
+  "selection_results": {
+    "1": {
+      "horizon": 1,
+      "winner": "7yr",
+      "candidates": [
+        {
+          "window": "7yr",
+          "n_years": 3,
+          "mean_mae": 276.4425140243415,
+          "median_mae": 213.93441116329353,
+          "per_year_mae": {
+            "2023": 213.93441116329353,
+            "2024": 420.8114049584001,
+            "2025": 194.58172595133078
+          }
+        },
+        {
+          "window": "5yr",
+          "n_years": 3,
+          "mean_mae": 276.6428547694912,
+          "median_mae": 209.7818796931234,
+          "per_year_mae": {
+            "2023": 209.7818796931234,
+            "2024": 417.7120659336417,
+            "2025": 202.43461868170834
+          }
+        },
+        {
+          "window": "3yr",
+          "n_years": 3,
+          "mean_mae": 448.5328993719964,
+          "median_mae": 429.13477742565027,
+          "per_year_mae": {
+            "2023": 429.13477742565027,
+            "2024": 681.2439247394602,
+            "2025": 235.21999595087865
+          }
+        }
+      ]
+    },
+    "3": {
+      "horizon": 3,
+      "winner": "5yr",
+      "candidates": [
+        {
+          "window": "5yr",
+          "n_years": 3,
+          "mean_mae": 313.3269109920564,
+          "median_mae": 240.28072745999387,
+          "per_year_mae": {
+            "2023": 240.28072745999387,
+            "2024": 463.2152739360177,
+            "2025": 236.48473158015764
+          }
+        },
+        {
+          "window": "7yr",
+          "n_years": 3,
+          "mean_mae": 321.73030940128666,
+          "median_mae": 281.8833332746873,
+          "per_year_mae": {
+            "2023": 281.8833332746873,
+            "2024": 461.434572876099,
+            "2025": 221.87302205307384
+          }
+        },
+        {
+          "window": "3yr",
+          "n_years": 3,
+          "mean_mae": 508.6063932443965,
+          "median_mae": 442.2011032514629,
+          "per_year_mae": {
+            "2023": 442.2011032514629,
+            "2024": 802.5649631031317,
+            "2025": 281.05311337859484
+          }
+        }
+      ]
+    },
+    "7": {
+      "horizon": 7,
+      "winner": "5yr",
+      "candidates": [
+        {
+          "window": "5yr",
+          "n_years": 3,
+          "mean_mae": 377.8734138567144,
+          "median_mae": 285.3465985575638,
+          "per_year_mae": {
+            "2023": 265.87602774987283,
+            "2024": 582.3976152627066,
+            "2025": 285.3465985575638
+          }
+        },
+        {
+          "window": "7yr",
+          "n_years": 3,
+          "mean_mae": 388.7162706079095,
+          "median_mae": 334.9978176102903,
+          "per_year_mae": {
+            "2023": 334.9978176102903,
+            "2024": 572.758794210871,
+            "2025": 258.3922000025672
+          }
+        },
+        {
+          "window": "3yr",
+          "n_years": 3,
+          "mean_mae": 602.8022916913636,
+          "median_mae": 501.77247340021,
+          "per_year_mae": {
+            "2023": 501.77247340021,
+            "2024": 906.1626670871904,
+            "2025": 400.4717345866906
+          }
+        }
+      ]
+    }
+  },
+  "raw_results": [
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2023,
+      "horizon": 1,
+      "window_start": "2020-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 475,
+      "validation_observed_targets": 95,
+      "test_observed_targets": 259,
+      "validation_mae": 209.33443912721532,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "min_child_samples": 20,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 42,
+      "models": {
+        "gbt_ml": {
+          "mae": 429.13477742565027,
+          "rmse": 576.5434818252013,
+          "smape": 30.28288397423556,
+          "mape": 37.735982194419165
+        },
+        "last_value": {
+          "mae": 175.67567567567568,
+          "rmse": 273.2967612159348,
+          "smape": 11.73703487947479,
+          "mape": 11.852264231674301
+        },
+        "moving_average": {
+          "mae": 204.60562603419748,
+          "rmse": 337.4455132768828,
+          "smape": 12.273442005161636,
+          "mape": 12.348761117753932
+        },
+        "seasonal_naive": {
+          "mae": 281.0810810810811,
+          "rmse": 492.3154653009769,
+          "smape": 16.442307192662003,
+          "mape": 16.39310871111653
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2023,
+      "horizon": 3,
+      "window_start": "2020-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 464,
+      "validation_observed_targets": 92,
+      "test_observed_targets": 253,
+      "validation_mae": 226.52887207448802,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "min_child_samples": 20,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 42,
+      "models": {
+        "gbt_ml": {
+          "mae": 442.2011032514629,
+          "rmse": 587.5464358125075,
+          "smape": 31.368379439636858,
+          "mape": 39.17311233666374
+        },
+        "last_value": {
+          "mae": 221.93675889328063,
+          "rmse": 359.7182692074188,
+          "smape": 13.792896216651945,
+          "mape": 13.97591407281214
+        },
+        "moving_average": {
+          "mae": 239.72332015810278,
+          "rmse": 414.0196092354703,
+          "smape": 13.94425928142896,
+          "mape": 13.96006790328997
+        },
+        "seasonal_naive": {
+          "mae": 282.2134387351779,
+          "rmse": 496.5692576750842,
+          "smape": 16.465588915912353,
+          "mape": 16.370739289474912
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2023,
+      "horizon": 7,
+      "window_start": "2020-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 453,
+      "validation_observed_targets": 89,
+      "test_observed_targets": 245,
+      "validation_mae": 324.64778158355364,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 22,
+      "models": {
+        "gbt_ml": {
+          "mae": 501.77247340021,
+          "rmse": 688.1709622251519,
+          "smape": 34.1723170779152,
+          "mape": 41.51708442644981
+        },
+        "last_value": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        },
+        "moving_average": {
+          "mae": 283.23615160349857,
+          "rmse": 503.6429140998101,
+          "smape": 15.82953669397335,
+          "mape": 15.484684892831414
+        },
+        "seasonal_naive": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2024,
+      "horizon": 1,
+      "window_start": "2021-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 931,
+      "validation_rows": 164,
+      "train_observed_targets": 598,
+      "validation_observed_targets": 118,
+      "test_observed_targets": 302,
+      "validation_mae": 447.88208333189107,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 109,
+      "models": {
+        "gbt_ml": {
+          "mae": 681.2439247394602,
+          "rmse": 981.4171810394713,
+          "smape": 23.37477527726577,
+          "mape": 20.633369414741153
+        },
+        "last_value": {
+          "mae": 362.05298013245033,
+          "rmse": 503.86962862332416,
+          "smape": 13.41744285396854,
+          "mape": 13.57199012532821
+        },
+        "moving_average": {
+          "mae": 327.30368968779567,
+          "rmse": 449.70160249660205,
+          "smape": 12.114260259337897,
+          "mape": 12.307691019111457
+        },
+        "seasonal_naive": {
+          "mae": 459.50331125827813,
+          "rmse": 637.362243264435,
+          "smape": 17.02280586677886,
+          "mape": 17.337813730748262
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2024,
+      "horizon": 3,
+      "window_start": "2021-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 931,
+      "validation_rows": 164,
+      "train_observed_targets": 589,
+      "validation_observed_targets": 114,
+      "test_observed_targets": 301,
+      "validation_mae": 559.3671752805716,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 92,
+      "models": {
+        "gbt_ml": {
+          "mae": 802.5649631031317,
+          "rmse": 1132.6018910397695,
+          "smape": 28.214589013003188,
+          "mape": 24.120526319880796
+        },
+        "last_value": {
+          "mae": 388.7043189368771,
+          "rmse": 548.6336092596792,
+          "smape": 14.220855888927227,
+          "mape": 14.373614877912361
+        },
+        "moving_average": {
+          "mae": 355.8851447555766,
+          "rmse": 495.48351347914286,
+          "smape": 12.856530584643084,
+          "mape": 13.193107216981643
+        },
+        "seasonal_naive": {
+          "mae": 455.2159468438538,
+          "rmse": 633.1751711352812,
+          "smape": 16.638639250391993,
+          "mape": 16.98700001228009
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2024,
+      "horizon": 7,
+      "window_start": "2021-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 931,
+      "validation_rows": 164,
+      "train_observed_targets": 578,
+      "validation_observed_targets": 107,
+      "test_observed_targets": 300,
+      "validation_mae": 627.317502071262,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 79,
+      "models": {
+        "gbt_ml": {
+          "mae": 906.1626670871904,
+          "rmse": 1230.4065804086017,
+          "smape": 32.9249339666322,
+          "mape": 27.723440483560825
+        },
+        "last_value": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        },
+        "moving_average": {
+          "mae": 411.1047619047619,
+          "rmse": 583.3530336809451,
+          "smape": 14.717973625413885,
+          "mape": 15.325418631950532
+        },
+        "seasonal_naive": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2025,
+      "horizon": 1,
+      "window_start": "2022-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 646,
+      "validation_observed_targets": 152,
+      "test_observed_targets": 340,
+      "validation_mae": 583.2865929671624,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 291,
+      "models": {
+        "gbt_ml": {
+          "mae": 235.21999595087865,
+          "rmse": 318.79903347754373,
+          "smape": 14.77862878276643,
+          "mape": 16.26444722353507
+        },
+        "last_value": {
+          "mae": 229.26470588235293,
+          "rmse": 319.4549586220807,
+          "smape": 15.13452972373499,
+          "mape": 15.500706720042635
+        },
+        "moving_average": {
+          "mae": 200.58823529411765,
+          "rmse": 277.81517688744725,
+          "smape": 12.836806220770953,
+          "mape": 13.557762091959786
+        },
+        "seasonal_naive": {
+          "mae": 272.5,
+          "rmse": 376.13553564701994,
+          "smape": 17.40850724464955,
+          "mape": 18.31961704625221
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2025,
+      "horizon": 3,
+      "window_start": "2022-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 636,
+      "validation_observed_targets": 150,
+      "test_observed_targets": 340,
+      "validation_mae": 695.8197754487362,
+      "best_combo": {
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 709,
+      "models": {
+        "gbt_ml": {
+          "mae": 281.05311337859484,
+          "rmse": 376.18308893910387,
+          "smape": 17.236601906869115,
+          "mape": 19.37767110774321
+        },
+        "last_value": {
+          "mae": 249.85294117647058,
+          "rmse": 345.8684721104252,
+          "smape": 16.147443982581105,
+          "mape": 16.605225469198874
+        },
+        "moving_average": {
+          "mae": 218.00420168067228,
+          "rmse": 304.17389549973115,
+          "smape": 13.967640959801153,
+          "mape": 14.863612287495837
+        },
+        "seasonal_naive": {
+          "mae": 270.29411764705884,
+          "rmse": 374.3425609534354,
+          "smape": 17.33896101740938,
+          "mape": 18.254315070134293
+        }
+      }
+    },
+    {
+      "window": "3yr",
+      "window_years": 3,
+      "evaluation_year": 2025,
+      "horizon": 7,
+      "window_start": "2022-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 932,
+      "validation_rows": 164,
+      "train_observed_targets": 622,
+      "validation_observed_targets": 148,
+      "test_observed_targets": 340,
+      "validation_mae": 796.504742467152,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 238,
+      "models": {
+        "gbt_ml": {
+          "mae": 400.4717345866906,
+          "rmse": 535.0966342409129,
+          "smape": 23.253148250326298,
+          "mape": 28.308091964745437
+        },
+        "last_value": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        },
+        "moving_average": {
+          "mae": 244.89495798319325,
+          "rmse": 338.0863365301522,
+          "smape": 15.593814221713616,
+          "mape": 16.679472875766898
+        },
+        "seasonal_naive": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2023,
+      "horizon": 1,
+      "window_start": "2018-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 893,
+      "validation_observed_targets": 189,
+      "test_observed_targets": 259,
+      "validation_mae": 135.97314035378744,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 53,
+      "models": {
+        "gbt_ml": {
+          "mae": 209.7818796931234,
+          "rmse": 350.62512537131124,
+          "smape": 13.273936580320116,
+          "mape": 14.507725529987288
+        },
+        "last_value": {
+          "mae": 175.67567567567568,
+          "rmse": 273.2967612159348,
+          "smape": 11.73703487947479,
+          "mape": 11.852264231674301
+        },
+        "moving_average": {
+          "mae": 204.60562603419748,
+          "rmse": 337.4455132768828,
+          "smape": 12.273442005161636,
+          "mape": 12.348761117753932
+        },
+        "seasonal_naive": {
+          "mae": 281.0810810810811,
+          "rmse": 492.3154653009769,
+          "smape": 16.442307192662003,
+          "mape": 16.39310871111653
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2023,
+      "horizon": 3,
+      "window_start": "2018-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 878,
+      "validation_observed_targets": 186,
+      "test_observed_targets": 253,
+      "validation_mae": 134.34739078036586,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 79,
+      "models": {
+        "gbt_ml": {
+          "mae": 240.28072745999387,
+          "rmse": 387.9678171419556,
+          "smape": 14.518965626660954,
+          "mape": 15.602562023077681
+        },
+        "last_value": {
+          "mae": 221.93675889328063,
+          "rmse": 359.7182692074188,
+          "smape": 13.792896216651945,
+          "mape": 13.97591407281214
+        },
+        "moving_average": {
+          "mae": 239.72332015810278,
+          "rmse": 414.0196092354703,
+          "smape": 13.94425928142896,
+          "mape": 13.96006790328997
+        },
+        "seasonal_naive": {
+          "mae": 282.2134387351779,
+          "rmse": 496.5692576750842,
+          "smape": 16.465588915912353,
+          "mape": 16.370739289474912
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2023,
+      "horizon": 7,
+      "window_start": "2018-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 865,
+      "validation_observed_targets": 182,
+      "test_observed_targets": 245,
+      "validation_mae": 163.8471099004519,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 59,
+      "models": {
+        "gbt_ml": {
+          "mae": 265.87602774987283,
+          "rmse": 454.35634794741514,
+          "smape": 15.994099120524059,
+          "mape": 17.04400830326151
+        },
+        "last_value": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        },
+        "moving_average": {
+          "mae": 283.23615160349857,
+          "rmse": 503.6429140998101,
+          "smape": 15.82953669397335,
+          "mape": 15.484684892831414
+        },
+        "seasonal_naive": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2024,
+      "horizon": 1,
+      "window_start": "2019-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 904,
+      "validation_observed_targets": 210,
+      "test_observed_targets": 302,
+      "validation_mae": 215.89490565524736,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 58,
+      "models": {
+        "gbt_ml": {
+          "mae": 417.7120659336417,
+          "rmse": 586.1518836392605,
+          "smape": 14.84297855384339,
+          "mape": 14.205058106447431
+        },
+        "last_value": {
+          "mae": 362.05298013245033,
+          "rmse": 503.86962862332416,
+          "smape": 13.41744285396854,
+          "mape": 13.57199012532821
+        },
+        "moving_average": {
+          "mae": 327.30368968779567,
+          "rmse": 449.70160249660205,
+          "smape": 12.114260259337897,
+          "mape": 12.307691019111457
+        },
+        "seasonal_naive": {
+          "mae": 459.50331125827813,
+          "rmse": 637.362243264435,
+          "smape": 17.02280586677886,
+          "mape": 17.337813730748262
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2024,
+      "horizon": 3,
+      "window_start": "2019-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 887,
+      "validation_observed_targets": 206,
+      "test_observed_targets": 301,
+      "validation_mae": 259.34836695743866,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 51,
+      "models": {
+        "gbt_ml": {
+          "mae": 463.2152739360177,
+          "rmse": 633.6290671881643,
+          "smape": 16.70850296898066,
+          "mape": 15.927459429201235
+        },
+        "last_value": {
+          "mae": 388.7043189368771,
+          "rmse": 548.6336092596792,
+          "smape": 14.220855888927227,
+          "mape": 14.373614877912361
+        },
+        "moving_average": {
+          "mae": 355.8851447555766,
+          "rmse": 495.48351347914286,
+          "smape": 12.856530584643084,
+          "mape": 13.193107216981643
+        },
+        "seasonal_naive": {
+          "mae": 455.2159468438538,
+          "rmse": 633.1751711352812,
+          "smape": 16.638639250391993,
+          "mape": 16.98700001228009
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2024,
+      "horizon": 7,
+      "window_start": "2019-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 869,
+      "validation_observed_targets": 199,
+      "test_observed_targets": 300,
+      "validation_mae": 311.202577884245,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 51,
+      "models": {
+        "gbt_ml": {
+          "mae": 582.3976152627066,
+          "rmse": 792.9912335289013,
+          "smape": 20.720611144500932,
+          "mape": 19.150038835327575
+        },
+        "last_value": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        },
+        "moving_average": {
+          "mae": 411.1047619047619,
+          "rmse": 583.3530336809451,
+          "smape": 14.717973625413885,
+          "mape": 15.325418631950532
+        },
+        "seasonal_naive": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2025,
+      "horizon": 1,
+      "window_start": "2020-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 1553,
+      "validation_rows": 274,
+      "train_observed_targets": 877,
+      "validation_observed_targets": 252,
+      "test_observed_targets": 340,
+      "validation_mae": 463.7850823033273,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 150,
+      "models": {
+        "gbt_ml": {
+          "mae": 202.43461868170834,
+          "rmse": 286.89060819309015,
+          "smape": 13.026784168498082,
+          "mape": 13.564884231835883
+        },
+        "last_value": {
+          "mae": 229.26470588235293,
+          "rmse": 319.4549586220807,
+          "smape": 15.13452972373499,
+          "mape": 15.500706720042635
+        },
+        "moving_average": {
+          "mae": 200.58823529411765,
+          "rmse": 277.81517688744725,
+          "smape": 12.836806220770953,
+          "mape": 13.557762091959786
+        },
+        "seasonal_naive": {
+          "mae": 272.5,
+          "rmse": 376.13553564701994,
+          "smape": 17.40850724464955,
+          "mape": 18.31961704625221
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2025,
+      "horizon": 3,
+      "window_start": "2020-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 1553,
+      "validation_rows": 274,
+      "train_observed_targets": 856,
+      "validation_observed_targets": 250,
+      "test_observed_targets": 340,
+      "validation_mae": 560.5410683324632,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 93,
+      "models": {
+        "gbt_ml": {
+          "mae": 236.48473158015764,
+          "rmse": 327.603633400402,
+          "smape": 15.119062208517212,
+          "mape": 16.052381967705156
+        },
+        "last_value": {
+          "mae": 249.85294117647058,
+          "rmse": 345.8684721104252,
+          "smape": 16.147443982581105,
+          "mape": 16.605225469198874
+        },
+        "moving_average": {
+          "mae": 218.00420168067228,
+          "rmse": 304.17389549973115,
+          "smape": 13.967640959801153,
+          "mape": 14.863612287495837
+        },
+        "seasonal_naive": {
+          "mae": 270.29411764705884,
+          "rmse": 374.3425609534354,
+          "smape": 17.33896101740938,
+          "mape": 18.254315070134293
+        }
+      }
+    },
+    {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2025,
+      "horizon": 7,
+      "window_start": "2020-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 1553,
+      "validation_rows": 274,
+      "train_observed_targets": 832,
+      "validation_observed_targets": 246,
+      "test_observed_targets": 340,
+      "validation_mae": 623.3216339798223,
+      "best_combo": {
+        "num_leaves": 15,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 90,
+      "models": {
+        "gbt_ml": {
+          "mae": 285.3465985575638,
+          "rmse": 381.61980199540716,
+          "smape": 18.238886961030236,
+          "mape": 19.92475454011403
+        },
+        "last_value": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        },
+        "moving_average": {
+          "mae": 244.89495798319325,
+          "rmse": 338.0863365301522,
+          "smape": 15.593814221713616,
+          "mape": 16.679472875766898
+        },
+        "seasonal_naive": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2023,
+      "horizon": 1,
+      "window_start": "2016-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1159,
+      "validation_observed_targets": 254,
+      "test_observed_targets": 259,
+      "validation_mae": 157.2440551196188,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "min_child_samples": 20,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 67,
+      "models": {
+        "gbt_ml": {
+          "mae": 213.93441116329353,
+          "rmse": 364.910025759242,
+          "smape": 13.528007801642572,
+          "mape": 14.110746284723408
+        },
+        "last_value": {
+          "mae": 175.67567567567568,
+          "rmse": 273.2967612159348,
+          "smape": 11.73703487947479,
+          "mape": 11.852264231674301
+        },
+        "moving_average": {
+          "mae": 204.60562603419748,
+          "rmse": 337.4455132768828,
+          "smape": 12.273442005161636,
+          "mape": 12.348761117753932
+        },
+        "seasonal_naive": {
+          "mae": 281.0810810810811,
+          "rmse": 492.3154653009769,
+          "smape": 16.442307192662003,
+          "mape": 16.39310871111653
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2023,
+      "horizon": 3,
+      "window_start": "2016-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1133,
+      "validation_observed_targets": 251,
+      "test_observed_targets": 253,
+      "validation_mae": 178.68731519457617,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 26,
+      "models": {
+        "gbt_ml": {
+          "mae": 281.8833332746873,
+          "rmse": 460.01414046224767,
+          "smape": 17.96950306319393,
+          "mape": 19.030439943316786
+        },
+        "last_value": {
+          "mae": 221.93675889328063,
+          "rmse": 359.7182692074188,
+          "smape": 13.792896216651945,
+          "mape": 13.97591407281214
+        },
+        "moving_average": {
+          "mae": 239.72332015810278,
+          "rmse": 414.0196092354703,
+          "smape": 13.94425928142896,
+          "mape": 13.96006790328997
+        },
+        "seasonal_naive": {
+          "mae": 282.2134387351779,
+          "rmse": 496.5692576750842,
+          "smape": 16.465588915912353,
+          "mape": 16.370739289474912
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2023,
+      "horizon": 7,
+      "window_start": "2016-01-01",
+      "window_end": "2022-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1112,
+      "validation_observed_targets": 248,
+      "test_observed_targets": 245,
+      "validation_mae": 199.37318265913416,
+      "best_combo": {
+        "num_leaves": 15,
+        "learning_rate": 0.05,
+        "min_child_samples": 20,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 19,
+      "models": {
+        "gbt_ml": {
+          "mae": 334.9978176102903,
+          "rmse": 533.2311371368228,
+          "smape": 22.039018678074427,
+          "mape": 23.314075848084855
+        },
+        "last_value": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        },
+        "moving_average": {
+          "mae": 283.23615160349857,
+          "rmse": 503.6429140998101,
+          "smape": 15.82953669397335,
+          "mape": 15.484684892831414
+        },
+        "seasonal_naive": {
+          "mae": 283.265306122449,
+          "rmse": 501.0397352770842,
+          "smape": 16.52143300534201,
+          "mape": 16.36377930699225
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2024,
+      "horizon": 1,
+      "window_start": "2017-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 2173,
+      "validation_rows": 383,
+      "train_observed_targets": 1248,
+      "validation_observed_targets": 260,
+      "test_observed_targets": 302,
+      "validation_mae": 207.51653865376787,
+      "best_combo": {
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 113,
+      "models": {
+        "gbt_ml": {
+          "mae": 420.8114049584001,
+          "rmse": 576.9623806812914,
+          "smape": 15.337523219020893,
+          "mape": 14.691329384336136
+        },
+        "last_value": {
+          "mae": 362.05298013245033,
+          "rmse": 503.86962862332416,
+          "smape": 13.41744285396854,
+          "mape": 13.57199012532821
+        },
+        "moving_average": {
+          "mae": 327.30368968779567,
+          "rmse": 449.70160249660205,
+          "smape": 12.114260259337897,
+          "mape": 12.307691019111457
+        },
+        "seasonal_naive": {
+          "mae": 459.50331125827813,
+          "rmse": 637.362243264435,
+          "smape": 17.02280586677886,
+          "mape": 17.337813730748262
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2024,
+      "horizon": 3,
+      "window_start": "2017-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 2173,
+      "validation_rows": 383,
+      "train_observed_targets": 1227,
+      "validation_observed_targets": 253,
+      "test_observed_targets": 301,
+      "validation_mae": 234.60009340224468,
+      "best_combo": {
+        "num_leaves": 15,
+        "learning_rate": 0.03,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 113,
+      "models": {
+        "gbt_ml": {
+          "mae": 461.434572876099,
+          "rmse": 626.298131043545,
+          "smape": 16.6807659259579,
+          "mape": 15.907250476536444
+        },
+        "last_value": {
+          "mae": 388.7043189368771,
+          "rmse": 548.6336092596792,
+          "smape": 14.220855888927227,
+          "mape": 14.373614877912361
+        },
+        "moving_average": {
+          "mae": 355.8851447555766,
+          "rmse": 495.48351347914286,
+          "smape": 12.856530584643084,
+          "mape": 13.193107216981643
+        },
+        "seasonal_naive": {
+          "mae": 455.2159468438538,
+          "rmse": 633.1751711352812,
+          "smape": 16.638639250391993,
+          "mape": 16.98700001228009
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2024,
+      "horizon": 7,
+      "window_start": "2017-01-01",
+      "window_end": "2023-12-31",
+      "train_rows": 2173,
+      "validation_rows": 383,
+      "train_observed_targets": 1210,
+      "validation_observed_targets": 245,
+      "test_observed_targets": 300,
+      "validation_mae": 256.68625643232537,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 1.0
+      },
+      "best_iteration": 59,
+      "models": {
+        "gbt_ml": {
+          "mae": 572.758794210871,
+          "rmse": 775.7418371208495,
+          "smape": 20.425380761826762,
+          "mape": 19.062832129202313
+        },
+        "last_value": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        },
+        "moving_average": {
+          "mae": 411.1047619047619,
+          "rmse": 583.3530336809451,
+          "smape": 14.717973625413885,
+          "mape": 15.325418631950532
+        },
+        "seasonal_naive": {
+          "mae": 454.56666666666666,
+          "rmse": 631.8534904021132,
+          "smape": 16.274046759704085,
+          "mape": 16.758515136633104
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2025,
+      "horizon": 1,
+      "window_start": "2018-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1334,
+      "validation_observed_targets": 309,
+      "test_observed_targets": 340,
+      "validation_mae": 393.2995011461697,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 123,
+      "models": {
+        "gbt_ml": {
+          "mae": 194.58172595133078,
+          "rmse": 278.1734239437257,
+          "smape": 12.593539688409225,
+          "mape": 12.947501716820117
+        },
+        "last_value": {
+          "mae": 229.26470588235293,
+          "rmse": 319.4549586220807,
+          "smape": 15.13452972373499,
+          "mape": 15.500706720042635
+        },
+        "moving_average": {
+          "mae": 200.58823529411765,
+          "rmse": 277.81517688744725,
+          "smape": 12.836806220770953,
+          "mape": 13.557762091959786
+        },
+        "seasonal_naive": {
+          "mae": 272.5,
+          "rmse": 376.13553564701994,
+          "smape": 17.40850724464955,
+          "mape": 18.31961704625221
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2025,
+      "horizon": 3,
+      "window_start": "2018-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1312,
+      "validation_observed_targets": 304,
+      "test_observed_targets": 340,
+      "validation_mae": 420.8284485359186,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 119,
+      "models": {
+        "gbt_ml": {
+          "mae": 221.87302205307384,
+          "rmse": 315.934831486371,
+          "smape": 14.257893984697724,
+          "mape": 14.67912889508284
+        },
+        "last_value": {
+          "mae": 249.85294117647058,
+          "rmse": 345.8684721104252,
+          "smape": 16.147443982581105,
+          "mape": 16.605225469198874
+        },
+        "moving_average": {
+          "mae": 218.00420168067228,
+          "rmse": 304.17389549973115,
+          "smape": 13.967640959801153,
+          "mape": 14.863612287495837
+        },
+        "seasonal_naive": {
+          "mae": 270.29411764705884,
+          "rmse": 374.3425609534354,
+          "smape": 17.33896101740938,
+          "mape": 18.254315070134293
+        }
+      }
+    },
+    {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2025,
+      "horizon": 7,
+      "window_start": "2018-01-01",
+      "window_end": "2024-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1291,
+      "validation_observed_targets": 299,
+      "test_observed_targets": 340,
+      "validation_mae": 583.1747412475293,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 92,
+      "models": {
+        "gbt_ml": {
+          "mae": 258.3922000025672,
+          "rmse": 357.4207516823971,
+          "smape": 16.717173857995263,
+          "mape": 17.137990751115893
+        },
+        "last_value": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        },
+        "moving_average": {
+          "mae": 244.89495798319325,
+          "rmse": 338.0863365301522,
+          "smape": 15.593814221713616,
+          "mape": 16.679472875766898
+        },
+        "seasonal_naive": {
+          "mae": 266.7647058823529,
+          "rmse": 370.8694078069244,
+          "smape": 17.270153085063907,
+          "mape": 18.190204463022383
+        }
+      }
+    }
+  ],
+  "untouched_2026": {
+    "1": {
+      "window": "7yr",
+      "window_years": 7,
+      "evaluation_year": 2026,
+      "horizon": 1,
+      "window_start": "2019-01-01",
+      "window_end": "2025-12-31",
+      "train_rows": 2174,
+      "validation_rows": 383,
+      "train_observed_targets": 1398,
+      "validation_observed_targets": 357,
+      "test_observed_targets": 244,
+      "validation_mae": 202.3817140682114,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 77,
+      "models": {
+        "gbt_ml": {
+          "mae": 181.82240944308077,
+          "rmse": 242.7060196565639,
+          "smape": 11.422398154739597,
+          "mape": 11.74735781781703
+        },
+        "last_value": {
+          "mae": 207.04918032786884,
+          "rmse": 291.4913602746299,
+          "smape": 13.198626996279286,
+          "mape": 13.375719444579163
+        },
+        "moving_average": {
+          "mae": 177.423887587822,
+          "rmse": 243.7090290347375,
+          "smape": 11.184140607018715,
+          "mape": 11.184390397228496
+        },
+        "seasonal_naive": {
+          "mae": 243.60655737704917,
+          "rmse": 337.29091884369825,
+          "smape": 15.393814701967221,
+          "mape": 15.261368578665541
+        }
+      }
+    },
+    "3": {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2026,
+      "horizon": 3,
+      "window_start": "2021-01-01",
+      "window_end": "2025-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 1087,
+      "validation_observed_targets": 254,
+      "test_observed_targets": 242,
+      "validation_mae": 181.0486332786466,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 63,
+      "models": {
+        "gbt_ml": {
+          "mae": 198.92756022510002,
+          "rmse": 266.0325810844172,
+          "smape": 12.806653658731642,
+          "mape": 13.289122574123697
+        },
+        "last_value": {
+          "mae": 218.84297520661158,
+          "rmse": 308.0731908314823,
+          "smape": 13.919285083920476,
+          "mape": 13.94414271643839
+        },
+        "moving_average": {
+          "mae": 189.88193624557258,
+          "rmse": 266.4169863686208,
+          "smape": 11.973727541095695,
+          "mape": 11.886928533210995
+        },
+        "seasonal_naive": {
+          "mae": 244.79338842975207,
+          "rmse": 338.5292692156802,
+          "smape": 15.470557617447797,
+          "mape": 15.334984342186983
+        }
+      }
+    },
+    "7": {
+      "window": "5yr",
+      "window_years": 5,
+      "evaluation_year": 2026,
+      "horizon": 7,
+      "window_start": "2021-01-01",
+      "window_end": "2025-12-31",
+      "train_rows": 1553,
+      "validation_rows": 273,
+      "train_observed_targets": 1068,
+      "validation_observed_targets": 250,
+      "test_observed_targets": 238,
+      "validation_mae": 207.4304914817417,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 58,
+      "models": {
+        "gbt_ml": {
+          "mae": 215.856496704861,
+          "rmse": 298.8066387951672,
+          "smape": 13.76593291404232,
+          "mape": 14.449997314854258
+        },
+        "last_value": {
+          "mae": 245.7563025210084,
+          "rmse": 340.14455651638923,
+          "smape": 15.506774637429304,
+          "mape": 15.374414141377981
+        },
+        "moving_average": {
+          "mae": 221.296518607443,
+          "rmse": 312.2694656436707,
+          "smape": 13.794645188042809,
+          "mape": 13.595441102618025
+        },
+        "seasonal_naive": {
+          "mae": 245.7563025210084,
+          "rmse": 340.14455651638923,
+          "smape": 15.506774637429304,
+          "mape": 15.374414141377981
+        }
+      }
+    }
+  }
+}

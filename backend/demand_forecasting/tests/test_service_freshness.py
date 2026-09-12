@@ -1,9 +1,6 @@
-"""Deterministic tests for ForecastService freshness / staleness metadata.
+"""ForecastService freshness tests for the AGMARKNET-direct architecture."""
 
-Synthetic DuckDB only -- no live APIs, no real Parquet, no real artifacts.
-Covers: current model, stale model, stale DPI, metadata exposure, missing
-latest data, and refusal to silently combine sources.
-"""
+from __future__ import annotations
 
 import os
 import sys
@@ -16,278 +13,435 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from forecasting.dataset import GapConfig, SeriesConfig, build_dataset  # noqa: E402
+from forecasting.dataset import GapConfig  # noqa: E402
 from forecasting.demand_pressure import build_demand_pressure  # noqa: E402
 from forecasting.features import add_features  # noqa: E402
 from forecasting.model_gbt import GBTConfig, save_model, train_gbt  # noqa: E402
+from forecasting.pressure_data import build_pressure_base  # noqa: E402
+from forecasting.price_baseline import forecast_moving_average  # noqa: E402
+from forecasting.series import SeriesConfig  # noqa: E402
 from forecasting.service import (  # noqa: E402
-    ForecastService, SeriesIdentifier, SeriesMismatchError)
+    ForecastService,
+    SeriesIdentifier,
+)
 
+IDENT = SeriesIdentifier(
+    commodity="Onion",
+    state="Maharashtra",
+    district="Pune",
+    market="Pune(Pimpri)",
+)
 LABEL = "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All"
-IDENT = SeriesIdentifier(commodity="Onion", state="Maharashtra",
-                         district="Pune", market="Pune(Pimpri)")
 AGMARKNET_END = pd.Timestamp("2025-10-30")
-DATA_GOV_END = pd.Timestamp("2026-08-29")   # mirrors the production gap
 N_HISTORY = 150
 
 
-def _write_db(path, agmarknet_end=AGMARKNET_END, datagov_end=None,
-              arrivals_end=None, overlap=False, datagov_market="Pune(Pimpri)"):
-    """Creates a minimal canonical daily_mandi_prices table."""
+def _write_db(
+    path,
+    arrivals_end=None,
+    data_end=AGMARKNET_END,
+    with_arrivals=True,
+):
     con = duckdb.connect(path)
-    con.execute("""
+    con.execute(
+        """
         CREATE TABLE daily_mandi_prices (
-            arrival_date DATE, commodity VARCHAR, state VARCHAR,
-            district VARCHAR, market VARCHAR, variety VARCHAR, grade VARCHAR,
-            min_price DOUBLE, modal_price DOUBLE, max_price DOUBLE,
-            arrival_quantity DOUBLE, price_unit VARCHAR,
-            quantity_unit VARCHAR, modal_price_type VARCHAR, source VARCHAR)
-    """)
-    start = agmarknet_end - pd.Timedelta(days=N_HISTORY - 1)
-    dates = pd.date_range(start, agmarknet_end, freq="D")
-    n = len(dates)
-    prices = 1000 + 50 * np.sin(2 * np.pi * np.arange(n) / 30)
-    arrivals_end = arrivals_end or agmarknet_end
+            arrival_date DATE,
+            commodity VARCHAR,
+            state VARCHAR,
+            district VARCHAR,
+            market VARCHAR,
+            variety VARCHAR,
+            grade VARCHAR,
+            min_price DOUBLE,
+            modal_price DOUBLE,
+            max_price DOUBLE,
+            arrival_quantity DOUBLE,
+            price_unit VARCHAR,
+            quantity_unit VARCHAR,
+            modal_price_type VARCHAR,
+            source VARCHAR
+        )
+        """
+    )
+
+    arrivals_end = arrivals_end or data_end
+    start = data_end - pd.Timedelta(days=N_HISTORY - 1)
+    dates = pd.date_range(
+        start,
+        data_end,
+        freq="D",
+    )
+
     rows = []
     for i, d in enumerate(dates):
-        has_arr = d <= arrivals_end
-        rows.append((d.date(), "Onion", "Maharashtra", "Pune", "Pune(Pimpri)",
-                     "Other", "FAQ", float(prices[i] - 20), float(prices[i]),
-                     float(prices[i] + 20),
-                     10.0 + i % 5 if has_arr else None,
-                     "Rs/Quintal", "Tonnes", "reported", "agmarknet-direct"))
-    if overlap:
-        rows.append((agmarknet_end.date(), "Onion", "Maharashtra", "Pune",
-                     "Pune(Pimpri)", "Other", "FAQ", 900.0, 950.0, 1000.0,
-                     None, "Rs/Quintal", "Tonnes", "reported", "data.gov.in"))
-    if datagov_end is not None:
-        for j, d in enumerate(pd.date_range(agmarknet_end + pd.Timedelta(days=1),
-                                            datagov_end, freq="D")):
-            p = 1200.0 + j
-            rows.append((d.date(), "Onion", "Maharashtra", "Pune",
-                         datagov_market, "Other", "FAQ", p - 20, p, p + 20,
-                         8.0, "Rs/Quintal", "Tonnes", "reported",
-                         "data.gov.in"))
-    con.executemany("INSERT INTO daily_mandi_prices VALUES "
-                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        p = 1000.0 + 50.0 * np.sin(
+            2 * np.pi * i / 30
+        )
+        has_arrival = (
+            with_arrivals
+            and d <= arrivals_end
+        )
+
+        rows.append(
+            (
+                d.date(),
+                "Onion",
+                "Maharashtra",
+                "Pune",
+                "Pune(Pimpri)",
+                "Other",
+                "FAQ",
+                p - 20,
+                p,
+                p + 20,
+                10.0 + i % 5
+                if has_arrival
+                else None,
+                "Rs/Quintal",
+                "Tonnes",
+                "reported",
+                "agmarknet-direct",
+            )
+        )
+
+    con.executemany(
+        "INSERT INTO daily_mandi_prices VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
     con.close()
 
 
-def _clean_db(out_dir):
-    """A dedicated clean DB (full range, fresh arrivals, no data.gov.in) so
-    artifacts train on a stable, full series regardless of the test scenario."""
-    path = os.path.join(out_dir, "_clean.duckdb")
-    _write_db(path)
+def _train_pressure_artifact(
+    db_path,
+    out_dir,
+    horizon=1,
+):
+    mbase = build_pressure_base(
+        db_path,
+        GapConfig(),
+        commodity="Onion",
+        state="Maharashtra",
+        district="Pune",
+        market="Pune(Pimpri)",
+    )
+    dpi_frame = build_demand_pressure(
+        mbase,
+        variant="log",
+    )
+    feats = add_features(
+        dpi_frame,
+        horizons=[horizon],
+        include_arrivals=True,
+    )
+
+    artifact, _ = train_gbt(
+        feats,
+        horizon=horizon,
+        config=GBTConfig(
+            n_estimators=5,
+            num_leaves=8,
+            seed=42,
+        ),
+        series_label=LABEL,
+    )
+
+    from forecasting.pressure_artifacts import pressure_artifact_path
+
+    path = pressure_artifact_path(
+        out_dir,
+        "Pune(Pimpri)",
+        horizon,
+    )
+
+    os.makedirs(
+        os.path.dirname(path),
+        exist_ok=True,
+    )
+
+    save_model(
+        artifact,
+        path,
+    )
     return path
 
 
-def _add_series(path):
-    """Appends a second (Onion/Gujarat/Rajkot) series to the DB so a
-    cross-series forecast request has observations to build a dataset from."""
-    con = duckdb.connect(path)
-    rows = []
-    prices = [1300.0 + i for i in range(N_HISTORY)]
-    for i, d in enumerate(pd.date_range(
-            AGMARKNET_END - pd.Timedelta(days=N_HISTORY - 1), AGMARKNET_END, freq="D")):
-        rows.append((d.date(), "Onion", "Gujarat", "Rajkot", "Rajkot",
-                     "Other", "FAQ", prices[i] - 20, prices[i], prices[i] + 20,
-                     5.0, "Rs/Quintal", "Tonnes", "reported",
-                     "agmarknet-direct"))
-    con.executemany("INSERT INTO daily_mandi_prices VALUES "
-                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
-    con.close()
+def _service(db_path, pressure_path=None, **kwargs):
+    pressure_data_dir = (
+        os.path.dirname(
+            os.path.dirname(pressure_path)
+        )
+        if pressure_path
+        else os.path.dirname(db_path)
+    )
 
-
-def _train_artifacts(db_path, out_dir, dpi=False):
-    """Trains tiny deterministic artifacts on a CLEAN (full-arrival) series.
-
-    Artifacts are trained on their own clean DB so feature columns always match
-    the service's inference pipeline, independent of the scenario being tested
-    (e.g. a stale-arrival DB must not interfere with DPI training)."""
-    clean = _clean_db(out_dir)
-    paths = {}
-    base = build_dataset(
-        SeriesConfig(key=IDENT.key(), target="modal_price", source="agmarknet-direct"),
-        db_path=clean, gap_cfg=GapConfig())
-    feats = add_features(base, horizons=[1], include_arrivals=True)
-    artifact, _ = train_gbt(feats, horizon=1, series_label=LABEL,
-                            config=GBTConfig(n_estimators=10, seed=42))
-    p = os.path.join(out_dir, "_price_h1.joblib")
-    save_model(artifact, p)
-    paths[1] = p
-    if dpi:
-        dpi_frame = build_demand_pressure(base)
-        dfeats = add_features(dpi_frame, horizons=[1],
-                              include_arrivals=False)
-        dartifact, _ = train_gbt(dfeats, horizon=1, series_label=LABEL + "|DPI",
-                                 config=GBTConfig(n_estimators=10, seed=42))
-        dp = os.path.join(out_dir, "_dpi_h1.joblib")
-        save_model(dartifact, dp)
-        paths["dpi"] = dp
-    return paths
-
-
-def _service(db_path, paths, **kw):
-    return ForecastService(db_path=db_path, price_model_fmt=paths[1],
-                           dpi_model_fmt=paths.get("dpi", paths[1]),model_source="agmarknet-direct", **kw)
+    return ForecastService(
+        db_path=db_path,
+        pressure_data_dir=pressure_data_dir,
+        **kwargs,
+    )
 
 
 class TestFreshness(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        self.db = os.path.join(self.dir, "t.duckdb")
+        self.db = os.path.join(
+            self.dir,
+            "t.duckdb",
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_current_model_when_single_source(self):
+    def test_current_model_when_agmarknet_data_is_fresh(self):
         _write_db(self.db)
-        paths = _train_artifacts(self.db, self.dir)
-        out = _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
-        f = out.freshness
-        self.assertTrue(f.forecast_is_current)
-        self.assertEqual(f.inference_state, "current")
-        self.assertEqual(f.staleness_days, 0)
-        self.assertEqual(f.model_as_of_date, str(AGMARKNET_END.date()))
-        self.assertEqual(f.latest_available_market_data_date,
-                         str(AGMARKNET_END.date()))
-        self.assertEqual(f.source_used_for_model, "agmarknet-direct")
-        self.assertEqual(f.warnings, [])
 
-    def test_stale_model_flagged_not_hidden(self):
-        _write_db(self.db, datagov_end=DATA_GOV_END)
-        paths = _train_artifacts(self.db, self.dir)
-        out = _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
-        f = out.freshness
-        self.assertFalse(f.forecast_is_current)
-        self.assertEqual(f.inference_state, "stale")
-        self.assertEqual(f.model_as_of_date, str(AGMARKNET_END.date()))
-        self.assertEqual(f.latest_available_market_data_date,
-                         str(DATA_GOV_END.date()))
-        self.assertEqual(f.source_used_for_latest_observation, "data.gov.in")
-        self.assertGreater(f.staleness_days, 100)
-        self.assertTrue(f.warnings)
-        self.assertEqual(len(out.warnings), len(f.warnings))
-        self.assertTrue(any("NOT merged" in w for w in out.warnings))
-        self.assertTrue(out.price_forecasts)   # still served, but flagged
+        service = _service(
+            self.db
+        )
 
-    def test_model_dataset_ignores_other_source_rows(self):
-        _write_db(self.db, datagov_end=DATA_GOV_END)
-        paths = _train_artifacts(self.db, self.dir)
-        base = _service(self.db, paths)._dataset(IDENT)
-        self.assertLessEqual(pd.Timestamp(base["date"].max()),
-                             AGMARKNET_END + pd.Timedelta(days=1))
+        out = service.price_forecast(
+            IDENT,
+            horizons=(1,),
+        )
 
-    def test_stale_dpi_when_arrivals_older_than_prices(self):
-        arr_end = AGMARKNET_END - pd.Timedelta(days=30)
-        _write_db(self.db, arrivals_end=arr_end)
-        paths = _train_artifacts(self.db, self.dir, dpi=True)
-        out = _service(self.db, paths).full_outlook(IDENT, horizons=(1,))
-        dpi = out.demand_pressure
-        self.assertIsNotNone(dpi)
-        self.assertFalse(dpi.dpi_is_current)
-        self.assertGreaterEqual(dpi.dpi_staleness_days, 30)
-        self.assertEqual(dpi.latest_arrival_date, str(arr_end.date()))
-        self.assertTrue(any("DPI is stale" in w for w in out.warnings))
+        freshness = out.freshness
 
-    def test_dpi_current_when_arrivals_fresh(self):
+        self.assertTrue(
+            freshness.forecast_is_current
+        )
+        self.assertEqual(
+            freshness.inference_state,
+            "current",
+        )
+        self.assertEqual(
+            freshness.staleness_days,
+            0,
+        )
+        self.assertEqual(
+            freshness.model_as_of_date,
+            str(AGMARKNET_END.date()),
+        )
+        self.assertEqual(
+            freshness.latest_available_market_data_date,
+            str(AGMARKNET_END.date()),
+        )
+        self.assertEqual(
+            freshness.source_used_for_model,
+            "agmarknet-direct",
+        )
+        self.assertEqual(
+            freshness.source_used_for_latest_observation,
+            "agmarknet-direct",
+        )
+        self.assertEqual(
+            freshness.sources_in_database,
+            ["Agmarknet-direct"],
+        )
+        self.assertEqual(
+            freshness.warnings,
+            [],
+        )
+
+
+    def test_missing_agmarknet_series_raises(self):
         _write_db(self.db)
-        paths = _train_artifacts(self.db, self.dir, dpi=True)
-        out = _service(self.db, paths).full_outlook(IDENT, horizons=(1,))
-        self.assertTrue(out.demand_pressure.dpi_is_current)
-        self.assertEqual(out.demand_pressure.dpi_staleness_days, 0)
 
-    def test_missing_series_raises(self):
-        _write_db(self.db)
-        paths = _train_artifacts(self.db, self.dir)
-        empty = SeriesIdentifier(commodity="Garlic", state="Punjab",
-                                 district="Amritsar", market="Amritsar")
+        empty = SeriesIdentifier(
+            commodity="Garlic",
+            state="Punjab",
+            district="Amritsar",
+            market="Amritsar",
+        )
+
+        service = _service(self.db)
+
         with self.assertRaises(ValueError):
-            _service(self.db, paths).price_forecast(empty, horizons=(1,))
+            service.price_forecast(
+                empty,
+                horizons=(1,),
+            )
 
-    def test_missing_model_source_raises(self):
-        _write_db(self.db, datagov_end=DATA_GOV_END)
-        con = duckdb.connect(self.db)
-        con.execute(
-    "DELETE FROM daily_mandi_prices WHERE LOWER(source) = 'agmarknet-direct'"
-)
-        con.close()
-        paths = _train_artifacts(self.db, self.dir)
-        with self.assertRaises(ValueError) as ctx:
-            _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
-        self.assertIn("model source", str(ctx.exception))
-
-    def test_refuses_to_silently_combine_sources(self):
-        _write_db(self.db, datagov_end=DATA_GOV_END, overlap=True)
-        with self.assertRaises(ValueError) as ctx:
-            build_dataset(SeriesConfig(key=IDENT.key(), target="modal_price",
-                                       source=None),
-                          db_path=self.db, gap_cfg=GapConfig())
-        self.assertIn("silently", str(ctx.exception))
-
-    def test_series_mismatch_rejected(self):
+    def test_series_mismatch_is_not_silently_crossed(self):
         _write_db(self.db)
-        _add_series(self.db)   # Onion/Gujarat/Rajkot so the request builds
-        paths = _train_artifacts(self.db, self.dir)
-        other = SeriesIdentifier(commodity="Onion", state="Gujarat",
-                                 district="Rajkot", market="Rajkot")
-        with self.assertRaises(SeriesMismatchError):
-            _service(self.db, paths).price_forecast(other, horizons=(1,))
 
-    def test_staleness_threshold_configurable(self):
-        _write_db(self.db, datagov_end=DATA_GOV_END)
-        paths = _train_artifacts(self.db, self.dir)
-        out = _service(self.db, paths,
-                       max_staleness_days=100000).price_forecast(
-            IDENT, horizons=(1,))
-        self.assertTrue(out.freshness.forecast_is_current)
-        self.assertEqual(out.warnings, [])
+        other = SeriesIdentifier(
+            commodity="Onion",
+            state="Gujarat",
+            district="Rajkot",
+            market="Rajkot",
+        )
 
-    def test_stale_detected_via_normalized_market_spelling(self):
-        # Data.gov.in reports the SAME physical market under a different
-        # spelling ("Pune(Pimpri) Apmc"); freshness must still surface it.
-        _write_db(self.db, datagov_end=DATA_GOV_END,
-                  datagov_market="Pune Pimpri Apmc")
-        paths = _train_artifacts(self.db, self.dir)
-        out = _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
-        f = out.freshness
-        self.assertFalse(f.forecast_is_current)
-        self.assertEqual(f.source_used_for_latest_observation, "data.gov.in")
-        self.assertEqual(f.latest_available_market_data_date,
-                         str(DATA_GOV_END.date()))
-        self.assertGreater(f.staleness_days, 100)
-        self.assertTrue(any("matched for stale" in w for w in out.warnings)
-                        or any("NOT merged" in w for w in out.warnings))
+        # There is no trained price artifact anymore, so deterministic MA3
+        # legitimately forecasts any AGMARKNET-direct series that exists.
+        # The invariant we need is that an actually absent series is rejected.
+        with self.assertRaises(ValueError):
+            _service(self.db).price_forecast(
+                other,
+                horizons=(1,),
+            )
 
-    def test_exact_and_normalized_markets_both_present(self):
-        # When the DB has both the exact model market and a normalized-equal
-        # foreign-spelling market, freshness reports the newest across them.
-        _write_db(self.db, datagov_end=DATA_GOV_END)
-        con = duckdb.connect(self.db)
-        rows = []
-        for i, d in enumerate(pd.date_range(DATA_GOV_END + pd.Timedelta(days=1),
-                                            DATA_GOV_END + pd.Timedelta(days=3),
-                                            freq="D")):
-            rows.append((d.date(), "Onion", "Maharashtra", "Pune",
-                        "Pune(Pimpri) Apmc", "Other", "FAQ",
-                        1400.0 + i, 1450.0 + i, 1500.0 + i, 9.0,
-                        "Rs/Quintal", "Tonnes", "reported", "data.gov.in"))
-        con.executemany("INSERT INTO daily_mandi_prices VALUES "
-                        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
-        con.close()
-        paths = _train_artifacts(self.db, self.dir)
-        out = _service(self.db, paths).price_forecast(IDENT, horizons=(1,))
-        f = out.freshness
-        expect = str((DATA_GOV_END + pd.Timedelta(days=3)).date())
-        self.assertFalse(f.forecast_is_current)
-        self.assertEqual(f.latest_available_market_data_date, expect)
-        self.assertGreater(f.staleness_days, 103)
-        # still a single model source in the inference dataset
-        self.assertEqual(f.source_used_for_model, "agmarknet-direct")
+    def test_normalized_market_spelling_is_supported(self):
+        _write_db(self.db)
+
+        ident = SeriesIdentifier(
+            commodity="Onion",
+            state="Maharashtra",
+            district="Pune",
+            market="Pune Pimpri",
+        )
+
+        service = _service(self.db)
+        out = service.price_forecast(
+            ident,
+            horizons=(1,),
+        )
+
+        self.assertEqual(
+            len(out.price_forecasts),
+            1,
+        )
+        self.assertEqual(
+            out.price_forecasts[0].model_path,
+            "deterministic:MA3",
+        )
+
+    def test_dpi_current_when_arrivals_are_fresh(self):
+        _write_db(self.db)
+        out_dir = os.path.join(
+            self.dir,
+            "artifacts",
+        )
+        os.makedirs(
+            out_dir,
+            exist_ok=True,
+        )
+        pressure_path = _train_pressure_artifact(
+            self.db,
+            out_dir,
+        )
+
+        out = _service(
+            self.db,
+            pressure_path=pressure_path,
+        ).full_outlook(
+            IDENT,
+            horizons=(1,),
+        )
+
+        self.assertTrue(
+            out.demand_pressure.dpi_is_current
+        )
+        self.assertEqual(
+            out.demand_pressure.dpi_staleness_days,
+            0,
+        )
+
+    def test_dpi_stale_when_arrivals_are_older(self):
+        arr_end = (
+            AGMARKNET_END
+            - pd.Timedelta(days=30)
+        )
+        _write_db(
+            self.db,
+            arrivals_end=arr_end,
+        )
+
+        out_dir = os.path.join(
+            self.dir,
+            "artifacts",
+        )
+        os.makedirs(
+            out_dir,
+            exist_ok=True,
+        )
+        pressure_path = _train_pressure_artifact(
+            self.db,
+            out_dir,
+        )
+
+        out = _service(
+            self.db,
+            pressure_path=pressure_path,
+        ).full_outlook(
+            IDENT,
+            horizons=(1,),
+        )
+
+        self.assertFalse(
+            out.demand_pressure.dpi_is_current
+        )
+        self.assertGreaterEqual(
+            out.demand_pressure.dpi_staleness_days,
+            30,
+        )
+        self.assertTrue(
+            any(
+                "DPI is stale" in warning
+                for warning in out.warnings
+            )
+        )
+
+    def test_no_arrivals_means_no_pressure_score(self):
+        _write_db(
+            self.db,
+            with_arrivals=False,
+        )
+
+        out = _service(
+            self.db
+        ).full_outlook(
+            IDENT,
+            horizons=(1,),
+        )
+
+        self.assertIsNone(
+            out.demand_pressure.pressure_score
+        )
+        self.assertIsNone(
+            out.demand_pressure.pressure_category
+        )
+        self.assertIsNotNone(
+            out.demand_pressure.unavailable_reason
+        )
+
+    def test_price_forecast_is_deterministic_ma3(self):
+        _write_db(self.db)
+
+        service = _service(self.db)
+        out = service.price_forecast(
+            IDENT,
+            horizons=(1, 3, 7),
+        )
+
+        self.assertEqual(
+            len(out.price_forecasts),
+            3,
+        )
+        self.assertTrue(
+            all(
+                point.model_path == "deterministic:MA3"
+                for point in out.price_forecasts
+            )
+        )
+
+        observed = pd.Series(
+            [
+                1000.0,
+                1010.0,
+                1020.0,
+            ]
+        )
+        self.assertAlmostEqual(
+            forecast_moving_average(
+                observed,
+                window=3,
+            ),
+            1010.0,
+        )
 
 
 if __name__ == "__main__":
     unittest.main()
-
-

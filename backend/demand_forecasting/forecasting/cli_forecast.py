@@ -46,7 +46,6 @@ def _make_config(args) -> SeriesConfig:
         start_date=args.start_date, end_date=args.end_date,
         target=args.target,
         horizons=[int(h) for h in args.horizons.split(",")],
-        source=args.source,
     )
 
 def cmd_forecast_build(args):
@@ -557,6 +556,4 @@ def _add_series_args(p):
                    help="Exact grade; omit for all grades")
     p.add_argument("--start-date", type=str, default=None)
     p.add_argument("--end-date", type=str, default=None)
-    p.add_argument("--source", type=str, default=None,
-                   help="Source filter, e.g. datagov or ceda")
     p.add_argument("--db", type=str, default="data/mandi_data.duckdb")

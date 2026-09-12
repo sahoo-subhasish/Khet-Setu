@@ -69,13 +69,25 @@ class MandiRecord:
 
 @dataclass
 class CollectionFilter:
+    """
+    Collection request for the AGMARKNET-direct pipeline.
+
+    Required for AGMARKNET-direct historical collection:
+
+        commodity
+        state
+        district
+        market
+        start_date
+        end_date
+    """
     commodity: Optional[str] = None
     state: Optional[str] = None
     district: Optional[str] = None
     market: Optional[str] = None
     start_date: Optional[str] = None  # YYYY-MM-DD
     end_date: Optional[str] = None    # YYYY-MM-DD
-    source: str = "all"               # "ceda", "datagov", or "all"
+    source: str = "agmarknet-direct" 
     limit: Optional[int] = None       # Max records to fetch
 
 

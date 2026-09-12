@@ -21,7 +21,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from .client_ceda import _normalize_market_name
+from data_collector.market_normalization import normalize_market_name
 from .validator import MandiDataValidator
 
 logger = logging.getLogger(__name__)
@@ -77,8 +77,8 @@ def canonical_daily_series(path: str, market: str = TARGET_MARKET,
     """Canonical daily series, one row per date (see module docstring)."""
     raw = read_raw_csv(path)
     if market:
-        raw = raw[raw["market"].map(_normalize_market_name).eq(
-            _normalize_market_name(market))]
+        raw = raw[raw["market"].map(normalize_market_name).eq(
+            normalize_market_name(market))]
     if commodity:
         raw = raw[raw["commodity"].astype(str).str.strip().str.lower()
                   .eq(commodity.lower())]

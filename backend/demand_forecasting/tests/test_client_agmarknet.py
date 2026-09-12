@@ -16,6 +16,10 @@ from data_collector.agmarknet_csv import (  # noqa: E402
     canonical_daily_series, parse_ddmmyyyy, read_raw_csv,
 )
 
+from data_collector.agmarknet_catalog import (
+    AgmarknetCatalog,
+)
+
 RAW = {
     "arrival_date": "05/09/2026", "state": "Maharashtra",
     "district": "Pune", "market": "Pune(Pimpri)", "commodity": "Onion",
@@ -91,6 +95,25 @@ class TestClientParsing(unittest.TestCase):
             with mock.patch("data_collector.client_agmarknet.time.sleep"):
                 with self.assertRaises(AgmarknetError):
                     client.fetch_month(2026, 9)
+
+    def test_select_market_accepts_explicit_market(self):
+        records = [
+            {"market": "Pune(Pimpri)", "x": 1},
+            {"market": "Pune(Pimpri) Apmc", "x": 2},
+            {"market": "Mumbai", "x": 3},
+        ]
+
+        out = select_market(records, "Pune(Pimpri)")
+
+        self.assertEqual(len(out), 2)
+
+    def test_select_market_requires_explicit_market(self):
+        records = [
+            {"market": "Pune(Pimpri)", "x": 1},
+        ]
+
+        with self.assertRaises(TypeError):
+            select_market(records)
 
 
 class TestCsvNormalization(unittest.TestCase):

@@ -1,25 +1,19 @@
 # --- Secrets ---
 .env
 
-# --- Local data stores (DuckDB is the canonical local DB; Parquet is a
-#     rebuildable analytical export -- both are local artifacts) ---
+# --- Local/generated data and model artifacts ---
 data/*.duckdb
 data/*.duckdb.wal
+data/*.joblib
 data/parquet/
 
-# --- Experimental / one-off model artifacts ---
-data/_gbt_cli_*.joblib
-data/_gbt_tuned_*.joblib
+# Generated experiment/model reports
+data/*_experiment.json
+data/*_training_report.json
+data/*_comparison.json
+data/*_refresh.json
+data/*_calibration.json
 
-# --- REQUIRED production model artifacts (used by ForecastService /
-#     forecast_service_cli.py). Explicitly un-ignored so a fresh clone can
-#     serve /api/forecast without retraining. ---
-!data/_gbt_h1.joblib
-!data/_gbt_h3.joblib
-!data/_gbt_h7.joblib
-!data/_gbt_dpi_h1.joblib
-!data/_gbt_dpi_h3.joblib
-!data/_gbt_dpi_h7.joblib
 
 # --- Python caches ---
 __pycache__/
@@ -29,8 +23,6 @@ __pycache__/
 scripts/*_output.txt
 scripts/probe_err.txt
 
-data/datagov_hist_*.csv
-data/stitched_price_*.csv
 
 # Stitched-price experiment artifacts (local, not committed)
 data/_gbt_stitched_h*.joblib

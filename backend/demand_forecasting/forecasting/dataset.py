@@ -52,48 +52,50 @@ class GapConfig:
 def daily_aggregate(
     raw: pd.DataFrame,
     target: str = "modal_price",
-    allow_multi_source: bool = False,
 ) -> pd.DataFrame:
-    """Collapse to one row per date (multiple rows may share a day).
-
-    SOURCE SEPARATION: rows from *different* sources (e.g. data.gov.in and
-    CEDA) are NOT silently averaged together. If any single date carries rows
-    from more than one source, a ValueError is raised unless
-    `allow_multi_source=True` is passed explicitly. No reconciliation formula
-    is invented. To combine sources deliberately, pass allow_multi_source=True
-    and inspect the `sources`/`n_sources` provenance columns.
-    """
+    """Collapse AGMARKNET-direct observations to one row per calendar day."""
     if raw.empty:
         return raw
+
     if target not in TARGET_ALIASES:
         raise ValueError(
             f"Unsupported target {target!r}; supported: {SUPPORTED_TARGETS}. "
             "traded_quantity is not yet available in canonical data."
         )
-    multi = raw.groupby("arrival_date")["source"].nunique()
-    overlap_days = multi[multi > 1]
-    if len(overlap_days) and not allow_multi_source:
-        example = overlap_days.index[0]
+
+    if "source" not in raw.columns:
         raise ValueError(
-            f"{len(overlap_days)} date(s) have observations from multiple "
-            f"sources (e.g. {example}). Refusing to silently average across "
-            "sources. Set SeriesConfig.source to select one source, or pass "
-            "allow_multi_source=True to aggregate deliberately."
+            "Forecasting data must contain a source column."
         )
-    tcol = TARGET_ALIASES.get(target, target)
+
+    sources = (
+        raw["source"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .unique()
+    )
+
+    if any(source != "agmarknet-direct" for source in sources):
+        raise ValueError(
+            "Forecasting dataset contains a non-AGMARKNET-direct source. "
+            "Legacy sources are not permitted."
+        )
+
+    tcol = TARGET_ALIASES[target]
+
     agg = raw.groupby("arrival_date").agg(
         modal_price=("modal_price", "mean"),
         min_price=("min_price", "mean"),
         max_price=("max_price", "mean"),
         arrival_quantity=("arrival_quantity", "mean"),
         modal_price_type=("modal_price_type", _combine_type),
-        sources=("source", lambda s: ",".join(sorted(set(s.dropna())))),
+        sources=("source", lambda s: "Agmarknet-direct"),
         n_sources=("source", "nunique"),
-    )
-    agg = agg.reset_index()
-    if "target" not in agg.columns:
-        tcol = TARGET_ALIASES.get(target, "modal_price")
-        agg["target"] = agg[tcol] if tcol in agg.columns else np.nan
+    ).reset_index()
+
+    agg["target"] = agg[tcol]
     return agg
 
 
@@ -181,8 +183,10 @@ def build_dataset(
             f"No canonical observations for series {config.key.label()} "
             f"in range {config.start_date}..{config.end_date}"
         )
-    agg = daily_aggregate(raw, target=config.target,
-                          allow_multi_source=False)
+    agg = daily_aggregate(
+        raw,
+        target=config.target,
+    )
     grid = build_date_grid(agg, target=config.target)
     return handle_gaps(grid, gap_cfg)
 

@@ -1,0 +1,195 @@
+{
+  "series": {
+    "commodity": "Onion",
+    "state": "Maharashtra",
+    "district": "Pune",
+    "market": "Pune(Pimpri)",
+    "variety": "All",
+    "grade": "All"
+  },
+  "source": "agmarknet-direct",
+  "target": "modal_price",
+  "selection_years": [
+    2023,
+    2024,
+    2025
+  ],
+  "untouched_test_year": 2026,
+  "analysis_method": {
+    "selection_rule": "Use the already-selected window for each horizon from selection_results.",
+    "historical_metric": "Macro mean of yearly MAE across selection years, matching the existing window-selection methodology.",
+    "pooled_metric": "Observation-weighted pooled MAE reconstructed from yearly MAE and test_observed_targets.",
+    "gbt_vs_baseline_percent": "(baseline_MAE - GBT_MAE) / baseline_MAE * 100",
+    "positive_percent_means": "GBT is better",
+    "negative_percent_means": "GBT is worse",
+    "production_artifacts_modified": false,
+    "2026_holdout_modified": false
+  },
+  "horizons": {
+    "1": {
+      "horizon": 1,
+      "selected_window": "7yr",
+      "years_evaluated": [
+        2023,
+        2024,
+        2025
+      ],
+      "test_observations": {
+        "2023": 259,
+        "2024": 302,
+        "2025": 340
+      },
+      "yearly_mae": {
+        "2023": {
+          "gbt_ml": 213.93441116329353,
+          "last_value": 175.67567567567568,
+          "moving_average": 204.60562603419748,
+          "seasonal_naive": 281.0810810810811
+        },
+        "2024": {
+          "gbt_ml": 420.8114049584001,
+          "last_value": 362.05298013245033,
+          "moving_average": 327.30368968779567,
+          "seasonal_naive": 459.50331125827813
+        },
+        "2025": {
+          "gbt_ml": 194.58172595133078,
+          "last_value": 229.26470588235293,
+          "moving_average": 200.58823529411765,
+          "seasonal_naive": 272.5
+        }
+      },
+      "macro_mean_mae": {
+        "gbt_ml": 276.44251402434145,
+        "last_value": 255.6644538968263,
+        "moving_average": 244.1658503387036,
+        "seasonal_naive": 337.6947974464531
+      },
+      "pooled_mae": {
+        "gbt_ml": 275.9731893586929,
+        "last_value": 258.3684794672586,
+        "moving_average": 244.21595053115584,
+        "seasonal_naive": 337.6470588235294
+      },
+      "gbt_improvement_percent_vs_baseline": {
+        "last_value": -8.127082123000234,
+        "moving_average": -13.219155602990387,
+        "seasonal_naive": 18.138355664725385
+      },
+      "gbt_improvement_percent_vs_best_baseline": -13.219155602990387,
+      "best_historical_baseline": "moving_average",
+      "gbt_yearly_wins": 1,
+      "year_count": 3
+    },
+    "3": {
+      "horizon": 3,
+      "selected_window": "5yr",
+      "years_evaluated": [
+        2023,
+        2024,
+        2025
+      ],
+      "test_observations": {
+        "2023": 253,
+        "2024": 301,
+        "2025": 340
+      },
+      "yearly_mae": {
+        "2023": {
+          "gbt_ml": 240.28072745999387,
+          "last_value": 221.93675889328063,
+          "moving_average": 239.72332015810278,
+          "seasonal_naive": 282.2134387351779
+        },
+        "2024": {
+          "gbt_ml": 463.2152739360177,
+          "last_value": 388.7043189368771,
+          "moving_average": 355.8851447555766,
+          "seasonal_naive": 455.2159468438538
+        },
+        "2025": {
+          "gbt_ml": 236.48473158015764,
+          "last_value": 249.85294117647058,
+          "moving_average": 218.00420168067228,
+          "seasonal_naive": 270.29411764705884
+        }
+      },
+      "macro_mean_mae": {
+        "gbt_ml": 313.3269109920564,
+        "last_value": 286.8313396688761,
+        "moving_average": 271.20422219811724,
+        "seasonal_naive": 335.90783440869683
+      },
+      "pooled_mae": {
+        "gbt_ml": 313.8966781201044,
+        "last_value": 288.70246085011183,
+        "moving_average": 270.5736657078939,
+        "seasonal_naive": 335.92841163310965
+      },
+      "gbt_improvement_percent_vs_baseline": {
+        "last_value": -9.237334858097203,
+        "moving_average": -15.531723087691518,
+        "seasonal_naive": 6.722356879942954
+      },
+      "gbt_improvement_percent_vs_best_baseline": -15.531723087691518,
+      "best_historical_baseline": "moving_average",
+      "gbt_yearly_wins": 0,
+      "year_count": 3
+    },
+    "7": {
+      "horizon": 7,
+      "selected_window": "5yr",
+      "years_evaluated": [
+        2023,
+        2024,
+        2025
+      ],
+      "test_observations": {
+        "2023": 245,
+        "2024": 300,
+        "2025": 340
+      },
+      "yearly_mae": {
+        "2023": {
+          "gbt_ml": 265.87602774987283,
+          "last_value": 283.265306122449,
+          "moving_average": 283.23615160349857,
+          "seasonal_naive": 283.265306122449
+        },
+        "2024": {
+          "gbt_ml": 582.3976152627066,
+          "last_value": 454.56666666666666,
+          "moving_average": 411.1047619047619,
+          "seasonal_naive": 454.56666666666666
+        },
+        "2025": {
+          "gbt_ml": 285.3465985575638,
+          "last_value": 266.7647058823529,
+          "moving_average": 244.89495798319325,
+          "seasonal_naive": 266.7647058823529
+        }
+      },
+      "macro_mean_mae": {
+        "gbt_ml": 377.8734138567144,
+        "last_value": 334.8655595571562,
+        "moving_average": 313.07862383048456,
+        "seasonal_naive": 334.8655595571562
+      },
+      "pooled_mae": {
+        "gbt_ml": 380.651700437404,
+        "last_value": 334.99435028248587,
+        "moving_average": 311.8514931396288,
+        "seasonal_naive": 334.99435028248587
+      },
+      "gbt_improvement_percent_vs_baseline": {
+        "last_value": -12.843319676240842,
+        "moving_average": -20.696012149750857,
+        "seasonal_naive": -12.843319676240842
+      },
+      "gbt_improvement_percent_vs_best_baseline": -20.696012149750857,
+      "best_historical_baseline": "moving_average",
+      "gbt_yearly_wins": 1,
+      "year_count": 3
+    }
+  }
+}

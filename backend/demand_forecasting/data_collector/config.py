@@ -1,8 +1,8 @@
 """
 Configuration settings for the Mandi Data Collector.
 
-SECURITY: Credentials (e.g. the Data.gov.in API key) are read exclusively from
-the environment. See `.env.example` for the expected variables.
+SECURITY: External API credentials, when required, are read exclusively
+from environment/configuration and are never hard-coded in source files.
 """
 
 import os
@@ -12,29 +12,6 @@ from pathlib import Path
 
 @dataclass
 class Config:
-    # API Keys & URLs -- the credential comes ONLY from the environment.
-    # Obtain a key at https://data.gov.in (Register -> My Account -> API key).
-    DATA_GOV_API_KEY: str = field(
-    default_factory=lambda: os.getenv("DATA_GOV_API_KEY", "")
-)
-    DATA_GOV_BASE_URL: str = "https://api.data.gov.in/resource"
-    # Live today feed
-    DATA_GOV_RESOURCE_LIVE: str = "9ef84268-d588-465a-a308-a864a43d0070"
-    # Deep historical + recent multi-year archive (81.4M records)
-    DATA_GOV_RESOURCE_HISTORICAL: str = "35985678-0d79-46b4-9ed6-6f13308a1d24"
-    DATA_GOV_RESOURCE_ID: str = "9ef84268-d588-465a-a308-a864a43d0070"
-
-    CEDA_BASE_URL: str = "https://agmarknet.ceda.ashoka.edu.in/api"
-    # Official authenticated CEDA API. Credential is read ONLY from the
-    # CEDA_API_KEY environment variable (never hardcoded / never logged).
-    CEDA_API_BASE_URL: str = "https://api.ceda.ashoka.edu.in/v1"
-    # Chunking for CEDA date ranges. The authenticated API accepts a full
-    # calendar year per request (verified), so the default is a full year
-    # (366 days inclusive) -- no artificial 30-day splitting.
-    CEDA_CHUNK_DAYS: int = 366
-    # CEDA enforces 40 requests/hour (verified). When RateLimit-Remaining is
-    # low we sleep up to RateLimit-Reset (capped at this) instead of hammering.
-    CEDA_MAX_RATE_WAIT: float = 120.0
     AGMARKNET_OFFICIAL_URL: str = "https://api.agmarknet.gov.in/v1"
 
     # Networking & Request Policies

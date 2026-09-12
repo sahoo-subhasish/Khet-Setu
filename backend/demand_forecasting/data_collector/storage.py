@@ -24,9 +24,6 @@ B. Identity of a canonical market-price observation: one row per
    - `grade` is part of the identity: a market can legitimately report
      multiple grades (e.g. FAQ and Local) for the same commodity/variety/day.
      The previous key omitted it, so one grade silently overwrote the other.
-   - `source` stays in the identity so the same market/day reported by
-     different sources (data.gov.in vs Agmarknet-CEDA) coexist with their
-     provenance rather than clobbering each other.
    - Canonicalization happens BEFORE storage, so spelling variants
      ("orissa"/"Odisha") collapse onto one identity; the raw spelling is kept
      on the `raw_*` columns of the surviving (most recent) row.
@@ -511,21 +508,24 @@ class StorageEngine:
             con.close()
 
     @staticmethod
-    def _source_match_patterns(value: str) -> List[str]:
-        """
-        Expands user-friendly source aliases to the stored source strings.
+    def _source_match_pattern(
+        source: Optional[str],
+    ) -> str:
+        """Return the canonical AGMARKNET-direct SQL LIKE pattern."""
+        value = str(
+            source or ""
+        ).strip().lower()
 
-        'datagov'/'data.gov.in' -> matches only data.gov.in rows;
-        'ceda'/'agmarknet'      -> matches only Agmarknet-CEDA rows;
-        anything else          -> plain substring match as typed.
-        """
-        v = value.lower().replace(" ", "")
-        if v in ("datagov", "data.gov.in", "datagovin"):
-            return ["%data.gov.in%"]
-        if v in ("ceda", "agmarknet", "agmarknetceda"):
-            return ["%Agmarknet-CEDA%"]
-        return [f"%{value}%"]
+        if value in {
+            "",
+            "agmarknet",
+            "agmarknet-direct",
+        }:
+            return "%Agmarknet-direct%"
 
+        raise ValueError(
+            f"Unsupported source: {source!r}"
+        )
     def query_prices(
         self,
         commodity: Optional[str] = None,
@@ -542,10 +542,10 @@ class StorageEngine:
         """
         Queries stored mandi prices with optional filters.
 
-        Text filters (commodity/state/district/market/variety/grade/source)
-        match case-insensitively as substring (LIKE %..%), so 'onion' matches
-        'Onion' and 'ceda' matches 'Agmarknet-CEDA'. Date filters compare
-        against `arrival_date` (YYYY-MM-DD).
+        Text filters (commodity/state/district/market/variety/grade)
+        match case-insensitively as substring (LIKE %..%). The optional
+        source filter accepts only 'agmarknet-direct' (or 'agmarknet').
+        Date filters compare against `arrival_date` (YYYY-MM-DD).
         """
         query = "SELECT * FROM daily_mandi_prices WHERE 1=1"
         params: list = []
@@ -561,18 +561,20 @@ class StorageEngine:
         ):
             if value:
                 if col == "source":
-                    patterns = self._source_match_patterns(value)
-                    if len(patterns) == 1:
-                        query += " AND LOWER(source) LIKE LOWER(?)"
-                        params.append(patterns[0])
-                    else:
-                        query += " AND (" + " OR ".join(
-                            ["LOWER(source) LIKE LOWER(?)"] * len(patterns)
-                        ) + ")"
-                        params.extend(patterns)
+                    pattern = self._source_match_pattern(
+                        value
+                    )
+                    query += (
+                        " AND LOWER(source) LIKE LOWER(?)"
+                    )
+                    params.append(pattern)
                 else:
-                    query += f" AND LOWER({col}) LIKE LOWER(?)"
-                    params.append(f"%{value}%")
+                    query += (
+                        f" AND LOWER({col}) LIKE LOWER(?)"
+                    )
+                    params.append(
+                        f"%{value}%"
+                    )
         if start_date:
             query += " AND arrival_date >= ?"
             params.append(start_date)
@@ -615,7 +617,8 @@ class StorageEngine:
         - n_varieties / n_grades : distinct values per series
         - sources                : comma-joined source list for the series
 
-        Text filters behave like `query_prices` (case-insensitive substring).
+        Commodity/state/district/market filters use case-insensitive substring
+        matching. The optional source filter accepts only AGMARKNET-direct.
         Series with fewer than `min_observations` records are excluded.
         """
         where = "WHERE 1=1"
@@ -629,18 +632,20 @@ class StorageEngine:
         ):
             if value:
                 if col == "source":
-                    patterns = self._source_match_patterns(value)
-                    if len(patterns) == 1:
-                        where += " AND LOWER(source) LIKE LOWER(?)"
-                        params.append(patterns[0])
-                    else:
-                        where += " AND (" + " OR ".join(
-                            ["LOWER(source) LIKE LOWER(?)"] * len(patterns)
-                        ) + ")"
-                        params.extend(patterns)
+                    pattern = self._source_match_pattern(
+                        value
+                    )
+                    where += (
+                        " AND LOWER(source) LIKE LOWER(?)"
+                    )
+                    params.append(pattern)
                 else:
-                    where += f" AND LOWER({col}) LIKE LOWER(?)"
-                    params.append(f"%{value}%")
+                    where += (
+                        f" AND LOWER({col}) LIKE LOWER(?)"
+                    )
+                    params.append(
+                        f"%{value}%"
+                    )
 
         query = f"""
             SELECT

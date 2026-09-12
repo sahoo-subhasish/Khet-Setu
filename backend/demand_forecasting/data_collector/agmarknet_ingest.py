@@ -3,8 +3,8 @@
 Reuses the EXISTING storage conventions:
 - canonical identity (arrival_date, state, district, market, commodity,
   variety, grade, source) via StorageEngine.save_records (INSERT OR REPLACE
-  upsert) -> repeated imports are idempotent (no duplicate rows, no CEDA
-  impact: source='Agmarknet-direct' keeps identities disjoint).
+  upsert) -> repeated imports are idempotent (no duplicate rows,
+  source='Agmarknet-direct' keeps identities disjoint).
 - provenance: source='Agmarknet-direct', raw_* spellings preserved,
   quantity unit Metric Tonnes, price unit Rs/Quintal.
 

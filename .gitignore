@@ -6,6 +6,10 @@ node_modules/
 .env.*
 !.env.example
 
+# venv
+.venv/
+
+
 # Logs
 *.log
 logs/
@@ -21,4 +25,5 @@ build/
 
 # Python
 __pycache__/
+.pytest_cache/
 *.py[cod]
