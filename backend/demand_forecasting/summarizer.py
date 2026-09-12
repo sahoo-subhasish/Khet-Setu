@@ -1,4 +1,4 @@
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.prompts import PromptTemplate
 from pathlib import Path
 from dotenv import load_dotenv
@@ -15,18 +15,17 @@ def create_model(request_timeout: float = 90.0):
     Create and return the LLM used for farmer-friendly
     Market Demand Pressure explanations.
     """
-    api_key = os.getenv("FEATHERLESS_API_KEY")
+    api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
         raise RuntimeError(
-            "FEATHERLESS_API_KEY is not set in the environment."
+            "GEMINI_API_KEY is not set in the environment."
         )
 
-    return ChatOpenAI(
-        model="deepseek-ai/DeepSeek-V4-Flash-0731",
+    return ChatGoogleGenerativeAI(
+        model="gemini-3.5-flash",
         api_key=api_key,
-        base_url="https://api.featherless.ai/v1",
-        max_retries=0,
+        max_retries=2,
         request_timeout=request_timeout,
     )
 
