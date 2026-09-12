@@ -7,6 +7,7 @@ import HeroIllustration from '../../components/HeroIllustration';
 import HelpModal from '../../components/HelpModal';
 import { translations } from '../../utils/translations';
 import { apiFetch, getAuthToken } from '../../utils/apiClient';
+import { getRoleRedirectPath } from '../../utils/roleRedirect';
 
 export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const navigate = useNavigate();
@@ -231,17 +232,53 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
       apiFetch('/api/profile/me')
         .then((res) => (res.ok ? res.json() : null))
         .then((profileJson) => {
-          if (profileJson && isCoreRole) {
-            try {
-              localStorage.setItem('khetsetu_user_profile', JSON.stringify({
-                phone: phoneNumber,
-                frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
-                role: userRole,
-                profileCompleted: true,
-                profileData: profileJson.roleProfile || { fullName: profileJson.user?.name || data.name || 'Kisan Mitra' },
-                user: profileJson.user
-              }));
-            } catch (sErr) {}
+          if (profileJson) {
+            const roleProfile = profileJson.roleProfile || {};
+            const rawUserName = profileJson.user?.name || '';
+            const hasCustomName = Boolean(rawUserName && !/^User\s*\d*$/i.test(rawUserName) && rawUserName !== 'KhetSetu User');
+
+            const hasProfileBuilt = Boolean(
+              roleProfile && (
+                roleProfile._id ||
+                hasCustomName ||
+                roleProfile.fullName ||
+                roleProfile.farmName ||
+                roleProfile.fpoName ||
+                roleProfile.companyName ||
+                roleProfile.hubName ||
+                roleProfile.drivingLicenseNumber ||
+                roleProfile.address?.addressLine ||
+                roleProfile.address?.village ||
+                roleProfile.address?.district ||
+                roleProfile.address?.state
+              )
+            );
+
+            const isKnownRole = [
+              'farmer',
+              'fpo',
+              'dealer',
+              'industrial_buyer',
+              'individual_buyer',
+              'hub',
+              'delivery_agent',
+              'transporter'
+            ].includes(userRole);
+
+            if (hasProfileBuilt && isKnownRole) {
+              try {
+                localStorage.setItem('khetsetu_user_profile', JSON.stringify({
+                  phone: phoneNumber,
+                  frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
+                  role: userRole,
+                  profileCompleted: true,
+                  profileData: roleProfile,
+                  user: profileJson.user
+                }));
+              } catch (storageErr) {
+                console.warn('Storage warning:', storageErr);
+              }
+            }
           }
         })
         .catch(() => {});
@@ -455,8 +492,8 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                         onKeyDown={(e) => handleKeyDown(index, e)}
                         onFocus={(e) => e.target.select()}
                         className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-extrabold rounded-2xl border-2 transition-all duration-200 focus:outline-none ${digit
-                            ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
-                            : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'
+                          ? 'border-[#2e7d32] bg-emerald-50/40 text-emerald-950 shadow-sm'
+                          : 'border-slate-300 bg-white text-slate-900 hover:border-slate-400'
                           } focus:border-[#2e7d32] focus:ring-4 focus:ring-emerald-600/15`}
                         aria-label={`OTP Digit ${index + 1}`}
                       />
