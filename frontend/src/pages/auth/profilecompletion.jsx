@@ -758,8 +758,8 @@ export default function ProfileCompletion({
                 navigate('/farmer/profile');
               } else if (selectedRole === 'dealer') {
                 navigate('/dealer/products');
-              } else if (selectedRole === 'transporter') {
-                navigate('/transporter');
+              } else if (selectedRole === 'hubManager') {
+                navigate('/hub/inventory');
               } else {
                 navigate('/');
               }

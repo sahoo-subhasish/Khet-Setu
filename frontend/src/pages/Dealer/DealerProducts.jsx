@@ -1628,7 +1628,7 @@ export default function DealerProducts() {
         /* SCENARIO B: MAIN PRODUCTS CATALOG (CLEAN COMMODITY CARDS)                 */
         /* ========================================================================= */
         <div className="space-y-5">
-          {/* FILTER & SEARCH CONTROLS (CLEAN SEARCH BAR WITHOUT DROPDOWN) */}
+          {/* FILTER & SEARCH CONTROLS (CLEAN SEARCH BAR & MATCHING HEIGHT CATEGORY BOXES IN SAME LINE) */}
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1637,7 +1637,7 @@ export default function DealerProducts() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={lang === 'hi' ? 'उत्पाद खोजें (उदा. टमाटर, बासमती, गेहूं, प्याज)...' : 'Search products by name (e.g. Tomato, Basmati, Wheat, Onion)...'}
-                className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400 shadow-2xs font-medium"
+                className="w-full pl-9 pr-8 h-10 text-xs bg-white border border-slate-200/90 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400 shadow-2xs font-medium"
               />
               {searchQuery && (
                 <button
@@ -1649,14 +1649,14 @@ export default function DealerProducts() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full text-xs font-semibold custom-scrollbar">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full text-xs font-semibold custom-scrollbar">
               {typeFilterOptions.map((opt) => {
                 const isSelected = selectedType === opt.id;
                 return (
                   <button
                     key={opt.id}
                     onClick={() => setSelectedType(opt.id)}
-                    className={`px-3 py-1.5 rounded-xl transition-all whitespace-nowrap cursor-pointer text-xs ${
+                    className={`h-10 px-3.5 rounded-xl transition-all whitespace-nowrap cursor-pointer text-xs flex items-center justify-center ${
                       isSelected
                         ? 'bg-emerald-700 text-white shadow-xs font-bold'
                         : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
