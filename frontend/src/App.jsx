@@ -12,6 +12,11 @@ import DealerProducts from './pages/Dealer/DealerProducts';
 import DealerProductDetail from './pages/Dealer/DealerProductDetail';
 import DealerCheckout from './pages/Dealer/DealerCheckout';
 import DealerOrders from './pages/Dealer/DealerOrders';
+import TransporterLayout from './pages/Transporter/TransporterLayout';
+import TransporterDashboard from './pages/Transporter/TransporterDashboard';
+import PastTrips from './pages/Transporter/PastTrips';
+import TransporterEarnings from './pages/Transporter/TransporterEarnings';
+import TransporterProfile from './pages/Transporter/TransporterProfile';
 
 function App() {
   // Callback when profile is completed and submitted
@@ -63,13 +68,17 @@ function App() {
           <Route path="/buyer" element={<Navigate to="/dealer/products" replace />} />
           <Route path="/buyer/*" element={<Navigate to="/dealer/products" replace />} />
 
-          {/* All other accounts (transporter, hub manager, delivery agents, etc.) lead directly to Profile Building Page */}
-          <Route path="/transporter" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/transporter/*" element={<Navigate to="/profile-completion" replace />} />
+          {/* Transporter & Logistics Fleet Dashboard Routes */}
+          <Route path="/transporter" element={<TransporterLayout />}>
+            <Route index element={<TransporterDashboard />} />
+            <Route path="trips" element={<PastTrips />} />
+            <Route path="earnings" element={<TransporterEarnings />} />
+            <Route path="profile" element={<TransporterProfile />} />
+          </Route>
+          <Route path="/delivery" element={<Navigate to="/transporter" replace />} />
+          <Route path="/delivery/*" element={<Navigate to="/transporter" replace />} />
           <Route path="/hub" element={<Navigate to="/profile-completion" replace />} />
           <Route path="/hub/*" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/delivery" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/delivery/*" element={<Navigate to="/profile-completion" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />
