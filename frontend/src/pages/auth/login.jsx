@@ -7,6 +7,7 @@ import HeroIllustration from '../../components/HeroIllustration';
 import HelpModal from '../../components/HelpModal';
 import { translations } from '../../utils/translations';
 import { apiFetch, getAuthToken } from '../../utils/apiClient';
+import { getRoleRedirectPath } from '../../utils/roleRedirect';
 
 export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const navigate = useNavigate();
@@ -231,14 +232,19 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
             )
           );
 
-          const isCoreRole = userRole === 'farmer' || userRole === 'fpo' || userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer' || userRole === 'hub';
+          const isKnownRole = [
+            'farmer',
+            'fpo',
+            'dealer',
+            'industrial_buyer',
+            'individual_buyer',
+            'hub',
+            'delivery_agent',
+            'transporter'
+          ].includes(userRole);
 
-          if (hasProfileBuilt && isCoreRole) {
-            targetRedirect = (userRole === 'dealer' || userRole === 'industrial_buyer' || userRole === 'individual_buyer')
-              ? '/dealer/products'
-              : userRole === 'hub'
-                ? '/hub/inventory'
-                : '/farmer/profile';
+          if (hasProfileBuilt && isKnownRole) {
+            targetRedirect = getRoleRedirectPath(userRole);
             try {
               localStorage.setItem('khetsetu_user_profile', JSON.stringify({
                 phone: phoneNumber,
@@ -251,7 +257,6 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
               console.warn('Storage warning:', storageErr);
             }
           } else {
-            // All other accounts (transporter, hub, delivery, or incomplete profiles) lead directly to profile building page
             targetRedirect = '/profile-completion';
           }
         }
@@ -262,10 +267,8 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
             const localProf = localStorage.getItem('khetsetu_user_profile');
             if (localProf) {
               const parsed = JSON.parse(localProf);
-              const isCoreRole = parsed.role === 'farmer' || parsed.role === 'fpo' || parsed.role === 'dealer' || parsed.role === 'industrial_buyer' || parsed.role === 'individual_buyer';
-              if (parsed && parsed.profileCompleted && parsed.phone === phoneNumber && isCoreRole) {
-                const feRole = parsed.frontendRole || 'dealer';
-                targetRedirect = feRole === 'dealer' ? '/dealer/products' : '/farmer/profile';
+              if (parsed && parsed.profileCompleted && parsed.phone === phoneNumber) {
+                targetRedirect = getRoleRedirectPath(parsed.frontendRole || parsed.role);
               }
             }
           } catch (e) {
@@ -280,8 +283,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
           if (localProf) {
             const parsed = JSON.parse(localProf);
             if (parsed && parsed.profileCompleted) {
-              const feRole = parsed.frontendRole || 'dealer';
-              targetRedirect = feRole === 'dealer' ? '/dealer/products' : `/${feRole}/profile`;
+              targetRedirect = getRoleRedirectPath(parsed.frontendRole || parsed.role);
             }
           }
         } catch (e) {

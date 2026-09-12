@@ -15,6 +15,11 @@ import DealerOrders from './pages/Dealer/DealerOrders';
 import HubLayout from './pages/Hub/HubLayout';
 import HubInventory from './pages/Hub/HubInventory';
 import HubOrders from './pages/Hub/HubOrders';
+import TransporterLayout from './pages/Transporter/TransporterLayout';
+import TransporterDashboard from './pages/Transporter/TransporterDashboard';
+import PastTrips from './pages/Transporter/PastTrips';
+import TransporterEarnings from './pages/Transporter/TransporterEarnings';
+import TransporterProfile from './pages/Transporter/TransporterProfile';
 
 function App() {
   // Callback when profile is completed and submitted
@@ -73,11 +78,21 @@ function App() {
             <Route path="orders" element={<HubOrders />} />
           </Route>
 
-          {/* All other accounts (transporter, delivery agents, etc.) lead directly to Profile Building Page */}
-          <Route path="/transporter" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/transporter/*" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/delivery" element={<Navigate to="/profile-completion" replace />} />
-          <Route path="/delivery/*" element={<Navigate to="/profile-completion" replace />} />
+          {/* Transporter Dashboard Routes */}
+          <Route path="/transporter" element={<TransporterLayout />}>
+            <Route index element={<TransporterDashboard />} />
+            <Route path="trips" element={<PastTrips />} />
+            <Route path="earnings" element={<TransporterEarnings />} />
+            <Route path="profile" element={<TransporterProfile />} />
+          </Route>
+
+          {/* Aliases for Transporter and Hub Manager */}
+          <Route path="/delivery" element={<Navigate to="/transporter" replace />} />
+          <Route path="/delivery/*" element={<Navigate to="/transporter" replace />} />
+          <Route path="/hubManager" element={<Navigate to="/hub/inventory" replace />} />
+          <Route path="/hubManager/*" element={<Navigate to="/hub/inventory" replace />} />
+          <Route path="/hub-manager" element={<Navigate to="/hub/inventory" replace />} />
+          <Route path="/hub-manager/*" element={<Navigate to="/hub/inventory" replace />} />
 
           {/* Catch-all redirect to login */}
           <Route path="*" element={<Navigate to="/" replace />} />
