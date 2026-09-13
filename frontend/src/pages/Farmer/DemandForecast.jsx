@@ -346,6 +346,8 @@ export default function DemandForecast() {
   const [forecastResponse, setForecastResponse] = useState(null);
   const [forecastLoading, setForecastLoading] = useState(true);
   const [forecastError, setForecastError] = useState('');
+  const [aiSummary, setAiSummary] = useState('');
+  const [summaryLoading, setSummaryLoading] = useState(false);
   const forecastCacheRef = useRef(new Map());
   const CACHE_TTL_MS = 5 * 60 * 1000;
   const CACHE_STORAGE_KEY = 'khetsetu:forecast-cache:v1';
@@ -505,6 +507,160 @@ export default function DemandForecast() {
     };
   }, [selectedCommodity, selectedMarket]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadAiSummary() {
+      if (!forecastResponse) {
+        setAiSummary('');
+        setSummaryLoading(false);
+        return;
+      }
+
+      const demandPressure =
+        forecastResponse.demand_pressure;
+
+      if (!demandPressure) {
+        setAiSummary('');
+        setSummaryLoading(false);
+        return;
+      }
+
+      const arrivalForecast =
+        forecastResponse.arrival_forecast;
+
+      const arrivalForecastRows =
+        Array.isArray(
+          arrivalForecast?.forecast,
+        )
+          ? arrivalForecast.forecast
+          : [];
+
+      const summaryInput = {
+        commodity:
+          forecastResponse.series?.commodity
+          || selectedCommodity,
+
+        market:
+          forecastResponse.series?.market
+          || selectedMarket,
+
+        forecast_horizon_days:
+          horizonDays,
+
+        current_conditions: {
+          pressure_category:
+            demandPressure.current_pressure_category,
+
+          interpretation:
+            demandPressure.current_pressure_interpretation
+            || demandPressure.interpretation,
+
+          as_of_date:
+            demandPressure.as_of_date,
+        },
+
+        forecast: {
+          pressure_category:
+            demandPressure.pressure_category,
+
+          target_date:
+            demandPressure.predicted_target_date,
+        },
+
+        arrivals: {
+          latest_observed:
+            arrivalForecast?.latest_observed
+            || null,
+
+          expected_tomorrow:
+            arrivalForecastRows[0]
+            || null,
+
+          direction:
+            arrivalForecast?.direction
+            || null,
+        },
+
+        data_freshness: {
+          latest_arrival_date:
+            demandPressure.latest_arrival_date,
+
+          staleness_days:
+            demandPressure.dpi_staleness_days,
+
+          is_current:
+            demandPressure.dpi_is_current,
+        },
+      };
+
+      setAiSummary('');
+      setSummaryLoading(true);
+
+      try {
+        const payload =
+          await apiClient.post(
+            '/api/forecast/summary',
+            {
+              summary_input:
+                summaryInput,
+
+              lang:
+                lang === 'hi'
+                  ? 'hindi'
+                  : 'english',
+            },
+          );
+
+        if (cancelled) {
+          return;
+        }
+
+        if (
+          payload
+          && payload.success
+          && typeof payload.summary === 'string'
+          && payload.summary.trim()
+        ) {
+          setAiSummary(
+            payload.summary.trim(),
+          );
+        } else {
+          setAiSummary('');
+        }
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        // Gemini failure is intentionally silent to the user.
+        // The deterministic fallback will be displayed.
+        console.warn(
+          'AI forecast summary unavailable:',
+          error,
+        );
+
+        setAiSummary('');
+      } finally {
+        if (!cancelled) {
+          setSummaryLoading(false);
+        }
+      }
+    }
+
+    loadAiSummary();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    forecastResponse,
+    selectedCommodity,
+    selectedMarket,
+    horizonDays,
+    lang,
+  ]);
+  
   const demandPressure = forecastResponse?.demand_pressure || null;
   const arrivalForecast = forecastResponse?.arrival_forecast || null;
   const priceForecasts = Array.isArray(
@@ -527,43 +683,74 @@ export default function DemandForecast() {
     || priceForecasts[0]
     || null;
 
-  const currentSummary = useMemo(() => {
-    const summary = forecastResponse?.summary;
-
-    if (typeof summary === 'string' && summary.trim()) {
-      return summary;
-    }
-
+  const fallbackSummary = useMemo(() => {
     const currentCategory =
       demandPressure?.current_pressure_category;
+
     const forecastCategory =
       demandPressure?.pressure_category;
+
     const direction =
       arrivalForecast?.direction;
 
     const currentText =
       currentCategory === 'HIGH'
-        ? (p.currentSummaryHigh || 'Current market condition is higher than usual.')
+        ? (
+          p.currentSummaryHigh
+          || 'Current market condition is higher than usual.'
+        )
         : currentCategory === 'LOW'
-          ? (p.currentSummaryLow || 'Current market condition is lower than usual.')
-          : (p.currentSummaryNormal || 'Current market condition is normal.');
+          ? (
+            p.currentSummaryLow
+            || 'Current market condition is lower than usual.'
+          )
+          : (
+            p.currentSummaryNormal
+            || 'Current market condition is normal.'
+          );
 
     const forecastText =
       forecastCategory === 'HIGH'
-        ? (p.forecastSummaryHigh || 'The forecast indicates a higher market condition ahead.')
+        ? (
+          p.forecastSummaryHigh
+          || 'The market condition is expected to be higher.'
+        )
         : forecastCategory === 'LOW'
-          ? (p.forecastSummaryLow || 'The forecast indicates a lower market condition ahead.')
-          : (p.forecastSummaryNormal || 'The forecast indicates market conditions staying around normal levels.');
+          ? (
+            p.forecastSummaryLow
+            || 'The market condition is expected to be lower.'
+          )
+          : (
+            p.forecastSummaryNormal
+            || 'The market condition is expected to remain normal.'
+          );
 
     const arrivalText =
       direction === 'increasing'
-        ? (p.arrivalSummaryIncreasing || 'Arrivals are expected to increase.')
+        ? (
+          p.arrivalSummaryIncreasing
+          || 'Arrivals are expected to increase.'
+        )
         : direction === 'decreasing'
-          ? (p.arrivalSummaryDecreasing || 'Arrivals are expected to decrease.')
-          : (p.arrivalSummaryStable || 'Arrivals are expected to remain broadly stable.');
+          ? (
+            p.arrivalSummaryDecreasing
+            || 'Arrivals are expected to decrease.'
+          )
+          : (
+            p.arrivalSummaryStable
+            || 'Arrivals are expected to remain broadly stable.'
+          );
 
     return `${currentText} ${forecastText} ${arrivalText}`;
-  }, [forecastResponse, demandPressure, arrivalForecast, p]);
+  }, [
+    demandPressure,
+    arrivalForecast,
+    p,
+  ]);
+
+  const currentSummary =
+    aiSummary
+    || fallbackSummary;
 
   const chartData = useMemo(
     () =>
@@ -656,6 +843,36 @@ export default function DemandForecast() {
     forecastMode === 'demand'
       ? chartData
       : priceChartData;
+
+  const chartDomain = useMemo(() => {
+    const values = currentChartData
+      .map((item) =>
+        forecastMode === 'demand'
+          ? Number(item.arrivalTonnes)
+          : Number(item.priceModal),
+      )
+      .filter((value) => Number.isFinite(value));
+
+    if (values.length === 0) {
+      return ['auto', 'auto'];
+    }
+
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const range = Math.max(max - min, 1);
+
+    const lowerPadding =
+      forecastMode === 'demand'
+        ? Math.max(range * 0.12, 0.1)
+        : Math.max(range * 0.12, 1);
+
+    const upperPadding = range * 0.05;
+
+    return [
+      Math.max(0, min - lowerPadding),
+      max + upperPadding,
+    ];
+  }, [currentChartData, forecastMode]);
 
   const observedToday =
     arrivalForecast?.latest_observed?.quantity != null
@@ -902,7 +1119,7 @@ export default function DemandForecast() {
 
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1 max-w-2xl">
             {p.subtitle
-              || 'Live modal-price, market-arrival and estimated market-pressure forecasts from AGMARKNET-direct data.'}
+              || 'Live modal-price, market-arrival and estimated market-pressure forecasts from agmarknet.gov.in data.'}
           </p>
         </div>
 
@@ -996,9 +1213,13 @@ export default function DemandForecast() {
               </div>
 
               <p className="mt-2 text-xs text-slate-600 leading-relaxed">
-                {demandPressure?.current_pressure_interpretation
-                  || demandPressure?.interpretation
-                  || 'Current pressure is unavailable.'}
+                {demandPressure?.current_pressure_category === 'HIGH'
+                  ? (p.dpiHighExplanation || 'Prices are relatively high compared with recent arrivals.')
+                  : demandPressure?.current_pressure_category === 'LOW'
+                    ? (p.dpiLowExplanation || 'Arrivals are relatively high or prices are relatively subdued.')
+                    : demandPressure?.current_pressure_category === 'NORMAL'
+                      ? (p.dpiNormalExplanation || 'Prices and arrivals are broadly in line with recent levels.')
+                      : (p.pressureUnavailable || 'Current market condition is unavailable.')}
               </p>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
@@ -1012,9 +1233,9 @@ export default function DemandForecast() {
                 </span>
 
                 <span>
-                  DPI {demandPressure?.dpi_is_current
-                    ? 'current'
-                    : 'stale'}
+                  {demandPressure?.dpi_is_current
+                    ? (p.forecastStatusCurrent || 'Current')
+                    : (p.forecastStatusStale || 'Data may be stale')}
                 </span>
               </div>
             </div>
@@ -1025,8 +1246,8 @@ export default function DemandForecast() {
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-indigo-600" />
-                  {p.marketDemandPressureForecast
-                    || 'Pressure Forecast'}
+                  {p.expectedCondition
+                    || 'Expected Market Condition'}
                 </span>
 
                 <DpiInfoTooltip
@@ -1071,9 +1292,7 @@ export default function DemandForecast() {
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
                 <span>
-                  {lang === 'hi'
-                    ? 'होराइजन'
-                    : 'Horizon'}
+                  {p.horizonLabel || 'Horizon'}
                 </span>
 
                 <span className="font-bold text-indigo-700">
@@ -1116,7 +1335,7 @@ export default function DemandForecast() {
                 <span className="text-xs font-semibold text-slate-500">
                   {lang === 'hi'
                     ? 'टन (अनुमानित)'
-                    : 'Tonnes (Tomorrow)'}
+                    : (p.tonnesTomorrow || 'Tonnes (Tomorrow)')}
                 </span>
               </div>
 
@@ -1124,7 +1343,7 @@ export default function DemandForecast() {
                 <span>
                   {lang === 'hi'
                     ? 'आज दर्ज:'
-                    : 'Latest observed:'}
+                    : (p.latestObserved || 'Latest observed:')}
                 </span>
 
                 <span className="font-bold text-slate-800">
@@ -1143,7 +1362,10 @@ export default function DemandForecast() {
                 </span>
 
                 <span className="font-extrabold capitalize text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                  {arrivalForecast?.direction || 'stable'}
+                  {getLocalizedDirection(
+                    arrivalForecast?.direction,
+                    p,
+                  )}
                 </span>
               </div>
             </div>
@@ -1255,9 +1477,7 @@ export default function DemandForecast() {
 
                     <div>
                       <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
-                        {lang === 'hi'
-                          ? 'दृश्य मोड'
-                          : 'Forecast Mode'}
+                        {p.forecastMode || 'Forecast Mode'}
                       </label>
 
                       <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80">
@@ -1376,7 +1596,7 @@ export default function DemandForecast() {
                             ? `${value} MT`
                             : `₹${value}`
                         }
-                        domain={['auto', 'auto']}
+                        domain={chartDomain}
                       />
 
                       <Tooltip
@@ -1472,17 +1692,6 @@ export default function DemandForecast() {
                   </span>
                 </div>
 
-                <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                  <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">
-                    {p.method || 'Method'}
-                  </span>
-
-                  <span className="text-sm font-black text-slate-800">
-                    {forecastMode === 'demand'
-                      ? 'MA7'
-                      : 'MA3'}
-                  </span>
-                </div>
 
                 <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">
@@ -1504,7 +1713,7 @@ export default function DemandForecast() {
                   </span>
 
                   <span className="text-xs font-bold text-slate-700 block mt-0.5">
-                    AGMARKNET-direct
+                    agmarknet.gov.in
                   </span>
                 </div>
               </div>
@@ -1558,10 +1767,22 @@ export default function DemandForecast() {
                   </button>
                 </div>
 
-                <div className="mt-4 p-4 rounded-xl bg-gradient-to-br from-slate-50 via-emerald-50/20 to-teal-50/20 border border-slate-200/70 text-slate-700 text-xs sm:text-sm leading-relaxed">
-                  <p className="font-normal text-slate-800 leading-relaxed">
-                    {currentSummary}
-                  </p>
+                <div className="mt-4 p-4 rounded-xl bg-gradient-to-br from-slate-50 via-emerald-50/20 to-teal-50/20 border border-slate-200/70 text-slate-700 text-xs sm:text-sm leading-relaxed min-h-[92px]">
+                  {summaryLoading && !aiSummary ? (
+                    <div className="flex items-center gap-2 text-slate-500">
+                      <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />
+
+                      <span>
+                        {lang === 'hi'
+                          ? 'बाजार सारांश तैयार हो रहा है...'
+                          : 'Generating market summary...'}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="font-normal text-slate-800 leading-relaxed">
+                      {currentSummary}
+                    </p>
+                  )}
                 </div>
 
                 <div className="mt-4 space-y-2.5">
@@ -1612,7 +1833,7 @@ export default function DemandForecast() {
                     <strong>
                       {p.notice || 'Notice:'}
                     </strong>{' '}
-                    {demandPressure?.disclaimer
+                    {p.disclaimerText
                       || p.dpiInfoText
                       || 'This indicator compares mandi prices with reported arrivals. It is an estimated market-pressure measure, not a direct measure of buyer demand.'}
                   </span>
@@ -1633,9 +1854,7 @@ export default function DemandForecast() {
                 <div className="flex items-center gap-2">
                   <Wheat className="w-4 h-4 text-emerald-700" />
                   <span className="text-sm font-black text-slate-900">
-                    {lang === 'hi'
-                      ? 'पूर्वानुमान स्थिति'
-                      : 'Forecast Status'}
+                    {p.forecastStatusTitle || 'Forecast Status'}
                   </span>
                 </div>
 
@@ -1654,7 +1873,8 @@ export default function DemandForecast() {
 
                 <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-slate-50 text-slate-600 border border-slate-200">
                   <Clock className="w-3.5 h-3.5" />
-                  {forecastResponse?.freshness?.staleness_days ?? '—'}d stale
+                  {forecastResponse?.freshness?.staleness_days ?? '—'}{' '}
+                  {p.staleDays || 'days stale'}
                 </span>
               </div>
             </div>
@@ -1662,7 +1882,7 @@ export default function DemandForecast() {
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Series
+                  {p.seriesLabel || 'Series'}
                 </div>
                 <div className="mt-1 text-xs font-bold text-slate-800">
                   {forecastResponse?.series?.commodity}
@@ -1673,7 +1893,7 @@ export default function DemandForecast() {
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Latest market data
+                  {p.latestMarketData || 'Latest market data'}
                 </div>
                 <div className="mt-1 text-xs font-bold text-slate-800">
                   {formatDate(
@@ -1684,12 +1904,12 @@ export default function DemandForecast() {
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Data quality
+                  {p.dataQuality || 'Data quality'}
                 </div>
                 <div className="mt-1 text-xs font-bold text-slate-800">
                   {forecastResponse?.data_quality?.eligible
-                    ? 'Eligible'
-                    : 'Check quality'}
+                    ? (p.dataQualityGood || 'Good')
+                    : (p.dataQualityCheck || 'Check')}
                 </div>
               </div>
             </div>

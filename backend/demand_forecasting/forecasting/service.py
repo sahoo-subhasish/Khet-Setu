@@ -26,7 +26,6 @@ import pandas as pd
 
 from .dataset import GapConfig, build_dataset
 from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
-from .pressure_data import build_pressure_base
 from .pressure_artifacts import pressure_artifact_path
 from .price_baseline import forecast_moving_average
 from .features import add_features
@@ -737,8 +736,11 @@ class ForecastService:
         )
 
         # Deterministic AGMARKNET-direct modal-price forecasts.
+        pbase = None
+
         try:
             pbase = self._dataset(ident)
+
             daily_points, daily_prov, price_history = self._price_points(
                 ident,
                 pbase,
@@ -747,18 +749,26 @@ class ForecastService:
             )
 
             requested = set(horizons)
+
             resp.price_forecasts = [
                 point
                 for point in daily_points
                 if point.horizon_days in requested
             ]
+
             resp.price_forecasts_daily = daily_points
             resp.price_history = price_history
             resp.provenance.extend(daily_prov)
+
         except ValueError as ex:
-            logger.warning("price forecasts unavailable for %s: %s",
-                           ident.label(), ex)
-            resp.warnings.append(f"price_forecasts unavailable: {ex}")
+            logger.warning(
+                "price forecasts unavailable for %s: %s",
+                ident.label(),
+                ex,
+            )
+            resp.warnings.append(
+                f"price_forecasts unavailable: {ex}"
+            )
 
         unavailable_reason: Optional[str] = None
         latest_date: Optional[str] = None
@@ -771,14 +781,10 @@ class ForecastService:
 
         try:
             # AGMARKNET-direct is the current source of truth for pressure.
-            mbase = build_pressure_base(
-                self.db_path,
-                self.gap_cfg,
-                commodity=ident.commodity,
-                state=ident.state,
-                district=ident.district,
-                market=ident.market,
-            )
+            mbase = pbase
+
+            if mbase is None:
+                mbase = self._dataset(ident)
 
             if include_quality:
                 resp.data_quality = self._quality(

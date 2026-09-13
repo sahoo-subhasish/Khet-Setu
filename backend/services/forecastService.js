@@ -4,17 +4,10 @@ const path = require('path');
 /**
  * Thin bridge to the Python forecasting service.
  *
- * The Express backend never contains forecasting/ML logic. It only:
- *   1. validates/forwards a request to `forecast_service_cli.py`,
- *   2. parses the JSON the Python process prints on stdout,
- *   3. maps failures to HTTP-friendly errors.
+ * Forecast and AI-summary operations intentionally use separate Python
+ * invocations so Gemini latency can never block the forecast response.
  */
 class ForecastServiceError extends Error {
-  /**
-   * @param {string} code    stable machine code (e.g. 'NO_DATA')
-   * @param {number} status  HTTP status to return
-   * @param {string} message human-readable message
-   */
   constructor(code, status, message) {
     super(message);
     this.name = 'ForecastServiceError';
@@ -28,77 +21,243 @@ const STATUS_BY_CODE = {
   NO_DATA: 404,
   MODEL_NOT_AVAILABLE: 404,
   SERIES_MISMATCH: 409,
+  SUMMARY_TIMEOUT: 504,
+  SUMMARY_UNAVAILABLE: 503,
   SERVICE_UNAVAILABLE: 503,
   SERVICE_ERROR: 500,
+  TIMEOUT: 504,
+  PYTHON_UNAVAILABLE: 503,
 };
 
 const PYTHON = process.env.PYTHON || 'python';
-const SCRIPT_DIR = path.resolve(__dirname, '..', 'demand_forecasting');
-const SCRIPT = path.join(SCRIPT_DIR, 'forecast_service_cli.py');
-const DEFAULT_TIMEOUT_MS = 105000;
+const SCRIPT_DIR = path.resolve(
+  __dirname,
+  '..',
+  'demand_forecasting',
+);
+const SCRIPT = path.join(
+  SCRIPT_DIR,
+  'forecast_service_cli.py',
+);
 
-/**
- * Invoke the Python forecast CLI and return the parsed JSON response.
- * @param {object} request {commodity,state,district,market,variety?,grade?,horizons?}
- * @returns {Promise<object>} the service result ({success:true, ...})
- */
-function runForecast(request, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+const DEFAULT_FORECAST_TIMEOUT_MS = 105000;
+const DEFAULT_SUMMARY_TIMEOUT_MS = 25000;
+
+function runPython(
+  payload,
+  {
+    timeoutMs,
+    operation,
+  },
+) {
   return new Promise((resolve, reject) => {
-    const payload = JSON.stringify(request);
     const child = execFile(
       PYTHON,
       [SCRIPT],
-      { cwd: SCRIPT_DIR, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 },
-      (error, stdout, stderr) => {
+      {
+        cwd: SCRIPT_DIR,
+        timeout: timeoutMs,
+        maxBuffer: 10 * 1024 * 1024,
+      },
+      (error, stdout) => {
         if (error) {
-          if (error.code === 'ETIMEDOUT' || error.killed) {
+          if (
+            error.code === 'ETIMEDOUT'
+            || error.killed
+          ) {
             return reject(
-              new ForecastServiceError('TIMEOUT', 504,
-                'Forecasting service timed out.'));
+              new ForecastServiceError(
+                operation === 'summary'
+                  ? 'SUMMARY_TIMEOUT'
+                  : 'TIMEOUT',
+                operation === 'summary'
+                  ? 504
+                  : 504,
+                operation === 'summary'
+                  ? 'AI summary timed out.'
+                  : 'Forecasting service timed out.',
+              ),
+            );
           }
-          if (error.code && String(error.code).startsWith('E')
-              && !(error.status != null)) {
+
+          if (
+            error.code
+            && String(error.code).startsWith('E')
+            && error.status == null
+          ) {
             return reject(
-              new ForecastServiceError('PYTHON_UNAVAILABLE', 503,
-                `Python could not be executed (${PYTHON}). Is Python on PATH?`));
+              new ForecastServiceError(
+                'PYTHON_UNAVAILABLE',
+                503,
+                `Python could not be executed (${PYTHON}). Is Python on PATH?`,
+              ),
+            );
           }
-          // Non-zero exit with JSON on stdout => structured Python error.
+
           if (stdout) {
             try {
-              const parsed = JSON.parse(stdout);
-              if (parsed && parsed.success === false && parsed.error) {
-                return reject(new ForecastServiceError(
-                  parsed.error.code || 'SERVICE_ERROR',
-                  STATUS_BY_CODE[parsed.error.code] || 500,
-                  parsed.error.message || 'Forecasting service failed.'));
+              const parsed = JSON.parse(
+                stdout,
+              );
+
+              if (
+                parsed
+                && parsed.success === false
+                && parsed.error
+              ) {
+                const code =
+                  parsed.error.code
+                  || (
+                    operation === 'summary'
+                      ? 'SUMMARY_UNAVAILABLE'
+                      : 'SERVICE_ERROR'
+                  );
+
+                return reject(
+                  new ForecastServiceError(
+                    code,
+                    STATUS_BY_CODE[code] || 500,
+                    parsed.error.message
+                      || 'Service failed.',
+                  ),
+                );
               }
-            } catch (e) { /* fall through to generic error */ }
+            } catch {
+              // Fall through.
+            }
           }
+
           return reject(
-            new ForecastServiceError('SERVICE_ERROR', 500,
-              `Forecasting service failed: ${(error && error.message) || 'unknown error'}`));
+            new ForecastServiceError(
+              operation === 'summary'
+                ? 'SUMMARY_UNAVAILABLE'
+                : 'SERVICE_ERROR',
+              operation === 'summary'
+                ? 503
+                : 500,
+              operation === 'summary'
+                ? 'AI summary unavailable.'
+                : `Forecasting service failed: ${
+                    error.message || 'unknown error'
+                  }`,
+            ),
+          );
         }
+
         let parsed;
+
         try {
-          parsed = JSON.parse(stdout);
-        } catch (e) {
-          return reject(new ForecastServiceError(
-            'SERVICE_ERROR', 500,
-            'Forecasting service returned invalid JSON.'));
+          parsed = JSON.parse(
+            stdout,
+          );
+        } catch {
+          return reject(
+            new ForecastServiceError(
+              operation === 'summary'
+                ? 'SUMMARY_UNAVAILABLE'
+                : 'SERVICE_ERROR',
+              operation === 'summary'
+                ? 503
+                : 500,
+              operation === 'summary'
+                ? 'AI summary returned invalid JSON.'
+                : 'Forecasting service returned invalid JSON.',
+            ),
+          );
         }
-        if (parsed && parsed.success === false) {
-          return reject(new ForecastServiceError(
-            parsed.error && parsed.error.code ? parsed.error.code : 'SERVICE_ERROR',
-            parsed.error && STATUS_BY_CODE[parsed.error.code]
-              ? STATUS_BY_CODE[parsed.error.code] : 500,
-            (parsed.error && parsed.error.message) || 'Forecasting service failed.'));
+
+        if (
+          parsed
+          && parsed.success === false
+        ) {
+          const code =
+            parsed.error
+              && parsed.error.code
+              ? parsed.error.code
+              : (
+                operation === 'summary'
+                  ? 'SUMMARY_UNAVAILABLE'
+                  : 'SERVICE_ERROR'
+              );
+
+          return reject(
+            new ForecastServiceError(
+              code,
+              STATUS_BY_CODE[code] || 500,
+              (
+                parsed.error
+                && parsed.error.message
+              )
+                || 'Service failed.',
+            ),
+          );
         }
+
         resolve(parsed);
       },
     );
 
-    child.stdin.end(payload);
+    child.stdin.end(
+      JSON.stringify(payload),
+    );
   });
 }
 
-module.exports = { runForecast, ForecastServiceError, STATUS_BY_CODE };
+
+/**
+ * Run the actual forecast.
+ *
+ * This operation does not invoke Gemini.
+ */
+function runForecast(
+  request,
+  {
+    timeoutMs = DEFAULT_FORECAST_TIMEOUT_MS,
+  } = {},
+) {
+  return runPython(
+    {
+      mode: 'forecast',
+      ...request,
+    },
+    {
+      timeoutMs,
+      operation: 'forecast',
+    },
+  );
+}
+
+
+/**
+ * Generate the optional farmer-facing AI summary.
+ *
+ * `summaryInput` is built from the already-returned forecast response on the
+ * Node/route side, so this operation never has to recompute the forecast.
+ */
+function runForecastSummary(
+  summaryInput,
+  {
+    lang = 'english',
+    timeoutMs = DEFAULT_SUMMARY_TIMEOUT_MS,
+  } = {},
+) {
+  return runPython(
+    {
+      mode: 'summary',
+      lang,
+      summary_input: summaryInput,
+    },
+    {
+      timeoutMs,
+      operation: 'summary',
+    },
+  );
+}
+
+
+module.exports = {
+  runForecast,
+  runForecastSummary,
+  ForecastServiceError,
+  STATUS_BY_CODE,
+};

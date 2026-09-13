@@ -1,12 +1,6 @@
 # --- Secrets ---
 .env
 
-# --- Local/generated data and model artifacts ---
-data/*.duckdb
-data/*.duckdb.wal
-data/*.joblib
-data/parquet/
-
 # Generated experiment/model reports
 data/*_experiment.json
 data/*_training_report.json

@@ -10,7 +10,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT_DIR / ".env")
 
 
-def create_model(request_timeout: float = 90.0):
+def create_model(request_timeout: float = 20.0):
     """
     Create and return the LLM used for farmer-friendly
     Market Demand Pressure explanations.
@@ -25,7 +25,8 @@ def create_model(request_timeout: float = 90.0):
     return ChatGoogleGenerativeAI(
         model="gemini-3.5-flash",
         api_key=api_key,
-        max_retries=2,
+        max_retries=0,
+        thinking_level="minimal",
         request_timeout=request_timeout,
     )
 
@@ -46,10 +47,10 @@ Do not perform new calculations, make forecasts yourself, or invent
 information.
 
 "metric_context": {{
-    "name": "Demand Pressure Index (DPI)",
-    "meaning": "DPI is an estimated market-pressure proxy based on market modal price and market arrival quantity relative to their recent historical levels.",
-    "important_limitation": "DPI is NOT measured buyer demand. Arrival quantity is a supply-side observation. Never describe DPI as actual, measured, confirmed, or direct buyer demand.",
-    "modeling_note": "The forecasting system predicts DPI internally in log-space and exposes the forecast as ratio-DPI. The LLM does not need to perform or explain this transformation."
+    "name": "Market Condition Indicator",
+    "meaning": "This is an estimated indicator based on market modal price and market arrival quantity compared with their recent historical levels.",
+    "important_limitation": "This is NOT measured buyer demand. Arrival quantity is a supply-side observation. Never describe this indicator as actual, measured, confirmed, or direct buyer demand.",
+    "modeling_note": "The forecasting system calculates the indicator internally. The LLM does not need to explain the calculation."
 }},
 
 "input_fields": {{
@@ -57,11 +58,11 @@ information.
     "market": "Market being analyzed.",
     "forecast_horizon_days": "Number of days into the future covered by the forecast.",
 
-    "current_conditions.pressure_category": "Deterministic LOW, NORMAL, HIGH, or null (unavailable) category for the CURRENT/latest observed market pressure supplied by the forecasting system.",
-    "current_conditions.interpretation": "A deterministic, word-based description of the current market pressure supplied by the forecasting system. It describes the current condition only and is separate from the forecast.",
+    "current_conditions.pressure_category": "Deterministic LOW, NORMAL, HIGH, or null (unavailable) category for the CURRENT/latest observed market condition supplied by the forecasting system.",
+    "current_conditions.interpretation": "A deterministic, word-based description of the current market condition supplied by the forecasting system. It describes the current condition only and is separate from the expected future condition.",
     "current_conditions.as_of_date": "Date of the latest observed pressure data.",
 
-    "forecast.pressure_category": "Deterministic LOW, NORMAL, or HIGH forecast category produced by the forecasting system.",
+    "forecast.pressure_category": "Deterministic LOW, NORMAL, HIGH, or null (unavailable) expected future market condition category produced by the forecasting system.",
     "forecast.target_date": "Date to which the pressure outlook applies.",
 
     "arrivals.latest_observed": "Latest observed daily arrival quantity (tonnes) and its date. Observed, not predicted.",
@@ -74,16 +75,16 @@ information.
 }},
 
 "interpretation_rules": [
-    "Treat current_conditions.interpretation as the authoritative description of current pressure.",
-    "Treat current_conditions.pressure_category as the authoritative CURRENT condition; it may differ from forecast.pressure_category, which describes the forecast condition only.",
-    "Treat forecast.pressure_category as the authoritative forecast category.",
+    "Treat current_conditions.interpretation as the authoritative description of the CURRENT market condition.",
+    "Treat current_conditions.pressure_category as the authoritative CURRENT condition; it may differ from forecast.pressure_category, which describes the EXPECTED future condition.",
+    "Treat forecast.pressure_category as the authoritative expected future condition.",
     "Do not independently redefine LOW, NORMAL, or HIGH.",
-    "Use arrivals.direction only to describe the recent arrival trend in words.",
-    "Describe the forecast as an expectation, not a certainty.",
-    "NEVER state, restate, or approximate any numerical pressure-index value: no DPI numbers, no scores, no percentage change, no absolute change.",
-    "Arrival QUANTITIES in tonnes may be stated; pressure-index values may not.",
-    "Do not infer that both price and arrival quantity are above or below their recent levels unless those values are explicitly supplied.",
-    "Do not infer causes from pressure or arrivals. Only describe what the supplied data shows."
+    "Use arrivals.direction only to describe the arrival trend in simple words.",
+    "Describe the future condition as an expectation, not a certainty.",
+    "NEVER state, restate, or approximate any numerical pressure-index value.",
+    "Arrival quantities in tonnes may be stated; pressure-index values may not.",
+    "Never imply that one supplied condition caused another unless the forecasting system explicitly provides that relationship.",
+    "Describe market condition and arrival trend separately when no explicit causal relationship is supplied."
 ],
 
 "safety_rules": [
@@ -104,9 +105,20 @@ information.
 "output_requirements": {{
     "format": "plain text",
     "maximum_sentences": 4,
-    "style": "simple, medium, clear, farmer-friendly",
-    "language": "Return the entire explanation in the application's requested language.",
-    "content": "Cover, in at most 4 plain sentences: current market pressure, expected pressure direction over the forecast period, the latest observed arrival quantity and the simple near-term expected arrival (preferably tomorrow), and a short limitation/freshness statement when needed. Never mention pressure-index numerical values or percentage changes; arrival quantities in tonnes are allowed.",
+    "style": "very simple, natural, concise, farmer-friendly",
+    "language": "Return the entire explanation in the requested language.",
+    "content": "Explain the current market condition, the expected future market condition, and the recent/expected arrival trend. Include the latest observed arrival and expected near-term arrival when available. Mention freshness briefly when useful.",
+    "wording_rules": [
+        "Use 'market condition' instead of 'market pressure'.",
+        "Use 'expected market condition' instead of 'pressure forecast'.",
+        "Do not use 'market outlook'.",
+        "Do not use technical terms such as DPI, pressure index, model, algorithm, LightGBM, or log-space.",
+        "Use simple, natural, everyday language that a farmer can understand easily.",
+        "Prefer short, direct sentences.",
+        "Do not imply that arrivals caused the expected market condition.",
+        "Describe the market condition and arrival trend separately unless an explicit relationship is supplied.",
+        "Do not give buying, selling, harvesting, storage, or investment advice."
+    ],
     "avoid": [
         "JSON",
         "bullet points",
@@ -115,7 +127,7 @@ information.
         "raw field names",
         "technical ML terminology",
         "financial advice",
-        "unsupported explanations or causes"
+        "unsupported causes"
     ]
 }}
 
@@ -125,7 +137,7 @@ Here is the data given below:
 """
 )
 
-def summarize_market_pressure(data, lang="english", timeout_seconds=90.0):
+def summarize_market_pressure(data, lang="english", timeout_seconds=20.0):
     """
     Generate a farmer-friendly explanation of Market Demand Pressure.
 
@@ -151,7 +163,33 @@ def summarize_market_pressure(data, lang="english", timeout_seconds=90.0):
                 "lang": lang,
                 "data": data,
             })
-            result_queue.put(("ok", response.content))
+            text = getattr(response, "text", None)
+
+            if not isinstance(text, str) or not text.strip():
+                content = getattr(response, "content", None)
+
+                if isinstance(content, str):
+                    text = content
+
+                elif isinstance(content, list):
+                    parts = []
+
+                    for block in content:
+                        if isinstance(block, str):
+                            parts.append(block)
+
+                        elif isinstance(block, dict):
+                            block_text = block.get("text")
+
+                            if isinstance(block_text, str):
+                                parts.append(block_text)
+
+                    text = "".join(parts)
+
+                else:
+                    text = ""
+
+            result_queue.put(("ok", text))
         except Exception as exc:
             result_queue.put(("error", exc))
 
