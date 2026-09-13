@@ -340,11 +340,10 @@ export function sanitizeOrder(order) {
 
   const firstItemClean = cleanItems[0] || order.item;
   const extraItemsCount = cleanItems.length > 1 ? cleanItems.length - 1 : 0;
-  const uniqueSellersCount = new Set(cleanItems.map((i) => i.sellerName)).size;
-
-  const summarySellerName = uniqueSellersCount > 1
-    ? `${firstItemClean?.sellerName || cleanSellerName} (+${uniqueSellersCount - 1} more sellers)`
-    : (order.seller?.name || firstItemClean?.sellerName || cleanSellerName);
+  const uniqueSellersList = Array.from(new Set(cleanItems.map((i) => i.sellerName).filter(Boolean)));
+  const summarySellerName = uniqueSellersList.length > 1
+    ? uniqueSellersList.join(', ')
+    : (uniqueSellersList[0] || order.seller?.name || firstItemClean?.sellerName || cleanSellerName);
 
   const summaryCropName = extraItemsCount > 0 && !(firstItemClean?.cropName || '').includes('more item')
     ? `${firstItemClean?.cropName || 'Fresh Produce'} (+${extraItemsCount} more items)`

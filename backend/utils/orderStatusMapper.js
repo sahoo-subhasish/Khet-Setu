@@ -8,6 +8,7 @@ const MASTER_TO_ITEM_STATUS_MAP = {
   partially_accepted: 'accepted_by_seller',
   pending_seller_confirmations: 'placed',
   order_confirmed: 'accepted_by_seller',
+  awaiting_driver_assignment: 'awaiting_driver_assignment',
   dispatched_by_farmer: 'dispatched_by_farmer',
   collecting_at_origin_hubs: 'dispatched_by_farmer',
   origin_hub_received: 'received_at_origin_hub',

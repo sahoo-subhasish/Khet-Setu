@@ -68,18 +68,23 @@ const orderItemSchema = new mongoose.Schema({
     enum: [
       'placed',
       'accepted_by_seller',   // ✅ Farmer confirmed stock
+      'awaiting_driver_assignment', // 🔍 Dispatcher fixed/ready, awaiting driver claim
+      'driver_en_route_to_farm',    // 🚚 Driver claimed job, driving to farm
       'declined_by_seller',   // ❌ Farmer declined
       'dispatched_by_farmer', // 🚚 Farmer dispatched produce
       'collecting_at_farm',
       'origin_hub_received',
       'received_at_origin_hub',
       'quality_approved',
+      'loaded_at_origin_hub',       // 📦 Loaded on inter-hub freight truck
       'dest_qc_approved',
       'quality_rejected',
       'in_transit_to_dest_hub',
       'in_transit',
+      'arrived_at_dest_hub_gate',    // 🚚 Freight truck arrived at destination hub gate
       'received_at_dest_hub',
       'consolidating_at_dest_hub',
+      'ready_for_last_mile',        // 🏭 Multi-seller batch consolidated & ready for buyer delivery
       'out_for_delivery',
       'delivered_to_buyer',
       'delivered',
@@ -107,11 +112,24 @@ const orderItemSchema = new mongoose.Schema({
   sellerPayoutTxnId: { type: String },
   sellerPayoutAt: { type: Date },
 
-  // Per-Seller / Per-Item Pickup Security Pass OTP
+  // Per-Seller / Per-Item Pickup Security Pass OTP & Verification
   pickupOtp: { type: String },
+  driverOtpVerified: { type: Boolean, default: false },
+  driverPickupOtpVerified: { type: Boolean, default: false },
+  driverHubDeliveryOtpVerified: { type: Boolean, default: false },
+  driverOtpVerifiedAt: { type: Date },
 
   // Idempotency Flag to prevent duplicate stock restoration
   isStockRestored: { type: Boolean, default: false },
+
+  // Per-Item Assigned Delivery Agent / Driver (Prevents top-level overwrite on multi-seller orders)
+  assignedDriver: {
+    agentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    agentName: { type: String },
+    agentPhone: { type: String },
+    vehicleNumber: { type: String },
+    assignedAt: { type: Date }
+  },
 });
 
 
@@ -172,6 +190,7 @@ const orderSchema = new mongoose.Schema(
       default: 'awaiting_origin_pickups',
     },
     lastMileDeliveryAgent: {
+      agentId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
       agentName: { type: String },
       agentPhone: { type: String },
       vehicleNumber: { type: String },
@@ -225,8 +244,8 @@ const orderSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['upi', 'net_banking', 'netbanking', 'corporate_neft', 'escrow', 'cash_on_delivery'],
-      default: 'upi',
+      enum: ['upi', 'escrow_upi', 'upi_escrow', 'escrow_wallet', 'net_banking', 'netbanking', 'corporate_neft', 'bank_transfer', 'escrow', 'cash_on_delivery', 'cod'],
+      default: 'escrow_upi',
     },
     transactionId: { type: String },
     paidAt: { type: Date },
@@ -240,19 +259,24 @@ const orderSchema = new mongoose.Schema(
         'placed',
         'seller_accepted',              // ✅ Farmer confirmed stock
         'partially_accepted',           // ⏳ Partial seller acceptance
+        'driver_en_route_to_farm',       // 🚚 Driver claimed job, driving to farm
         'dispatched_by_farmer',         // 🚚 Farmer dispatched produce
         'origin_hub_received',
         'received_at_origin_hub',
         'received_at_dest_hub',
         'quality_approved',
+        'loaded_at_origin_hub',          // 📦 Loaded on inter-hub freight truck
         'dest_qc_approved',
         'quality_rejected',
         'in_transit',
+        'arrived_at_dest_hub_gate',       // 🚚 Freight truck arrived at destination hub gate
         'pending_seller_confirmations', // ⏳ Phase 1: Waiting for farmers to accept/decline
         'order_confirmed',              // ✅ Phase 2: All items confirmed, logistics & financials locked
+        'awaiting_driver_assignment',   // 🔍 Dispatcher fixed/ready, awaiting driver claim
         'collecting_at_origin_hubs',    // 🚚 Drivers picking up confirmed crops
         'inter_hub_transit',            // 🚚 Trucks moving crops to Destination Hub
         'consolidating_at_dest_hub',    // 🏭 Packaging confirmed crops together
+        'ready_for_last_mile',           // 🏭 Consolidated & ready for last mile delivery
         'out_for_delivery',             // 🛵 Delivering to Buyer
         'delivered',
         'completed',
@@ -286,13 +310,16 @@ const orderSchema = new mongoose.Schema(
     // LOGISTICS, ADDRESS & EXACT DATE-TIME WINDOW
     deliveryLocation: addressSchema,
     
-    // 🔑 MULTI-LEG HANDOVER SECURITY OTPS
+    // 🔑 MULTI-LEG HANDOVER SECURITY OTPS & VERIFICATION
     farmPickupOtp: { type: String },         // 1. Farmer -> First-Mile Driver
     originHubDropOtp: { type: String },      // 2. First-Mile Driver -> Origin Hub Manager
     interHubPickupOtp: { type: String },     // 3. Origin Hub Manager -> Inter-Hub Transporter
     destHubDropOtp: { type: String },        // 4. Inter-Hub Transporter -> Dest Hub Manager
     lastMilePickupOtp: { type: String },     // 5. Dest Hub Manager -> Last-Mile Driver
-    deliveryOtp: { type: String },           // 6. Buyer -> Last-Mile Driver (Final Delivery)
+    driverOtpVerified: { type: Boolean, default: false },
+    driverPickupOtpVerified: { type: Boolean, default: false },
+    driverHubDeliveryOtpVerified: { type: Boolean, default: false },
+    driverOtpVerifiedAt: { type: Date },
 
     // ⏰ Estimated Delivery Date AND Time
     estimatedDeliveryTime: { type: Date, required: true }, // Exact ISO Date + Time
@@ -312,27 +339,49 @@ const orderSchema = new mongoose.Schema(
 // PRE-SAVE HOOK: Auto-calculate Confirmed Hub Sets, Counts & Financial Totals
 // ==================================================================
 orderSchema.pre('save', function (next) {
-  const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
-  if (!this.farmPickupOtp) this.farmPickupOtp = generateOtp();
+  const generateOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
+
+  // Group pickup OTP by seller shipment batch so all items from the same farmer share 1 OTP
+  const sellerOtpMap = new Map();
+  if (this.items && this.items.length > 0) {
+    this.items.forEach((item) => {
+      const sKey = (item.sellerId ? item.sellerId.toString() : null) || item.sellerName || 'default_seller';
+      if (!sellerOtpMap.has(sKey)) {
+        if (item.pickupOtp && item.pickupOtp.length === 4) {
+          sellerOtpMap.set(sKey, item.pickupOtp);
+        } else {
+          sellerOtpMap.set(sKey, generateOtp());
+        }
+      }
+      item.pickupOtp = sellerOtpMap.get(sKey);
+    });
+  }
+
+  const firstSellerOtp = sellerOtpMap.size > 0 ? sellerOtpMap.values().next().value : generateOtp();
+
+  if (!this.farmPickupOtp) this.farmPickupOtp = firstSellerOtp;
   if (!this.originHubDropOtp) this.originHubDropOtp = generateOtp();
   if (!this.interHubPickupOtp) this.interHubPickupOtp = generateOtp();
   if (!this.destHubDropOtp) this.destHubDropOtp = generateOtp();
   if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateOtp();
   if (!this.deliveryOtp) this.deliveryOtp = generateOtp();
 
-  if (this.items && this.items.length > 0) {
-    this.items.forEach((item) => {
-      if (!item.pickupOtp) item.pickupOtp = generateOtp();
-    });
-
     let farmersSum = 0;
     let hubFeeSum = 0;
     let logisticsFeeSum = 0;
     const hubSet = new Set();
 
+    const getHubIdStr = (hubRef) => {
+      if (!hubRef) return null;
+      if (typeof hubRef === 'object' && hubRef._id) return hubRef._id.toString();
+      if (typeof hubRef === 'string') return hubRef;
+      return hubRef.toString();
+    };
+
     // 1. Destination Hub
-    if (this.destinationHubId) {
-      hubSet.add(this.destinationHubId.toString());
+    const destHubStr = getHubIdStr(this.destinationHubId);
+    if (destHubStr && mongoose.Types.ObjectId.isValid(destHubStr)) {
+      hubSet.add(destHubStr);
     }
 
     // 2. Iterate items: calculate subtotals & collect Origin Hubs for active/accepted items
@@ -344,16 +393,17 @@ orderSchema.pre('save', function (next) {
         farmersSum += item.cropSubtotal;
         hubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
         logisticsFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.95 : 95));
-        if (item.originHubId) {
-          hubSet.add(item.originHubId.toString());
+        const originHubStr = getHubIdStr(item.originHubId);
+        if (originHubStr && mongoose.Types.ObjectId.isValid(originHubStr)) {
+          hubSet.add(originHubStr);
         }
       }
     });
 
     // 3. Set Hub Participation Fields
-    this.involvedHubIds = Array.from(hubSet).map(
-      (id) => new mongoose.Types.ObjectId(id)
-    );
+    this.involvedHubIds = Array.from(hubSet)
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
     this.totalHubsInvolved = hubSet.size;
     this.isMultiHubOrder = this.totalHubsInvolved > 1;
 
@@ -367,7 +417,7 @@ orderSchema.pre('save', function (next) {
     this.grandTotal = farmersSum > 0
       ? (farmersSum + hubFeeSum + logisticsFeeSum + tax + this.platformFee)
       : 0;
-  }
+
   next();
 });
 

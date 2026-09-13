@@ -12,14 +12,16 @@ const recalculateOrderFinancials = (order) => {
   let logisticsFeeSum = 0;
 
   order.items.forEach((item) => {
-    if (item.itemStatus !== 'declined_by_seller') {
-      const qty = Number(item.quantity) || 1;
+    if (!['declined_by_seller', 'quality_rejected'].includes(item.itemStatus)) {
+      const qty = Number(item.quantity) || 0;
       const price = Number(item.listedPricePerUnit) || Number(item.pricePerUnit) || 0;
       item.cropSubtotal = qty * price;
       activeSubtotal += item.cropSubtotal;
 
       hubFeeSum += Math.round(qty * (item.unit === 'kg' ? 0.35 : 35));
       logisticsFeeSum += Math.round(qty * (item.unit === 'kg' ? 0.95 : 95));
+    } else {
+      item.cropSubtotal = 0;
     }
   });
 

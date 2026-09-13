@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireCompleteProfile } = require('../middleware/authMiddleware');
 const {
   createCropListing,
   getMyCropListings,
@@ -18,7 +18,7 @@ router.get('/my', protect, getMyCropListings);
 router.get('/:id', getCropListingById);
 
 // Protected endpoints (Farmer/FPO ownership)
-router.post('/', protect, createCropListing);
+router.post('/', protect, requireCompleteProfile, createCropListing);
 router.put('/:id', protect, updateCropListing);
 router.delete('/:id', protect, deleteCropListing);
 

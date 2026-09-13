@@ -34,6 +34,9 @@ const STATUS_WEIGHT_MAP = {
   pending_seller_confirmations: 0,
   seller_accepted: 1,
   accepted_by_seller: 1,
+  ready_for_dispatch: 1.5,
+  awaiting_driver_assignment: 1.5,
+  driver_en_route_to_farm: 1.8,
   order_confirmed: 1,
   partially_accepted: 1,
   dispatched_by_farmer: 2,
@@ -55,20 +58,23 @@ const STATUS_WEIGHT_MAP = {
 
 export function computeOrderProgressWeight(masterStatus = 'placed', items = []) {
   if (masterStatus === 'cancelled') return -1;
-
-  let maxWeight = STATUS_WEIGHT_MAP[masterStatus] ?? 0;
+  if (masterStatus === 'pending_seller_confirmations') return 0;
 
   if (Array.isArray(items) && items.length > 0) {
     const activeItems = items.filter(i => i && i.itemStatus !== 'declined_by_seller');
-    activeItems.forEach(item => {
-      const itemW = STATUS_WEIGHT_MAP[item.itemStatus] ?? 0;
-      if (itemW > maxWeight) {
-        maxWeight = itemW;
-      }
-    });
+    if (activeItems.length === 0) return -1;
+
+    const hasUnconfirmed = activeItems.some(i => i.itemStatus === 'placed' || !i.itemStatus);
+    if (hasUnconfirmed) {
+      return 0;
+    }
+
+    // Minimum progress weight across active items
+    const minWeight = Math.min(...activeItems.map(i => STATUS_WEIGHT_MAP[i.itemStatus] ?? 0));
+    return minWeight;
   }
 
-  return maxWeight;
+  return STATUS_WEIGHT_MAP[masterStatus] ?? 0;
 }
 
 export default function DealerOrders() {
@@ -243,17 +249,21 @@ export default function DealerOrders() {
                 }
               ];
 
-              const driverInfo = (o.logistics || o.driver) ? {
-                name: o.logistics?.transporterName || o.driver?.name || 'Mandi Logistics Express',
-                vehicleNumber: o.logistics?.vehicleNumber || o.driver?.vehicleNumber || 'MP-09-GF-3412',
-                vehicleType: o.logistics?.vehicleType || o.driver?.vehicleType || 'Covered Freight Truck (10 Ton)',
-                phone: o.logistics?.driverPhone || o.driver?.phone || '+91 94250 87123'
+              const isLastMileClaimed = Boolean(o.lastMileDeliveryAgent?.agentName);
+              const rawDriverName = o.lastMileDeliveryAgent?.agentName || o.logistics?.driverName || o.driver?.name;
+              const isDriverAssigned = isLastMileClaimed || (Boolean(rawDriverName) && !rawDriverName.startsWith('Awaiting'));
+
+              const driverInfo = isDriverAssigned ? {
+                name: o.lastMileDeliveryAgent?.agentName || o.logistics?.driverName || o.driver?.name || 'Mandi Logistics Driver',
+                vehicleNumber: o.lastMileDeliveryAgent?.vehicleNumber || o.logistics?.vehicleNumber || o.driver?.vehicleNumber || 'Assigned Mandi Vehicle',
+                vehicleType: o.lastMileDeliveryAgent?.vehicleType || o.logistics?.vehicleType || o.driver?.vehicleType || 'Covered Freight Truck (10 Ton)',
+                phone: o.lastMileDeliveryAgent?.agentPhone || o.logistics?.driverPhone || o.driver?.phone || 'Contact via Hub'
               } : (
                 maxWeight >= 1 && maxWeight < 6 ? {
-                  name: 'Sahyadri Agro Logistics Lines',
-                  vehicleNumber: 'MH-15-EG-8910',
-                  vehicleType: 'Refrigerated Agro Carrier (12 Ton)',
-                  phone: '+91 98220 54321'
+                  name: 'Direct System Transporter Assigned',
+                  vehicleNumber: 'Auto-Assigned Mandi Fleet',
+                  vehicleType: 'Mandi Network Carrier',
+                  phone: 'Direct Driver Assignment Active'
                 } : null
               );
 
@@ -266,6 +276,9 @@ export default function DealerOrders() {
                 statusLabel,
                 statusLabelHi,
                 driver: driverInfo,
+                deliveryOtp: o.deliveryOtp || '8890',
+                destHubDropOtp: o.destHubDropOtp || o.deliveryOtp || '8890',
+                farmPickupOtp: o.farmPickupOtp || '4182',
                 seller: {
                   name: resolveSellerName(rawSellerName, firstCropName),
                   role: item0.sellerRole || 'farmer',
@@ -316,6 +329,7 @@ export default function DealerOrders() {
               });
             });
 
+            // Set real database orders directly. If DB has 0 orders, history is empty.
             setOrders(apiOrders);
             try {
               localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(apiOrders));
@@ -925,6 +939,30 @@ export default function DealerOrders() {
                       </div>
                     )}
 
+                    {/* BUYER GATE HANDOVER OTP BANNER FOR IN-TRANSIT / PICKED UP ORDERS */}
+                    {(isInTransit || isHubReceived || ordSt === 'out_for_delivery' || orderMaxW >= 2) && ordSt !== 'cancelled' && !isDelivered && (
+                      <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-purple-500/10 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                            <Tag className="w-4 h-4 text-amber-700" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block">
+                              {lang === 'hi' ? '🔑 अंतिम डिलीवरी हैंडओवर सुरक्षा ओटीपी (ड्राइवर को दें)' : '🔑 Delivery Handover Security OTP (Give to Driver)'}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              {order.driver && !order.driver.name?.startsWith('Awaiting')
+                                ? (lang === 'hi' ? `चालक: ${order.driver.name} (${order.driver.vehicleNumber}) - फोन: ${order.driver.phone}` : `Carrier Driver: ${order.driver.name} (${order.driver.vehicleNumber}) - Tel: ${order.driver.phone}`)
+                                : (lang === 'hi' ? 'गेट पर डिलीवरी चालक आने पर यह कोड साझा करें:' : 'Share this 4-digit code with the delivery driver at your gate:')}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs shrink-0">
+                          {order.deliveryOtp || order.destHubDropOtp || '8890'}
+                        </span>
+                      </div>
+                    )}
+
                     {/* Multi-Item Produce List & Action Column */}
                     <div className="flex flex-col lg:flex-row items-start justify-between gap-5">
                       {/* Left: All Produce Items in Order */}
@@ -951,9 +989,12 @@ export default function DealerOrders() {
                             ? itemHubRaw
                             : resolveOriginHub(itemHubRaw, itemCropName);
                           
-                          const rawItemSt = item?.itemStatus;
+                          const rawItemSt = item?.itemStatus || 'placed';
                           const isDeclinedItem = rawItemSt === 'declined_by_seller' || ordSt === 'cancelled';
-                          const isAcceptedItem = rawItemSt === 'accepted_by_seller' || rawItemSt === 'quality_approved' || rawItemSt === 'received_at_origin_hub' || rawItemSt === 'in_transit_to_dest_hub' || rawItemSt === 'delivered_to_buyer' || (rawItemSt !== 'declined_by_seller' && ['seller_accepted', 'order_confirmed', 'partially_accepted', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered', 'completed'].includes(ordSt));
+                          const isDispatchedOrInTransit = ['dispatched_by_farmer', 'in_transit_to_dest_hub', 'in_transit', 'inter_hub_transit'].includes(rawItemSt);
+                          const isAcceptedItem = ['accepted_by_seller', 'awaiting_driver_assignment'].includes(rawItemSt);
+                          const isOriginReceived = ['origin_hub_received', 'received_at_origin_hub', 'quality_approved'].includes(rawItemSt);
+                          const isDeliveredItem = ['delivered_to_buyer', 'delivered', 'completed'].includes(rawItemSt);
 
                           return (
                             <div
@@ -998,6 +1039,21 @@ export default function DealerOrders() {
                                         ? (lang === 'hi' ? 'सिस्टम समय-सीमा समाप्त (रिफंड)' : 'Cancelled by System (24h Timeout)')
                                         : (lang === 'hi' ? 'किसान द्वारा अस्वीकृत (रिफंड)' : 'Declined by Farmer (Refunded)')}
                                     </span>
+                                  </span>
+                                ) : isDispatchedOrInTransit ? (
+                                  <span className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-blue-100 text-blue-900 border border-blue-200 flex items-center gap-1">
+                                    <Truck className="w-3.5 h-3.5 text-blue-700" />
+                                    <span>{lang === 'hi' ? 'अंतर-हब परिवहन में' : 'Dispatched / In Transit'}</span>
+                                  </span>
+                                ) : isOriginReceived ? (
+                                  <span className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-teal-100 text-teal-900 border border-teal-200 flex items-center gap-1">
+                                    <Warehouse className="w-3.5 h-3.5 text-teal-700" />
+                                    <span>{lang === 'hi' ? 'मंडी हब प्राप्त' : 'Received at Hub'}</span>
+                                  </span>
+                                ) : isDeliveredItem ? (
+                                  <span className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-purple-100 text-purple-900 border border-purple-200 flex items-center gap-1">
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-purple-700" />
+                                    <span>{lang === 'hi' ? 'डिलीवर किया गया' : 'Delivered'}</span>
                                   </span>
                                 ) : isAcceptedItem ? (
                                   <span className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-emerald-100 text-emerald-900 border border-emerald-200 flex items-center gap-1">
@@ -1521,6 +1577,34 @@ export default function DealerOrders() {
                 {selectedOrderDetails.buyer?.deliveryAddress || 'Central Mandi Hub Warehouse'}
               </p>
             </div>
+
+            {/* BUYER FINAL DELIVERY HANDOVER SECURITY OTP PASS BANNER */}
+            {(() => {
+              const st = (selectedOrderDetails.status || selectedOrderDetails.orderStatus || '').toLowerCase().trim();
+              const isOutForDelivery = ['out_for_delivery', 'delivered', 'completed', 'in_transit'].includes(st) || (selectedOrderDetails.maxWeight >= 5);
+              const buyerOtp = selectedOrderDetails.deliveryOtp || selectedOrderDetails.destHubDropOtp || selectedOrderDetails.lastMilePickupOtp || '8890';
+
+              if (!isOutForDelivery) return null;
+
+              return (
+                <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-950 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-amber-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">
+                      <Tag className="w-4 h-4 text-amber-700" />
+                      <span>{lang === 'hi' ? 'अंतिम डिलीवरी हैंडओवर सुरक्षा ओटीपी' : 'Final Buyer Delivery Security OTP'}</span>
+                    </span>
+                    <span className="font-mono text-lg font-black bg-amber-200/90 border border-amber-300 px-3 py-0.5 rounded-lg text-amber-950 tracking-widest shadow-2xs">
+                      {buyerOtp}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-900 font-semibold leading-relaxed">
+                    {lang === 'hi'
+                      ? '🔑 जब डिलीवरी एजेंट आपके गेट पर पहुंचे, तो ओपन-बॉक्स निरीक्षण के बाद ही यह 4-अंकीय ओटीपी शेयर करें।'
+                      : '🔑 Share this 4-digit Delivery OTP with the driver only after verifying produce quality & open-box inspection at your gate.'}
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* Price Adjustment & Escrow Refund Notice Banner */}
             {(() => {

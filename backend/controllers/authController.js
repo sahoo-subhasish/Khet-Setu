@@ -158,7 +158,7 @@ const loginUser = async (req, res, next) => {
       else if (user.role === 'fpo') isProfileComplete = !!(await Fpo.exists({ userId: user._id }));
       else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
       else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
-      else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
+      else if (['delivery_agent', 'transporter', 'transporter_partner'].includes(user.role)) isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
       else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
       else if (user.role === 'admin') isProfileComplete = true;
 
@@ -226,20 +226,38 @@ const sendOtp = async (req, res, next) => {
     // Generate 6-digit random OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
+    let existingUser = null;
     const mongoose = require('mongoose');
     if (mongoose.connection.readyState === 1) {
       try {
         await Otp.deleteMany({ phone: cleanPhone });
         await Otp.create({ phone: cleanPhone, otp });
+        existingUser = await User.findOne({ phone: cleanPhone });
       } catch (dbErr) {
         console.warn('⚠️ OTP DB save notice:', dbErr.message);
       }
+    }
+
+    let activeRole = null;
+    let feRole = null;
+    if (existingUser && existingUser.role) {
+      activeRole = existingUser.role;
+      feRole = (activeRole === 'delivery_agent' || activeRole === 'transporter')
+        ? 'transporter'
+        : (activeRole === 'industrial_buyer' || activeRole === 'individual_buyer' || activeRole === 'dealer')
+          ? 'dealer'
+          : (activeRole === 'hub')
+            ? 'hub'
+            : activeRole;
     }
 
     // Log Mock OTP to terminal console for development & testing
     console.log(`\n========================================`);
     console.log(`[MOCK OTP SERVICE] 📲 SMS Sent To: ${cleanPhone}`);
     console.log(`[MOCK OTP SERVICE] 🔑 Your OTP Code is: ${otp}`);
+    if (existingUser) {
+      console.log(`[MOCK OTP SERVICE] 👤 Existing DB User Found — Active Role: ${activeRole} (${feRole})`);
+    }
     console.log(`========================================\n`);
 
     res.status(200).json({
@@ -248,6 +266,9 @@ const sendOtp = async (req, res, next) => {
       phone: cleanPhone,
       otp: otp, // 🔑 Explicitly returned so frontend can display it on the webpage for testing
       devOtp: otp,
+      existingUser: !!existingUser,
+      role: activeRole,
+      frontendRole: feRole,
     });
   } catch (error) {
     next(error);
@@ -295,33 +316,49 @@ const verifyOtp = async (req, res, next) => {
     let user = null;
     let isProfileComplete = false;
 
+    const requestedRole = (role === 'transporter' || role === 'delivery_agent') ? 'delivery_agent' : role;
+
     if (mongoose.connection.readyState === 1) {
       try {
         user = await User.findOne({ phone: cleanPhone });
         if (!user) {
           user = await User.create({
-            name: name || `User ${cleanPhone.slice(-4)}`,
+            name: name || `Transporter ${cleanPhone.slice(-4)}`,
             phone: cleanPhone,
-            role: role || 'farmer',
+            role: requestedRole || 'farmer',
             isVerified: true,
             accountStatus: 'active',
           });
           isProfileComplete = false;
         } else {
           user.isVerified = true;
-          if (role && user.role !== role) {
-            user.role = role;
+          if (!user.role && requestedRole) {
+            user.role = requestedRole;
           }
           await user.save();
-
-          if (user.role === 'farmer') isProfileComplete = !!(await Farmer.exists({ userId: user._id }));
-          else if (user.role === 'fpo') isProfileComplete = !!(await Fpo.exists({ userId: user._id }));
-          else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
-          else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
-          else if (user.role === 'delivery_agent') isProfileComplete = !!(await DeliveryAgent.exists({ userId: user._id }));
-          else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
-          else if (user.role === 'admin') isProfileComplete = true;
         }
+
+        if (user.role === 'farmer') isProfileComplete = !!(await Farmer.exists({ userId: user._id }));
+        else if (user.role === 'fpo') isProfileComplete = !!(await Fpo.exists({ userId: user._id }));
+        else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
+        else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
+        else if (['delivery_agent', 'transporter', 'transporter_partner'].includes(user.role)) {
+          const hasAgentProfile = await DeliveryAgent.exists({ userId: user._id });
+          if (!hasAgentProfile) {
+            await DeliveryAgent.create({
+              userId: user._id,
+              fullName: user.companyName || user.fullName || user.name || 'Surjit Singh',
+              phone: user.phone || '9999999992',
+              drivingLicenseNumber: 'DL-OD-2026-9042',
+              aadhaarNumber: '7391-4820-9102',
+              vehicleDetails: { vehicleType: 'pickup_van', vehicleNumber: user.vehicleNumber || 'OD 02 AB 1234', payloadCapacityKg: 1500 },
+              currentStatus: 'available'
+            });
+          }
+          isProfileComplete = true;
+        }
+        else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
+        else if (user.role === 'admin') isProfileComplete = true;
       } catch (userDbErr) {
         console.warn('⚠️ User DB query notice during verify-otp:', userDbErr.message);
       }

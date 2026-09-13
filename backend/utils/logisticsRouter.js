@@ -159,7 +159,7 @@ async function resolveOptimalLastMileHub(processedItems = [], buyerAddress = {})
     destinationHub,
     involvedHubIds,
     totalHubsInvolved: involvedHubIds.length,
-    isMultiHubOrder,
+    isMultiHubOrder: involvedHubIds.length > 1,
     isNewBuyerHubCreated,
     minDistanceKm: Math.round(minDistanceKm),
     routingDetails

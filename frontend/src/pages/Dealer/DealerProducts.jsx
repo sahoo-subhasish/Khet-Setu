@@ -1205,6 +1205,7 @@ export default function DealerProducts() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState(false);
   const [lastPlacedOrder, setLastPlacedOrder] = useState(null);
+  const [orderError, setOrderError] = useState(null);
 
   // Filter Type Options for Main Catalog with Backend-Standardized Enum Keys
   const typeFilterOptions = [
@@ -1251,6 +1252,7 @@ export default function DealerProducts() {
     setSelectedSellerListing({ ...seller, productName: product.name, productNameHi: product.nameHi, productCategory: product.category });
     setOrderQuantity(seller.minOrderQuantity || 1);
     setOrderSuccess(false);
+    setOrderError(null);
     setOrderModalOpen(true);
   };
 
@@ -1340,13 +1342,15 @@ export default function DealerProducts() {
     };
 
     // Post to backend API so database records order for real seller and origin hub
+    setOrderError(null);
+    let apiRes = null;
     try {
-      await apiClient.post('/api/orders', {
+      apiRes = await apiClient.post('/api/orders', {
         items: [orderItem],
-        cropListingId: selectedSellerListing.sellerListingId,
+        cropListingId: selectedSellerListing.sellerListingId || selectedSellerListing._id,
         quantity: orderQuantity,
         unit: selectedSellerListing.unit || 'quintal',
-        sellerId: selectedSellerListing.sellerId,
+        sellerId: selectedSellerListing.sellerId || selectedSellerListing.userId,
         sellerName: selectedSellerListing.sellerName,
         sellerRole: selectedSellerListing.sellerRole || 'farmer',
         originHub: selectedSellerListing.originHub,
@@ -1358,8 +1362,20 @@ export default function DealerProducts() {
       console.warn('Backend order placement notice:', apiErr.message);
     }
 
+    // 🛑 Check for Backend API Failure
+    if (!apiRes || !apiRes.success || !apiRes.order) {
+      setIsSubmittingOrder(false);
+      const errorMsg = apiRes?.message || 'Order placement failed. Please check your delivery details and try again.';
+      setOrderError(errorMsg);
+      return; // STOP execution! Do not show success screen.
+    }
+
+    const backendOrder = apiRes.order;
+    const finalOrderId = backendOrder.orderId || generatedOrderId;
+
     const newOrder = {
-      orderId: generatedOrderId,
+      orderId: finalOrderId,
+      _id: backendOrder._id,
       createdAt: new Date().toISOString(),
       status: 'placed',
       orderStatus: 'placed',
@@ -2138,6 +2154,16 @@ export default function DealerProducts() {
                     <span className="text-emerald-800 text-base">₹{calculatedTotal.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
+
+                {/* API Order Error Notice */}
+                {orderError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 space-y-2 animate-in fade-in duration-200">
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                      <p className="text-xs font-bold leading-relaxed">{typeof orderError === 'string' ? orderError : (orderError.message || 'Order placement failed')}</p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Action Buttons */}
                 <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-2">

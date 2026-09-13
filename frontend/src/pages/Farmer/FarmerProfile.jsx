@@ -206,13 +206,22 @@ export default function FarmerProfile() {
   return (
     <div className="space-y-5 pb-8">
       {/* MAIN HEADER SECTION */}
-      <div className="pt-1">
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-          {currentText.heading}
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
-          {currentText.subtitle}
-        </p>
+      <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {currentText.heading}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5 font-medium">
+            {currentText.subtitle}
+          </p>
+        </div>
+        <button
+          onClick={() => navigate('/profile-completion')}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer shrink-0 self-start sm:self-auto"
+        >
+          <Building className="w-4 h-4" />
+          <span>{lang === 'hi' ? 'प्रोफ़ाइल विवरण संपादित करें' : 'Edit Profile Details'}</span>
+        </button>
       </div>
 
       {/* ASSIGNED REGIONAL MANDI HUB & LOCATION DISTANCE BANNER */}

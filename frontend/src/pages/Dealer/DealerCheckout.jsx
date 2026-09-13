@@ -66,6 +66,9 @@ export default function DealerCheckout() {
   const [animStage, setAnimStage] = useState(0); // 0: hidden, 1: seed/sprout growth, 2: checkmark pop, 3: text & buttons
   const [confirmedOrderRef, setConfirmedOrderRef] = useState(null);
 
+  // Error state for API failure / incomplete profile
+  const [orderError, setOrderError] = useState(null);
+
   // Load Real-Time User Profile & Real-Time Cart Data
   useEffect(() => {
     async function loadData() {
@@ -342,6 +345,7 @@ export default function DealerCheckout() {
   const handleConfirmOrder = async () => {
     if (checkoutItems.length === 0) return;
     setIsSubmitting(true);
+    setOrderError(null);
 
     const firstItem = checkoutItems[0];
     const generatedOrderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
@@ -372,9 +376,17 @@ export default function DealerCheckout() {
       console.warn('Backend order placement info:', apiErr.message);
     }
 
-    const backendOrder = apiRes?.order;
-    const finalOrderId = backendOrder?.orderId || generatedOrderId;
-    const backendId = backendOrder?._id;
+    // 🛑 Check for Backend API Failure / Incomplete Profile
+    if (!apiRes || !apiRes.success || !apiRes.order) {
+      setIsSubmitting(false);
+      const errorMsg = apiRes?.message || 'Order placement failed. Please verify your delivery details and try again.';
+      setOrderError(errorMsg);
+      return; // STOP execution! Do not show success modal or clear cart.
+    }
+
+    const backendOrder = apiRes.order;
+    const finalOrderId = backendOrder.orderId || generatedOrderId;
+    const backendId = backendOrder._id;
 
     const extraItemsCount = checkoutItems.length - 1;
     const uniqueSellersCount = new Set(checkoutItems.map((i) => i.sellerName)).size;
@@ -1246,6 +1258,16 @@ export default function DealerCheckout() {
                 {paymentMethod === 'netbanking' && <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />}
               </div>
             </div>
+
+            {/* API Order Error Notice */}
+            {orderError && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 space-y-2 animate-in fade-in duration-200">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  <p className="text-xs font-bold leading-relaxed">{typeof orderError === 'string' ? orderError : (orderError.message || 'Order placement failed')}</p>
+                </div>
+              </div>
+            )}
 
             {/* Action Buttons */}
             <div className="pt-2 flex items-center gap-3">

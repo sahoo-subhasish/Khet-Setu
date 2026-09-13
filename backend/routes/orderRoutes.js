@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect } = require('../middleware/authMiddleware');
+const { protect, requireCompleteProfile } = require('../middleware/authMiddleware');
 const {
   createOrder,
   getMyOrders,
@@ -20,7 +20,7 @@ const {
 } = require('../controllers/orderController');
 
 router.route('/')
-  .post(protect, createOrder)
+  .post(protect, requireCompleteProfile, createOrder)
   .get(protect, getMyOrders);
 
 router.route('/seller')
@@ -36,7 +36,7 @@ router.route('/:id/cancel')
   .put(protect, cancelOrder);
 
 router.route('/:id/accept')
-  .put(protect, acceptOrder);
+  .put(protect, requireCompleteProfile, acceptOrder);
 
 router.route('/:id/decline')
   .put(protect, declineOrder);

@@ -6,12 +6,18 @@ const ITEM_PROGRESSION_WEIGHTS = {
   declined_by_seller: -1,
   placed: 0,
   accepted_by_seller: 1,
+  ready_for_dispatch: 1.5,
+  awaiting_driver_assignment: 1.5,
+  driver_en_route_to_farm: 1.8,
   dispatched_by_farmer: 2,
   collecting_at_farm: 2,
   received_at_origin_hub: 3,
   quality_approved: 4,
   in_transit_to_dest_hub: 5,
+  arrived_at_dest_hub_gate: 5.5,
   received_at_dest_hub: 6,
+  dest_qc_approved: 6.5,
+  ready_for_last_mile: 6.8,
   out_for_delivery: 7,
   delivered_to_buyer: 8,
   disputed: 9,
@@ -44,11 +50,16 @@ const deriveMasterOrderStatus = (items = []) => {
     case -1: return 'quality_rejected';
     case 0: return 'pending_seller_confirmations';
     case 1: return 'order_confirmed';
+    case 1.5: return 'awaiting_driver_assignment';
+    case 1.8: return 'driver_en_route_to_farm';
     case 2: return 'dispatched_by_farmer';
     case 3: return 'origin_hub_received';
     case 4: return 'quality_approved';
     case 5: return 'inter_hub_transit';
+    case 5.5: return 'arrived_at_dest_hub_gate';
     case 6: return 'consolidating_at_dest_hub';
+    case 6.5: return 'dest_qc_approved';
+    case 6.8: return 'ready_for_last_mile';
     case 7: return 'out_for_delivery';
     case 8: return 'delivered';
     case 9: return 'disputed';

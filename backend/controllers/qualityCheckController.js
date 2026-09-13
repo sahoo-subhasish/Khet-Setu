@@ -104,7 +104,8 @@ const createQualityCheck = async (req, res, next) => {
 
     // Update corresponding item and order status
     const isApproved = savedQc.overallStatus !== 'failed' && savedQc.assignedGrade !== 'Rejected';
-    const newItemStatus = isApproved ? 'quality_approved' : 'quality_rejected';
+    const isDestHub = orderDoc.orderStatus === 'arrived_at_dest_hub_gate' || orderDoc.orderStatus === 'received_at_dest_hub' || orderDoc.orderStatus === 'dest_qc_approved' || (orderDoc.destinationHubId && savedQc.hubId && savedQc.hubId.toString() === orderDoc.destinationHubId.toString());
+    const newItemStatus = isApproved ? (isDestHub ? 'dest_qc_approved' : 'quality_approved') : 'quality_rejected';
 
     if (!isApproved && !savedQc.qcReturnOtp) {
       savedQc.qcReturnOtp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -115,8 +116,20 @@ const createQualityCheck = async (req, res, next) => {
     if (Array.isArray(orderDoc.items)) {
       orderDoc.items = orderDoc.items.map((item) => {
         if (!targetItemId || item._id.toString() === targetItemId.toString()) {
+          const acceptedQty = Number(savedQc.acceptedQuantity);
+          const declaredQty = Number(savedQc.declaredQuantity) || item.quantity;
+          const unitPrice = Number(item.pricePerUnit || item.listedPricePerUnit || 0);
+
+          // Update active item quantity to accepted quantity when approved
+          const finalQty = (acceptedQty > 0 && isApproved) ? acceptedQty : (isApproved ? item.quantity : 0);
+          const updatedSubtotal = finalQty * unitPrice;
+
           return {
             ...item,
+            quantity: finalQty,
+            acceptedQuantity: acceptedQty,
+            declaredQuantity: declaredQty,
+            cropSubtotal: updatedSubtotal,
             itemStatus: newItemStatus,
           };
         }
@@ -125,21 +138,59 @@ const createQualityCheck = async (req, res, next) => {
       orderDoc.markModified('items');
     }
 
+    const { recalculateOrderFinancials } = require('../utils/financialCalculator');
+    recalculateOrderFinancials(orderDoc);
+
     if (isApproved) {
-      orderDoc.orderStatus = 'quality_approved';
-      if (orderDoc.paymentStatus === 'pending' || !orderDoc.farmerPayoutReleasedAt) {
+      orderDoc.orderStatus = 'ready_for_last_mile';
+      orderDoc.driverHubDeliveryOtpVerified = false;
+      orderDoc.markModified('driverHubDeliveryOtpVerified');
+
+      if (!orderDoc.deliveryOtp) {
+        orderDoc.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+        orderDoc.markModified('deliveryOtp');
+      }
+      if (!orderDoc.lastMilePickupOtp) {
+        orderDoc.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
+        orderDoc.markModified('lastMilePickupOtp');
+      }
+
+      if (savedQc.declaredQuantity > savedQc.acceptedQuantity && savedQc.acceptedQuantity > 0) {
+        orderDoc.paymentStatus = 'partially_refunded';
+        orderDoc.refundAmount = (savedQc.declaredQuantity - savedQc.acceptedQuantity) * (targetItem?.pricePerUnit || 0);
+      } else if (orderDoc.paymentStatus === 'pending' || !orderDoc.farmerPayoutReleasedAt) {
         orderDoc.paymentStatus = 'farmer_payout_released';
         orderDoc.farmerPayoutReleasedAt = new Date();
+      }
+
+      // Instantly auto-assign Last-Mile Delivery Transporter upon QC Approval
+      try {
+        const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+        orderDoc = await autoAssignHybridTransporter(orderDoc);
+
+        // Notify assigned driver of ready last-mile shipment
+        if (orderDoc.lastMileDeliveryAgent?.agentId) {
+          const Notification = require('../models/common/Notification');
+          await Notification.create({
+            recipientId: orderDoc.lastMileDeliveryAgent.agentId,
+            title: '🚛 Last-Mile Buyer Delivery Active!',
+            message: `Order ${orderDoc.orderId} passed Mandi Hub QC! Cargo is loaded & ready for doorstep buyer delivery.`,
+            type: 'shipment_assigned',
+            orderId: orderDoc._id,
+            orderCode: orderDoc.orderId,
+            read: false,
+          }).catch(() => null);
+        }
+      } catch (assignErr) {
+        console.warn('⚠️ Auto-assign last mile transporter on QC approval notice:', assignErr.message);
       }
     } else {
       // Rejection handling: Restore listing stock & recalculate buyer financials / refund
       const { restoreItemStock } = require('../utils/stockRestorer');
-      const { recalculateOrderFinancials } = require('../utils/financialCalculator');
       
       if (targetItem) {
         await restoreItemStock(targetItem);
       }
-      recalculateOrderFinancials(orderDoc);
       orderDoc.paymentStatus = 'partially_refunded';
       orderDoc.orderStatus = 'quality_rejected';
     }

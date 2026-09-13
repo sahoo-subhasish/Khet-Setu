@@ -79,6 +79,7 @@ export default function DealerProductDetail() {
   const [deliveryAddressType, setDeliveryAddressType] = useState('profile');
   const [customAddress, setCustomAddress] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [orderError, setOrderError] = useState(null);
 
   // Calculations for order modal
   const cropSubtotal = orderQuantity * seller.pricePerUnit;
@@ -117,44 +118,53 @@ export default function DealerProductDetail() {
     });
   };
 
-  const handlePlaceOrder = () => {
+  const handlePlaceOrder = async () => {
     setIsSubmittingOrder(true);
+    setOrderError(null);
 
-    const newOrder = {
-      orderId: `ORD-${Date.now().toString().slice(-6)}`,
-      orderDate: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      item: {
-        cropName: `${product.name} (${seller.variety || 'Standard'})`,
-        cropNameHi: `${product.nameHi || product.name} (${seller.variety || 'Standard'})`,
-        image: seller.sellerPhoto || product.coverImage,
-        sellerName: seller.sellerName,
-        originHub: seller.originHub,
+    const targetCropId = seller.sellerListingId || seller._id || seller.id || product._id || product.id;
+    const resolvedAddr = deliveryAddressType === 'profile'
+      ? 'KhetSetu Registered Dealer Hub, Mandi Yard #4, Bengaluru'
+      : (customAddress || 'Custom Address');
+
+    let apiRes = null;
+    try {
+      apiRes = await apiClient.post('/api/orders', {
+        items: [{
+          cropListingId: targetCropId,
+          cropName: product.name,
+          variety: seller.variety,
+          quantity: orderQuantity,
+          unit: seller.unit || 'quintal',
+          sellerId: seller.sellerId || seller.userId,
+          sellerName: seller.sellerName,
+          sellerRole: seller.sellerRole || 'farmer',
+          originHub: seller.originHub,
+          pricePerUnit: seller.pricePerUnit,
+        }],
+        cropListingId: targetCropId,
         quantity: orderQuantity,
+        unit: seller.unit || 'quintal',
+        sellerId: seller.sellerId || seller.userId,
+        sellerName: seller.sellerName,
+        sellerRole: seller.sellerRole || 'farmer',
+        originHub: seller.originHub,
         pricePerUnit: seller.pricePerUnit,
-        unit: seller.unit || 'quintal'
-      },
-      pricing: {
-        cropSubtotal,
-        hubHandlingFee,
-        logisticsFee,
-        totalPayable
-      },
-      status: 'pending_farmer_confirmation',
-      deliveryAddress: deliveryAddressType === 'profile' ? 'KhetSetu Registered Dealer Hub, Mandi Yard #4, Bengaluru' : (customAddress || 'Custom Address')
-    };
+        deliveryAddress: { addressLine: resolvedAddr },
+        paymentMethod: 'escrow',
+      });
+    } catch (err) {
+      console.warn('Backend order placement notice:', err.message);
+    }
 
-    setTimeout(() => {
-      try {
-        const existingRaw = localStorage.getItem('khetsetu_dealer_orders');
-        const existing = existingRaw ? JSON.parse(existingRaw) : [];
-        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify([newOrder, ...existing]));
-      } catch (err) {
-        console.warn('Order storage error:', err);
-      }
-
+    if (!apiRes || !apiRes.success || !apiRes.order) {
       setIsSubmittingOrder(false);
-      setOrderSuccess(true);
-    }, 600);
+      setOrderError(apiRes?.message || 'Order placement failed. Please verify your details and try again.');
+      return;
+    }
+
+    setIsSubmittingOrder(false);
+    setOrderSuccess(true);
   };
 
   return (

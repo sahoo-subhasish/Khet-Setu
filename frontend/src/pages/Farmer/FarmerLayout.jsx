@@ -13,7 +13,8 @@ import {
   ChevronRight, 
   ChevronLeft,
   HelpCircle, 
-  Sparkles 
+  Sparkles,
+  AlertCircle
 } from 'lucide-react';
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';

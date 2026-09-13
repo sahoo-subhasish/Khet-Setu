@@ -433,10 +433,10 @@ const getAllCropListings = async (req, res, next) => {
 
     // Distance & Perishability radius filtering and spatial distance calculation
     crops = crops.filter((crop) => {
-      const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
-      const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
       const sellerUserId = String(crop.sellerId?._id || crop.sellerId);
       const sellerProfile = profileMap[sellerUserId];
+      const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
+      const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
       const activeHub = (sellerProfile && sellerProfile.assignedHub) ? sellerProfile.assignedHub : crop.assignedHub;
       const activeHubDoc = activeHub && typeof activeHub === 'object' ? (activeHub._doc || activeHub) : null;
 

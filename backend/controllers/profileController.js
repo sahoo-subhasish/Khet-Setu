@@ -451,6 +451,10 @@ const createHubProfile = async (req, res, next) => {
       facilitiesAvailable,
       servedPincodes,
       status,
+      operatingHours,
+      loadingDocksCount,
+      managerEmail,
+      totalCratesCapacity,
     } = req.body;
 
     if (!hubName || !hubName.trim()) {
@@ -481,6 +485,10 @@ const createHubProfile = async (req, res, next) => {
       facilitiesAvailable: facilitiesAvailable || [],
       servedPincodes: servedPincodes || [],
       status: status || 'active',
+      operatingHours: operatingHours || '06:00 AM - 09:00 PM',
+      loadingDocksCount: Number(loadingDocksCount) >= 0 ? Number(loadingDocksCount) : 4,
+      managerEmail: managerEmail || req.user.email || '',
+      totalCratesCapacity: Number(totalCratesCapacity) >= 0 ? Number(totalCratesCapacity) : 2500,
     };
 
     const hub = await Hub.findOneAndUpdate(

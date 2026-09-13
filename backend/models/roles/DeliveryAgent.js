@@ -52,14 +52,13 @@ const deliveryAgentSchema = new mongoose.Schema(
     currentStatus: {
       type: String,
       enum: ['available', 'on_trip', 'offline'],
-      default: 'offline',
+      default: 'available',
     },
     // Real-time location of the delivery agent
     currentLocation: {
       type: {
         type: String,
         enum: ['Point'],
-        default: 'Point',
       },
       coordinates: {
         type: [Number], // [longitude, latitude]
@@ -90,6 +89,27 @@ const deliveryAgentSchema = new mongoose.Schema(
     timestamps: true,
   }
 );
+
+// Sanitizer hook: If coordinates are not a valid 2-element numeric array [long, lat], remove currentLocation to prevent 2dsphere index errors
+deliveryAgentSchema.pre('validate', function (next) {
+  if (this.currentLocation) {
+    const coords = this.currentLocation.coordinates;
+    if (Array.isArray(coords) && coords.length === 2) {
+      const lng = Number(coords[0]);
+      const lat = Number(coords[1]);
+
+      if (!isNaN(lng) && !isNaN(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90) {
+        this.currentLocation.coordinates = [lng, lat];
+        this.currentLocation.type = 'Point';
+      } else {
+        this.currentLocation = undefined;
+      }
+    } else {
+      this.currentLocation = undefined;
+    }
+  }
+  next();
+});
 
 // 2dsphere index for real-time driver tracking and proximity searches
 deliveryAgentSchema.index({ currentLocation: '2dsphere' });

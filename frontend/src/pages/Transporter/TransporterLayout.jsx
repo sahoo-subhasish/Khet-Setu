@@ -22,15 +22,16 @@ import {
 import LanguageSelect from '../../components/LanguageSelect';
 import HelpModal from '../../components/HelpModal';
 import { transporterTranslations } from '../../utils/transporterTranslations';
-import { mockDriverProfile } from '../../utils/transporterMockData';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function TransporterLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [driverStatus, setDriverStatus] = useState(mockDriverProfile.currentStatus); // 'available' | 'on_trip' | 'offline'
+  const [driverStatus, setDriverStatus] = useState('available'); // 'available' | 'on_trip' | 'offline'
   const [lang, setLang] = useState('en');
   const [showSosAlert, setShowSosAlert] = useState(false);
+  const [driverProfile, setDriverProfile] = useState(null);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -45,10 +46,22 @@ export default function TransporterLayout() {
     console.warn(e);
   }
 
+  useEffect(() => {
+    apiFetch('/api/transporter/profile')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.profile) {
+          setDriverProfile(data.profile);
+          if (data.profile.currentStatus) setDriverStatus(data.profile.currentStatus);
+        }
+      })
+      .catch((err) => console.warn('Layout profile fetch warning:', err.message));
+  }, []);
+
   // Active translation dictionary
   const t = transporterTranslations[lang] || transporterTranslations.en;
-  const userName = profileData?.profileData?.fullName || mockDriverProfile.fullName;
-  const vehicleNumber = profileData?.profileData?.vehicleDetails?.vehicleNumber || mockDriverProfile.vehicleDetails.vehicleNumber;
+  const userName = driverProfile?.fullName || profileData?.name || profileData?.profileData?.fullName || 'Certified Transporter';
+  const vehicleNumber = driverProfile?.vehicleDetails?.vehicleNumber || profileData?.profileData?.vehicleDetails?.vehicleNumber || 'Unregistered Vehicle';
 
   // Navigation Items
   const navItems = [

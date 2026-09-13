@@ -47,13 +47,17 @@ export default function OrderStatus() {
 
   const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
 
-  // Orders State (Initialized with cached seller orders or empty array, then synced with backend API)
   const [orders, setOrders] = useState(() => {
     try {
       const saved = localStorage.getItem('khetsetu_seller_orders_cache');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(ord => {
+            const itemsList = Array.isArray(ord.items) ? ord.items : (ord.item ? [ord.item] : []);
+            return itemsList.some(it => isMyItem(it, itemsList));
+          });
+        }
       }
     } catch (e) {}
     return [];
@@ -71,7 +75,7 @@ export default function OrderStatus() {
   const [challanModalOrder, setChallanModalOrder] = useState(null);
   const [farmerDispatchModalOrder, setFarmerDispatchModalOrder] = useState(null);
 
-  const currentUserId = profileData?._id || profileData?.user?._id || profileData?.id;
+  const currentUserId = profileData?._id || profileData?.user?._id || profileData?.id || profileData?.userId || profileData?.user?.userId;
   const rawCurrentName = (typeof profileData?.companyName === 'string' && profileData.companyName) ||
     (typeof profileData?.fullName === 'string' && profileData.fullName) ||
     (typeof profileData?.name === 'string' && profileData.name) ||
@@ -88,26 +92,19 @@ export default function OrderStatus() {
     // 1. Strict Seller ID Matching
     if (currentUserId) {
       const curIdStr = currentUserId.toString();
-      if (itemSellerId && itemSellerId === curIdStr) return true;
-      if (cropSellerId && cropSellerId === curIdStr) return true;
-      if (itemSellerId && itemSellerId !== curIdStr) return false;
-      if (cropSellerId && cropSellerId !== curIdStr) return false;
+      if (itemSellerId) return itemSellerId === curIdStr;
+      if (cropSellerId) return cropSellerId === curIdStr;
     }
 
-    // 2. Strict Seller Name Matching (excluding generic defaults)
-    const isGenericName = !itemSellerName || ['verified seller', 'farmer owner', 'venkatesh agro farms & collective', 'farmer producer', 'farmer collective'].includes(itemSellerName);
-    if (currentUserName && !isGenericName) {
-      if (itemSellerName.includes(currentUserName) || currentUserName.includes(itemSellerName)) {
+    // 2. Strict Seller Name Matching
+    if (currentUserName && itemSellerName) {
+      const isGenericName = ['verified seller', 'farmer owner', 'venkatesh agro farms & collective', 'farmer producer', 'farmer collective'].includes(itemSellerName);
+      if (!isGenericName && (itemSellerName.includes(currentUserName) || currentUserName.includes(itemSellerName))) {
         return true;
       }
-      return false;
     }
 
-    // 3. Fallback: Return true ONLY if unassigned AND order is single item
-    if (Array.isArray(orderItems) && orderItems.length > 1) {
-      return false;
-    }
-    return !itemSellerId && !cropSellerId;
+    return false;
   };
 
   // Sync real-time seller orders from backend API while preserving local status updates
@@ -134,6 +131,9 @@ export default function OrderStatus() {
           const ITEM_STATUS_WEIGHTS = {
             placed: 0,
             accepted_by_seller: 1,
+            ready_for_dispatch: 1.5,
+            awaiting_driver_assignment: 1.5,
+            driver_en_route_to_farm: 1.8,
             dispatched_by_farmer: 2,
             collecting_at_farm: 2,
             received_at_origin_hub: 3,
@@ -154,29 +154,7 @@ export default function OrderStatus() {
               : (item.item ? [item.item] : []);
 
             const mergedItems = rawItems.map((it) => {
-              let resolvedItemStatus = it.itemStatus || 'placed';
-
-              if (cached && Array.isArray(cached.items)) {
-                const cachedItem = cached.items.find(ci => {
-                  const ciId = ci._id?.toString() || ci.id?.toString();
-                  const itId = it._id?.toString() || it.id?.toString();
-                  if (ciId && itId) return ciId === itId;
-
-                  const ciListing = ci.cropListingId?._id?.toString() || ci.cropListingId?.toString();
-                  const itListing = it.cropListingId?._id?.toString() || it.cropListingId?.toString();
-                  if (ciListing && itListing) return ciListing === itListing;
-
-                  return ci.cropName === it.cropName && (ci.sellerName || '').toLowerCase() === (it.sellerName || '').toLowerCase();
-                });
-                if (cachedItem && cachedItem.itemStatus) {
-                  const cachedWeight = ITEM_STATUS_WEIGHTS[cachedItem.itemStatus] ?? 0;
-                  const apiWeight = ITEM_STATUS_WEIGHTS[it.itemStatus] ?? 0;
-                  if (cachedWeight > apiWeight) {
-                    resolvedItemStatus = cachedItem.itemStatus;
-                  }
-                }
-              }
-
+              const resolvedItemStatus = it.itemStatus || 'placed';
               return { ...it, itemStatus: resolvedItemStatus };
             });
 
@@ -189,10 +167,15 @@ export default function OrderStatus() {
             };
           });
 
-          // Set API orders directly to reflect real database state and remove deleted orders
-          setOrders(apiOrders);
+          const myFilteredOrders = apiOrders.filter((ord) => {
+            const rawItems = Array.isArray(ord.items) && ord.items.length > 0 ? ord.items : (ord.item ? [ord.item] : []);
+            return rawItems.some((it) => isMyItem(it, rawItems));
+          });
+
+          // Set API orders directly to reflect real database state and remove deleted/unauthorized orders
+          setOrders(myFilteredOrders);
           try {
-            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(apiOrders));
+            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(myFilteredOrders));
           } catch (e) {}
         }
       }
@@ -352,7 +335,7 @@ export default function OrderStatus() {
     setDeclineModalOrder(null);
   };
 
-  // Handle Farmer Consignment Dispatch to Hub
+  // Handle Farmer Consignment Ready for Dispatch (Broadcast to Transporters)
   const handleFarmerDispatchOrder = async (targetOrder, targetItem = null) => {
     if (!targetOrder) return;
     setIsProcessing(true);
@@ -383,7 +366,7 @@ export default function OrderStatus() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          status: 'dispatched_by_farmer',
+          status: 'awaiting_driver_assignment',
           itemId: targetItemId,
           itemIds: targetItemIds
         })
@@ -392,7 +375,7 @@ export default function OrderStatus() {
       const resData = await res.json().catch(() => ({}));
 
       if (!res.ok || resData.success === false) {
-        const msg = resData.message || (lang === 'hi' ? '❌ प्रेषण स्थिति डेटाबेस में सहेजने में विफल। प्रेषण नहीं हुआ।' : '❌ Failed to save dispatch status in database. Dispatch aborted.');
+        const msg = resData.message || (lang === 'hi' ? '❌ प्रेषण स्थिति डेटाबेस में सहेजने में विफल। प्रक्रिया रोक दी गई।' : '❌ Failed to save ready for dispatch status in database. Action aborted.');
         showToast(msg, 'error');
         setIsProcessing(false);
         return;
@@ -400,8 +383,8 @@ export default function OrderStatus() {
 
       showToast(
         lang === 'hi'
-          ? '🚚 आपकी उपज मंडी हब हेतु प्रेषित दर्ज की गई है! हब अधिकारी को आवक प्रेषण जानकारी भेज दी गई है।'
-          : '🚚 Consignment marked as Dispatched! Regional Hub received your incoming dispatch specification.',
+          ? '📡 प्रेषण हेतु तैयार! निकटतम लॉजिस्टिक्स ट्रांसपोर्टर को पिकअप अलर्ट भेज दिया गया है।'
+          : '📡 Consignment marked Ready for Dispatch! Pickup broadcasted to nearby transporters.',
         'success'
       );
     } catch (err) {
@@ -423,18 +406,18 @@ export default function OrderStatus() {
           const updatedItems = oItems.map((i) => {
             const idStr = (i._id || i.id)?.toString();
             if (idStr && targetIdsSet.has(idStr)) {
-              return { ...i, itemStatus: 'dispatched_by_farmer' };
+              return { ...i, itemStatus: 'awaiting_driver_assignment' };
             }
             return i;
           });
 
           const activeItems = updatedItems.filter(i => i.itemStatus !== 'declined_by_seller');
-          const allDispatched = activeItems.length > 0 && activeItems.every(i => ['dispatched_by_farmer', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered'].includes(i.itemStatus));
+          const allDispatched = activeItems.length > 0 && activeItems.every(i => ['awaiting_driver_assignment', 'dispatched_by_farmer', 'origin_hub_received', 'quality_approved', 'in_transit', 'delivered'].includes(i.itemStatus));
 
           return {
             ...o,
-            status: allDispatched ? 'dispatched_by_farmer' : o.status,
-            orderStatus: allDispatched ? 'dispatched_by_farmer' : o.orderStatus,
+            status: allDispatched ? 'awaiting_driver_assignment' : o.status,
+            orderStatus: allDispatched ? 'awaiting_driver_assignment' : o.orderStatus,
             items: updatedItems
           };
         }
@@ -457,23 +440,20 @@ export default function OrderStatus() {
     const itemsList = (order.items && order.items.length > 0) ? order.items : (order.item ? [order.item] : []);
     
     const explicitMyItems = itemsList.filter(i => isMyItem(i, itemsList));
-    if (explicitMyItems.length > 0) {
-      return explicitMyItems.some(i => ['dispatched_by_farmer', 'collecting_at_farm', 'collecting_at_origin_hubs', 'origin_hub_received', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(i?.itemStatus));
-    }
+    const targetItems = explicitMyItems.length > 0 ? explicitMyItems : itemsList;
+    const activeItems = targetItems.filter(i => i && i.itemStatus !== 'declined_by_seller');
+    if (activeItems.length === 0) return false;
 
-    if (itemsList.length === 1) {
-      const activeItems = itemsList.filter(i => i && i.itemStatus !== 'declined_by_seller');
-      if (activeItems.length === 0) return false;
-      return activeItems.some(i => ['dispatched_by_farmer', 'collecting_at_farm', 'collecting_at_origin_hubs', 'origin_hub_received', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(i?.itemStatus));
-    }
-
-    return false;
+    return activeItems.every(i => ['dispatched_by_farmer', 'collecting_at_farm', 'collecting_at_origin_hubs', 'origin_hub_received', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(i?.itemStatus));
   };
 
   const ITEM_PROGRESSION_MAP = {
     declined_by_seller: -1,
     placed: 0,
     accepted_by_seller: 1,
+    ready_for_dispatch: 1.5,
+    awaiting_driver_assignment: 1.5,
+    driver_en_route_to_farm: 1.8,
     dispatched_by_farmer: 2,
     collecting_at_farm: 2,
     collecting_at_origin_hubs: 2,
@@ -494,8 +474,7 @@ export default function OrderStatus() {
   const isDispatchedOrTransit = (order) => {
     if (!order) return false;
     if (isMyItemsDispatched(order)) return true;
-    const st = getOrdStatus(order);
-    return ['dispatched_by_farmer', 'collecting_at_farm', 'collecting_at_origin_hubs', 'origin_hub_received', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery'].includes(st);
+    return false;
   };
 
   // Status helper - evaluates most progressed status strictly for logged-in farmer's items
@@ -504,7 +483,7 @@ export default function OrderStatus() {
 
     const itemsList = Array.isArray(o.items) ? o.items : (o.item ? [o.item] : []);
     const myItems = itemsList.filter(i => isMyItem(i, itemsList));
-    const targetItems = myItems.length > 0 ? myItems : (itemsList.length === 1 ? itemsList : []);
+    const targetItems = myItems.length > 0 ? myItems : itemsList;
     const activeItems = targetItems.filter(i => i && i.itemStatus !== 'declined_by_seller');
 
     if (targetItems.length > 0 && activeItems.length === 0) {
@@ -531,9 +510,6 @@ export default function OrderStatus() {
     }
 
     const st = o.orderStatus || o.status || 'placed';
-    if (['placed', 'order_confirmed', 'dispatched_by_farmer', 'origin_hub_received', 'quality_approved', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'cancelled'].includes(st)) {
-      return st;
-    }
     return st;
   };
 
@@ -825,7 +801,10 @@ export default function OrderStatus() {
         <div className="space-y-4">
           {filteredOrders.map((order) => {
             const ordStatus = getOrdStatus(order);
-            const itemsList = (order.items && order.items.length > 0) ? order.items : [order.item];
+            const rawItemsList = (order.items && order.items.length > 0) ? order.items : (order.item ? [order.item] : []);
+            const myItems = rawItemsList.filter(i => isMyItem(i, rawItemsList));
+            const itemsList = myItems.length > 0 ? myItems : (rawItemsList.length === 1 ? rawItemsList : []);
+            const farmerPayoutSubtotal = itemsList.reduce((sum, i) => sum + (i.cropSubtotal || (i.quantity * (i.listedPricePerUnit || i.pricePerUnit || 0)) || 0), 0);
 
             const isPending = isOrderPendingReview(order);
             const isOriginHubReceived = ordStatus === 'origin_hub_received';
@@ -873,7 +852,7 @@ export default function OrderStatus() {
                       </span>
                       <span className="font-black text-emerald-950 text-sm flex items-center">
                         <IndianRupee className="w-3.5 h-3.5 inline" />
-                        {(order.totalFarmersSubtotal || 0).toLocaleString('en-IN')}
+                        {farmerPayoutSubtotal.toLocaleString('en-IN')}
                       </span>
                     </div>
 
@@ -1067,11 +1046,13 @@ export default function OrderStatus() {
                                           ? 'bg-teal-100 text-teal-900 border-teal-300'
                                           : item.itemStatus === 'dispatched_by_farmer'
                                             ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                            : item.itemStatus === 'accepted_by_seller'
-                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                              : item.itemStatus === 'declined_by_seller'
-                                                ? 'bg-red-50 text-red-800 border-red-200'
-                                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : item.itemStatus === 'awaiting_driver_assignment'
+                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                              : item.itemStatus === 'accepted_by_seller'
+                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                : item.itemStatus === 'declined_by_seller'
+                                                  ? 'bg-red-50 text-red-800 border-red-200'
+                                                  : 'bg-amber-50 text-amber-800 border-amber-200'
                               }`}>
                                 {['delivered', 'delivered_to_buyer', 'completed'].includes(item.itemStatus)
                                   ? (lang === 'hi' ? '✅ डिलीवर्ड व एस्क्रो संपन्न' : '✅ Delivered & Settled')
@@ -1084,12 +1065,14 @@ export default function OrderStatus() {
                                         : ['received_at_origin_hub', 'origin_hub_received'].includes(item.itemStatus)
                                           ? (lang === 'hi' ? '🏢 हब पर प्राप्त' : '🏢 Origin Hub Received')
                                           : item.itemStatus === 'dispatched_by_farmer'
-                                            ? (lang === 'hi' ? '🚚 हब हेतु प्रेषित' : '🚚 Dispatched to Hub')
-                                            : item.itemStatus === 'accepted_by_seller'
-                                              ? (lang === 'hi' ? '✅ पुष्ट व लोडिंग' : '✅ Confirmed & Packing')
-                                              : item.itemStatus === 'declined_by_seller'
-                                                ? (lang === 'hi' ? '❌ अस्वीकृत' : '❌ Declined')
-                                                : (lang === 'hi' ? '⏳ स्वीकृति प्रतीक्षित' : '⏳ Awaiting Farmer Review')}
+                                            ? (lang === 'hi' ? '🚚 पिकअप पुष्ट — हब हेतु रवाना' : '🚚 Picked Up / Confirmed & In Transit')
+                                            : item.itemStatus === 'awaiting_driver_assignment'
+                                              ? (lang === 'hi' ? '📡 ड्राइवर खोज जारी...' : '📡 Ready for Dispatch (Awaiting Driver)')
+                                              : item.itemStatus === 'accepted_by_seller'
+                                                ? (lang === 'hi' ? '✅ पुष्ट व लोडिंग' : '✅ Confirmed & Packing')
+                                                : item.itemStatus === 'declined_by_seller'
+                                                  ? (lang === 'hi' ? '❌ अस्वीकृत' : '❌ Declined')
+                                                  : (lang === 'hi' ? '⏳ स्वीकृति प्रतीक्षित' : '⏳ Awaiting Farmer Review')}
                               </span>
                             </div>
 
@@ -1127,17 +1110,28 @@ export default function OrderStatus() {
                                     disabled={isProcessing}
                                     onClick={() => handleFarmerDispatchOrder(order, item)}
                                     className="py-1 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-[11px] flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
-                                    title="Dispatch your produce batch to regional hub"
+                                    title="Mark produce batch as ready for driver pickup broadcast"
                                   >
                                     <Truck className="w-3.5 h-3.5 text-white" />
-                                    <span>{lang === 'hi' ? 'हब हेतु प्रेषित करें' : 'Dispatch Batch to Hub'}</span>
+                                    <span>{lang === 'hi' ? 'प्रेषण हेतु तैयार' : 'Ready for Dispatch'}</span>
                                   </button>
+                                )}
+
+                                {item.itemStatus === 'awaiting_driver_assignment' && (
+                                  <span className="py-1 px-2.5 rounded-lg bg-amber-50 text-amber-800 font-extrabold text-[11px] flex items-center gap-1 border border-amber-200">
+                                    <Clock className="w-3.5 h-3.5 text-amber-600 animate-spin" />
+                                    <span>
+                                      {order.lastMileDeliveryAgent?.agentName
+                                        ? (lang === 'hi' ? `🚚 ड्राइवर: ${order.lastMileDeliveryAgent.agentName}` : `🚚 Driver: ${order.lastMileDeliveryAgent.agentName}`)
+                                        : (lang === 'hi' ? '📡 ड्राइवर खोज जारी...' : '📡 Searching Transporters...')}
+                                    </span>
+                                  </span>
                                 )}
 
                                 {['dispatched_by_farmer', 'collecting_at_farm', 'origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'in_transit_to_dest_hub', 'inter_hub_transit', 'in_transit', 'received_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(item.itemStatus) && (
                                   <span className="py-1 px-2.5 rounded-lg bg-emerald-50 text-emerald-800 font-extrabold text-[11px] flex items-center gap-1 border border-emerald-200">
                                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                    <span>{lang === 'hi' ? 'हब हेतु प्रेषित' : 'Dispatched to Hub'}</span>
+                                    <span>{item.itemStatus === 'dispatched_by_farmer' ? (lang === 'hi' ? '🚚 पिकअप पुष्ट — हब हेतु रवाना' : '🚚 Picked Up / Confirmed & In Transit') : (lang === 'hi' ? 'हब हेतु प्रेषित' : 'Dispatched to Hub')}</span>
                                   </span>
                                 )}
                               </div>
@@ -1195,7 +1189,11 @@ export default function OrderStatus() {
                         <button
                           type="button"
                           disabled={isProcessing}
-                          onClick={() => handleAcceptOrder(order.orderId || order._id)}
+                          onClick={() => {
+                            const targetMyItems = (order.items || []).filter(i => isMyItem(i, order.items));
+                            const firstMyItemId = targetMyItems[0]?._id || targetMyItems[0]?.id || null;
+                            handleAcceptOrder(order.orderId || order._id, firstMyItemId);
+                          }}
                           className="flex-1 sm:flex-none py-2.5 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] text-white font-extrabold text-xs shadow-md shadow-emerald-700/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Check className="w-4 h-4" />
@@ -1221,7 +1219,7 @@ export default function OrderStatus() {
                                   {lang === 'hi' ? '🚚 अंतिम मील डिलीवरी - गंतव्य रवाना' : '🚚 Out for Delivery — Last Mile Agent Assigned'}
                                 </span>
                                 <h5 className="text-sm font-extrabold text-white">
-                                  {order.lastMileDeliveryAgent?.agentName || order.logistics?.driverName || 'Harpreet Singh'}
+                                  {order.lastMileDeliveryAgent?.agentName || order.items?.[0]?.assignedDriver?.agentName || order.logistics?.driverName || 'KhetSetu Certified Transporter'}
                                   <span className="text-xs font-semibold text-purple-300 ml-2">
                                     (Assigned Delivery Agent)
                                   </span>
@@ -1230,11 +1228,11 @@ export default function OrderStatus() {
                             </div>
 
                             <a
-                              href={`tel:${order.lastMileDeliveryAgent?.agentPhone || order.logistics?.driverPhone || '+919812077112'}`}
+                              href={`tel:${order.lastMileDeliveryAgent?.agentPhone || order.items?.[0]?.assignedDriver?.agentPhone || order.logistics?.driverPhone || '+91 98120 77112'}`}
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-400 hover:bg-purple-300 text-slate-950 font-extrabold text-xs transition-all shadow-xs cursor-pointer shrink-0"
                             >
                               <Phone className="w-3.5 h-3.5" />
-                              <span>{order.lastMileDeliveryAgent?.agentPhone || order.logistics?.driverPhone || '+91 98120 77112'}</span>
+                              <span>{order.lastMileDeliveryAgent?.agentPhone || order.items?.[0]?.assignedDriver?.agentPhone || order.logistics?.driverPhone || '+91 98120 77112'}</span>
                             </a>
                           </div>
 
@@ -1244,7 +1242,7 @@ export default function OrderStatus() {
                                 {lang === 'hi' ? 'डिलीवरी वाहन एवं एजेंट' : 'Delivery Vehicle & Agent Info'}
                               </div>
                               <div className="font-bold text-white">
-                                Vehicle #: {order.lastMileDeliveryAgent?.vehicleNumber || order.logistics?.vehicleNumber || 'HR-05-AG-4912'}
+                                Vehicle #: {order.lastMileDeliveryAgent?.vehicleNumber || order.items?.[0]?.assignedDriver?.vehicleNumber || order.logistics?.vehicleNumber || 'OD-02-KS-9042'}
                               </div>
                               <div className="text-[11px] text-purple-200">
                                 {lang === 'hi' ? 'स्थिति: ग्राहक डिलीवरी हेतु रास्ते में' : 'Status: En route to buyer delivery location'}
@@ -1270,81 +1268,115 @@ export default function OrderStatus() {
                       )}
 
                       {/* ASSIGNED DELIVERY AGENT & PICKUP OTP CARD */}
-                      <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-900 via-slate-900 to-emerald-950 text-white shadow-md space-y-3 border border-emerald-800/80">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-800/60 pb-3">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
-                              <Truck className="w-5 h-5" />
-                            </div>
-                            <div>
-                              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 block">
-                                {lang === 'hi' ? 'आवंटित लॉजिस्टिक्स एजेंट विवरण' : 'Assigned Logistics & Transporter'}
-                              </span>
-                              <h5 className="text-sm font-extrabold text-white">
-                                {order.lastMileDeliveryAgent?.agentName || order.logistics?.driverName || 'Harpreet Singh'}
-                                <span className="text-xs font-semibold text-emerald-300 ml-2">
-                                  ({order.logistics?.transporterName || 'KhetSetu Express Logistics'})
+                      {(() => {
+                        const rawDriverName = order.lastMileDeliveryAgent?.agentName || order.items?.[0]?.assignedDriver?.agentName;
+                        const rawDriverPhone = order.lastMileDeliveryAgent?.agentPhone || order.items?.[0]?.assignedDriver?.agentPhone;
+                        const rawVehicleNumber = order.lastMileDeliveryAgent?.vehicleNumber || order.items?.[0]?.assignedDriver?.vehicleNumber;
+
+                        const hasRealDriver = Boolean(rawDriverName && !['System Assigned Transporter', 'Awaiting Driver Assignment', 'System Direct Driver Assignment Active'].includes(rawDriverName));
+
+                        const resolvedDriverName = hasRealDriver ? rawDriverName : (lang === 'hi' ? 'कोई ट्रांसपोर्टर आवंटित नहीं (खोज जारी)' : 'No Transporter Assigned Yet');
+                        const resolvedDriverPhone = hasRealDriver ? rawDriverPhone : null;
+                        const resolvedVehicleNumber = hasRealDriver ? rawVehicleNumber : (lang === 'hi' ? 'अभी तक आवंटित नहीं' : 'Not Assigned Yet');
+                        const estPickupText = hasRealDriver
+                          ? (lang === 'hi' ? 'आज, निर्धारित समय (ड्राइवर रवाना)' : 'Today, Scheduled (Driver En-Route)')
+                          : (lang === 'hi' ? 'ड्राइवर आवंटन लंबित (खोज जारी)' : 'Pending Transporter Assignment');
+
+                        return (
+                          <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-900 via-slate-900 to-emerald-950 text-white shadow-md space-y-3 border border-emerald-800/80">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-800/60 pb-3">
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                                  <Truck className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 block">
+                                    {hasRealDriver
+                                      ? (lang === 'hi' ? 'आवंटित लॉजिस्टिक्स एजेंट विवरण' : 'Assigned Logistics Transporter Driver')
+                                      : (lang === 'hi' ? 'ट्रांसपोर्टर स्थिति' : 'Transporter Assignment Status')}
+                                  </span>
+                                  <h5 className="text-sm font-extrabold text-white">
+                                    {resolvedDriverName}
+                                    <span className="text-xs font-semibold text-emerald-300 ml-2">
+                                      ({hasRealDriver ? (lang === 'hi' ? 'ड्राइवर आवंटित' : 'Assigned') : (lang === 'hi' ? 'खोज जारी' : 'Searching Active Drivers...')})
+                                    </span>
+                                  </h5>
+                                </div>
+                              </div>
+
+                              {/* Clickable Driver Phone Action */}
+                              {resolvedDriverPhone ? (
+                                <a
+                                  href={`tel:${resolvedDriverPhone}`}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-all shadow-xs cursor-pointer shrink-0"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>{resolvedDriverPhone}</span>
+                                </a>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-bold text-xs border border-emerald-400/30 shrink-0">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                                  <span>{lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी' : 'Searching Active Drivers'}</span>
                                 </span>
-                              </h5>
+                              )}
+                            </div>
+
+                            {/* Shared Freight Route Banner */}
+                            <div className="bg-emerald-500/15 text-emerald-300 text-[11px] font-bold px-3 py-2 rounded-xl border border-emerald-400/25 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5">
+                                <Truck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                <span>
+                                  {hasRealDriver
+                                    ? (lang === 'hi'
+                                        ? `साझा मालभाड़ा पिकअप — ड्राइवर ${resolvedDriverName} द्वारा वाहन (${resolvedVehicleNumber}) से पिकअप किया जा रहा है`
+                                        : `Assigned Pickup Agent ${resolvedDriverName} — Vehicle ${resolvedVehicleNumber} (En-Route to Farm)`)
+                                    : (lang === 'hi'
+                                        ? 'सक्रिय ट्रांसपोर्टरों की खोज जारी है। ड्राइवर आवंटित होते ही जानकारी यहाँ दिखाई देगी।'
+                                        : 'Searching for active transporters. Driver details will populate automatically upon assignment.')}
+                                </span>
+                              </div>
+                              <span className="font-mono text-amber-300 font-black text-[10px] bg-emerald-950 px-2.5 py-0.5 rounded-md border border-emerald-700">
+                                Farm Pickup OTP: {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || '4182'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                              {/* Vehicle Details */}
+                              <div className="bg-emerald-950/60 p-3.5 rounded-xl border border-emerald-800/50 space-y-1">
+                                <div className="text-[10px] font-bold text-emerald-400 uppercase">
+                                  {lang === 'hi' ? 'वाहन एवं लोडिंग शेड्यूल' : 'Vehicle & Logistics Schedule'}
+                                </div>
+                                <div className="font-bold text-white flex items-center gap-2">
+                                  <span>Vehicle #: {resolvedVehicleNumber}</span>
+                                </div>
+                                <div className="text-[11px] text-emerald-200">
+                                  Est. Pickup: {estPickupText}
+                                </div>
+                                <div className="text-[10px] text-emerald-300/90 font-medium truncate pt-1 border-t border-emerald-800/40">
+                                  📍 {lang === 'hi' ? 'फार्म पिकअप पता: ' : 'Farm Pickup Location: '}
+                                  <span className="text-white font-semibold">{order.farmerAddress || order.items?.[0]?.farmerAddress || 'Farmer Farm Site, Rural Agricultural Zone'}</span>
+                                </div>
+                              </div>
+
+                              {/* Farmer Farm Pickup Handover OTP PIN Pass (Only OTP for Farmer) */}
+                              <div className="bg-amber-500/15 p-3.5 rounded-xl border border-amber-500/30 space-y-1">
+                                <div className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
+                                  <Key className="w-3.5 h-3.5 text-amber-400" />
+                                  <span>{lang === 'hi' ? 'किसान फार्म पिकअप ओटीपी' : 'Farm Pickup Handover OTP'}</span>
+                                </div>
+                                <div className="font-mono text-xl font-black text-amber-300 tracking-widest">
+                                  {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || '4182'}
+                                </div>
+                                <div className="text-[10px] text-amber-200/90 font-medium">
+                                  {lang === 'hi'
+                                    ? 'ड्राइवर को केवल फसल लोडिंग के समय दें'
+                                    : 'Share only with truck driver upon farm produce loading'}
+                                </div>
+                              </div>
                             </div>
                           </div>
-
-                          {/* Clickable Driver Phone Action */}
-                          <a
-                            href={`tel:${order.lastMileDeliveryAgent?.agentPhone || order.logistics?.driverPhone || '+919812077112'}`}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-all shadow-xs cursor-pointer shrink-0"
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                            <span>{order.lastMileDeliveryAgent?.agentPhone || order.logistics?.driverPhone || '+91 98120 77112'}</span>
-                          </a>
-                        </div>
-
-                        {/* Shared Freight Route Banner */}
-                        <div className="bg-emerald-500/15 text-emerald-300 text-[11px] font-bold px-3 py-2 rounded-xl border border-emerald-400/25 flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5">
-                            <Truck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span>
-                              {lang === 'hi'
-                                ? `साझा मालभाड़ा पिकअप — ड्राइवर ${order.lastMileDeliveryAgent?.agentName || order.logistics?.driverName || 'Harpreet Singh'} द्वारा एक ही वाहन (${order.lastMileDeliveryAgent?.vehicleNumber || order.logistics?.vehicleNumber || 'HR-05-AG-4912'}) से कई ऑर्डर दिए जा रहे हैं`
-                                : `Shared Express Freight Route — Vehicle ${order.lastMileDeliveryAgent?.vehicleNumber || order.logistics?.vehicleNumber || 'HR-05-AG-4912'} servicing multiple orders in consignment`}
-                            </span>
-                          </div>
-                          <span className="font-mono text-amber-300 font-black text-[10px] bg-emerald-950 px-2.5 py-0.5 rounded-md border border-emerald-700">
-                            Farm Pickup OTP: {order.logistics?.pickupOtp || order.pickupOtp || '4182'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                          {/* Vehicle Details */}
-                          <div className="bg-emerald-950/60 p-3.5 rounded-xl border border-emerald-800/50 space-y-1">
-                            <div className="text-[10px] font-bold text-emerald-400 uppercase">
-                              {lang === 'hi' ? 'वाहन एवं लोडिंग शेड्यूल' : 'Vehicle & Logistics Schedule'}
-                            </div>
-                            <div className="font-bold text-white flex items-center gap-2">
-                              <span>Vehicle #: {order.lastMileDeliveryAgent?.vehicleNumber || order.logistics?.vehicleNumber || 'HR-05-AG-4912'}</span>
-                            </div>
-                            <div className="text-[11px] text-emerald-200">
-                              Est. Pickup: {order.logistics?.estimatedPickup || 'Today, 04:30 PM'}
-                            </div>
-                          </div>
-
-                          {/* Farmer Farm Pickup Handover OTP PIN Pass (Only OTP for Farmer) */}
-                          <div className="bg-amber-500/15 p-3.5 rounded-xl border border-amber-500/30 space-y-1">
-                            <div className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
-                              <Key className="w-3.5 h-3.5 text-amber-400" />
-                              <span>{lang === 'hi' ? 'किसान फार्म पिकअप ओटीपी' : 'Farm Pickup Handover OTP'}</span>
-                            </div>
-                            <div className="font-mono text-xl font-black text-amber-300 tracking-widest">
-                              {order.logistics?.pickupOtp || order.pickupOtp || '4182'}
-                            </div>
-                            <div className="text-[10px] text-amber-200/90 font-medium">
-                              {lang === 'hi'
-                                ? 'ड्राइवर को केवल फसल लोडिंग के समय दें'
-                                : 'Share only with truck driver upon farm produce loading'}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                        );
+                      })()}
 
                       {/* Interactive Utility Bar */}
                       <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1354,27 +1386,10 @@ export default function OrderStatus() {
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-                          {!isMyItemsDispatched(order) ? (
-                            <button
-                              type="button"
-                              onClick={() => setFarmerDispatchModalOrder(order)}
-                              className="py-2 px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
-                              title="Dispatch Consignment to Regional Mandi Hub"
-                            >
-                              <Truck className="w-3.5 h-3.5 text-white" />
-                              <span>{lang === 'hi' ? 'हब हेतु प्रेषित करें' : 'Dispatch to Hub'}</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={true}
-                              className="py-1.5 px-3 rounded-xl bg-emerald-100 text-emerald-900 font-extrabold text-xs flex items-center gap-1.5 border border-emerald-300 opacity-80 cursor-not-allowed select-none shadow-none pointer-events-none"
-                              title="Consignment already dispatched to hub"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                              <span>{lang === 'hi' ? 'हब हेतु प्रेषित' : 'Dispatched to Hub'}</span>
-                            </button>
-                          )}
+                          <span className="py-1.5 px-3 rounded-xl bg-emerald-100 text-emerald-900 font-extrabold text-xs flex items-center gap-1.5 border border-emerald-300 shadow-2xs">
+                            <Truck className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>{lang === 'hi' ? 'ड्राइवर फार्म हेतु रवाना' : 'Transporter Assigned & En-Route'}</span>
+                          </span>
 
                           <button
                             onClick={() => setChallanModalOrder(order)}
@@ -1778,17 +1793,23 @@ export default function OrderStatus() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="border border-slate-200 p-3 rounded-xl space-y-1">
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">Assigned Transport Driver</span>
-                  <div className="font-extrabold text-slate-800">{farmerDispatchModalOrder.logistics?.driverName || 'Harpreet Singh'}</div>
-                  <a href={`tel:${farmerDispatchModalOrder.logistics?.driverPhone || '+919812077112'}`} className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
+                  <div className="font-extrabold text-slate-800">
+                    {farmerDispatchModalOrder.lastMileDeliveryAgent?.agentName || farmerDispatchModalOrder.items?.[0]?.assignedDriver?.agentName || farmerDispatchModalOrder.logistics?.driverName || 'KhetSetu Certified Transporter'}
+                  </div>
+                  <a href={`tel:${farmerDispatchModalOrder.lastMileDeliveryAgent?.agentPhone || farmerDispatchModalOrder.items?.[0]?.assignedDriver?.agentPhone || farmerDispatchModalOrder.logistics?.driverPhone || '+91 98120 77112'}`} className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
                     <Phone className="w-3 h-3" />
-                    <span>{farmerDispatchModalOrder.logistics?.driverPhone || '+91 98120 77112'}</span>
+                    <span>{farmerDispatchModalOrder.lastMileDeliveryAgent?.agentPhone || farmerDispatchModalOrder.items?.[0]?.assignedDriver?.agentPhone || farmerDispatchModalOrder.logistics?.driverPhone || '+91 98120 77112'}</span>
                   </a>
                 </div>
 
                 <div className="border border-slate-200 p-3 rounded-xl space-y-1">
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">Vehicle / Fleet Truck #</span>
-                  <div className="font-extrabold text-slate-800">{farmerDispatchModalOrder.logistics?.vehicleNumber || 'HR-05-AG-4912'}</div>
-                  <div className="text-[11px] text-slate-500">{farmerDispatchModalOrder.logistics?.estimatedPickup || 'Today, 04:30 PM'}</div>
+                  <div className="font-extrabold text-slate-800">
+                    {farmerDispatchModalOrder.lastMileDeliveryAgent?.vehicleNumber || farmerDispatchModalOrder.items?.[0]?.assignedDriver?.vehicleNumber || farmerDispatchModalOrder.logistics?.vehicleNumber || 'OD-02-KS-9042'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {lang === 'hi' ? 'ड्राइवर फार्म के लिए रवाना है' : 'Driver En-Route to Farm'}
+                  </div>
                 </div>
               </div>
 
@@ -1800,7 +1821,7 @@ export default function OrderStatus() {
                     <span>Farm Loading Handover Security OTP</span>
                   </span>
                   <span className="font-mono text-base font-black bg-amber-200/80 px-2.5 py-0.5 rounded text-amber-950">
-                    {farmerDispatchModalOrder.logistics?.pickupOtp || farmerDispatchModalOrder.pickupOtp || '4182'}
+                    {farmerDispatchModalOrder.farmPickupOtp || farmerDispatchModalOrder.pickupOtp || farmerDispatchModalOrder.logistics?.pickupOtp || farmerDispatchModalOrder.items?.[0]?.pickupOtp || '4182'}
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-900/90 leading-normal">
@@ -1841,8 +1862,8 @@ export default function OrderStatus() {
                 <Truck className="w-4 h-4" />
                 <span>
                   {isMyItemsDispatched(farmerDispatchModalOrder)
-                    ? (lang === 'hi' ? 'पहले ही प्रेषित' : 'Already Dispatched')
-                    : (lang === 'hi' ? 'हब हेतु प्रेषित करें' : 'Confirm & Mark Dispatched')}
+                    ? (lang === 'hi' ? 'ड्राइवर फार्म हेतु रवाना है' : '🚚 Transporter Assigned & En-Route to Farm')
+                    : (lang === 'hi' ? 'फसल लोडिंग हेतु तैयार चिन्हित करें' : 'Confirm & View Loading Pass')}
                 </span>
               </button>
             </div>

@@ -204,7 +204,7 @@ export default function HubManagerForm({
             </div>
 
             {/* Status */}
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                 {lang === 'hi' ? 'हब संचालन स्थिति (Status)' : 'Hub Operational Status'}
               </label>
@@ -217,6 +217,49 @@ export default function HubManagerForm({
                 <option value="maintenance">🟡 {lang === 'hi' ? 'रखरखाव (Under Maintenance)' : 'Under Maintenance'}</option>
                 <option value="inactive">⚪ {lang === 'hi' ? 'निष्क्रिय (Inactive)' : 'Inactive'}</option>
               </select>
+            </div>
+
+            {/* Operating Hours (Optional) */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                {lang === 'hi' ? 'संचालन समय (Operating Hours)' : 'Operating Hours'} <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={formData.operatingHours || ''}
+                onChange={(e) => handleFieldChange('operatingHours', e.target.value)}
+                placeholder="e.g. 06:00 AM - 09:00 PM"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:border-[#2e7d32] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-all placeholder-slate-400"
+              />
+            </div>
+
+            {/* Loading Bays Count (Optional) */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                {lang === 'hi' ? 'लोडिंग बे की संख्या (Loading Docks)' : 'Loading Docks / Bays'} <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={formData.loadingDocksCount || ''}
+                onChange={(e) => handleFieldChange('loadingDocksCount', e.target.value)}
+                placeholder="4"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:border-[#2e7d32] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-all font-mono"
+              />
+            </div>
+
+            {/* Manager Official Email (Optional) */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                {lang === 'hi' ? 'प्रबंधक ईमेल (Official Email)' : 'Hub Official Email'} <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <input
+                type="email"
+                value={formData.managerEmail || ''}
+                onChange={(e) => handleFieldChange('managerEmail', e.target.value)}
+                placeholder="hub.karnal@khetsetu.in"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-900 focus:bg-white focus:border-[#2e7d32] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-all placeholder-slate-400"
+              />
             </div>
           </div>
         </div>
