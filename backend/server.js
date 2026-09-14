@@ -39,6 +39,9 @@ app.use('/api/cart', require('./routes/cartRoutes'));
 app.use('/api/upload', require('./routes/uploadRoutes'));
 app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/forecast', require('./routes/forecastRoutes').router);
+app.use('/api/quality-check', require('./routes/qualityCheckRoutes'));
+app.use('/api/inventory', require('./routes/inventoryRoutes'));
+app.use('/api/transporter', require('./routes/transporterRoutes'));
 
 // Catch-all for non-API GET requests on backend port (helps direct users to React port 5173)
 app.get('*', (req, res, next) => {
@@ -59,11 +62,22 @@ app.get('*', (req, res, next) => {
 // Centralized Error Handling
 app.use(errorHandler);
 
+const http = require('http');
+const server = http.createServer(app);
+
+// Initialize Socket.io Server for Real-Time Transporter & Order Alerts
+const { initSocketServer } = require('./utils/socketServer');
+initSocketServer(server);
+
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
+server.listen(PORT, () => {
   console.log(`🚀 KhetSetu Backend Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+  console.log(`⚡ Socket.io Real-Time Notifications: Active`);
   console.log(`🍪 HTTP-Only Cookie Auth: Active`);
   console.log(`📄 Document Upload API:   http://localhost:${PORT}/api/upload/document`);
   console.log(`🏥 Health Check API:     http://localhost:${PORT}/api/health`);
 });
+
+// Trigger nodemon live reload for updated transporter & order controllers
+

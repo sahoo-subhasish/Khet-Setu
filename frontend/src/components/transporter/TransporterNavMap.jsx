@@ -113,14 +113,37 @@ export default function TransporterNavMap({
   lang = 'en',
   onMilestoneUpdate,
 }) {
-  const waypoints = activeTrip?.waypoints || [];
-  const originCoords = activeTrip?.origin?.address?.location?.coordinates || [73.9854, 20.1741];
-  const destCoords = activeTrip?.destination?.address?.location?.coordinates || [73.8390, 20.0610];
+  const rawWaypoints = activeTrip?.waypoints || [];
+  const rawOriginCoords = activeTrip?.origin?.address?.location?.coordinates || activeTrip?.origin?.address?.location || [73.9854, 20.1741];
+  const rawDestCoords = activeTrip?.destination?.address?.location?.coordinates || activeTrip?.destination?.address?.location || [73.8390, 20.0610];
 
-  const originLat = originCoords[1];
-  const originLng = originCoords[0];
-  const destLat = destCoords[1];
-  const destLng = destCoords[0];
+  const extractLat = (loc, fallback) => {
+    if (!loc) return fallback;
+    if (Array.isArray(loc)) return Number(loc[1]) || fallback;
+    if (Array.isArray(loc.coordinates)) return Number(loc.coordinates[1]) || fallback;
+    if (loc.lat) return Number(loc.lat) || fallback;
+    return fallback;
+  };
+
+  const extractLng = (loc, fallback) => {
+    if (!loc) return fallback;
+    if (Array.isArray(loc)) return Number(loc[0]) || fallback;
+    if (Array.isArray(loc.coordinates)) return Number(loc.coordinates[0]) || fallback;
+    if (loc.lng) return Number(loc.lng) || fallback;
+    return fallback;
+  };
+
+  const originLat = extractLat(rawOriginCoords, 20.1741);
+  const originLng = extractLng(rawOriginCoords, 73.9854);
+
+  let destLat = extractLat(rawDestCoords, 20.0610);
+  let destLng = extractLng(rawDestCoords, 73.8390);
+
+  // Safeguard: If origin and destination are identical or too close, offset destination slightly for distinct map pin placement
+  if (Math.abs(originLat - destLat) < 0.0002 && Math.abs(originLng - destLng) < 0.0002) {
+    destLat = originLat - 0.015;
+    destLng = originLng - 0.015;
+  }
 
   // Simulation & Map state
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
@@ -130,12 +153,53 @@ export default function TransporterNavMap({
   const [liveSpeed, setLiveSpeed] = useState(44); // km/h
   const [soundEnabled, setSoundEnabled] = useState(true);
 
+  const isDeliveryJobMode = activeTrip?.jobMode === 'delivery' || activeTrip?.legType === 'last_mile';
+
+  // Generate realistic 5-point waypoints if backend route waypoints are empty
+  const waypoints = (rawWaypoints && rawWaypoints.length >= 2) ? rawWaypoints : [
+    { 
+      lat: originLat, 
+      lng: originLng, 
+      maneuver: 'Depart Pickup', 
+      instruction: isDeliveryJobMode ? 'Depart Mandi Hub Gate for Buyer Delivery' : 'Start pickup at Farm Site', 
+      street: activeTrip?.origin?.title || activeTrip?.origin?.address?.village || (isDeliveryJobMode ? 'Regional Mandi Hub' : 'Farm Loading Site') 
+    },
+    { 
+      lat: originLat + (destLat - originLat) * 0.25, 
+      lng: originLng + (destLng - originLng) * 0.25, 
+      maneuver: 'Continue Straight', 
+      instruction: isDeliveryJobMode ? 'Proceed onto City Commercial Arterial' : 'Proceed onto Rural Feeder Highway', 
+      street: isDeliveryJobMode ? 'City Commercial Road' : 'Feeder Road 14' 
+    },
+    { 
+      lat: originLat + (destLat - originLat) * 0.50, 
+      lng: originLng + (destLng - originLng) * 0.50, 
+      maneuver: 'Turn Right', 
+      instruction: isDeliveryJobMode ? 'Merge onto Urban Express Bypass' : 'Merge onto State Agri Freight Corridor', 
+      street: isDeliveryJobMode ? 'Urban Bypass Ring Road' : 'State Highway 16' 
+    },
+    { 
+      lat: originLat + (destLat - originLat) * 0.75, 
+      lng: originLng + (destLng - originLng) * 0.75, 
+      maneuver: 'Turn Left', 
+      instruction: isDeliveryJobMode ? 'Approach Buyer Delivery Gate / Warehouse' : 'Approach Mandi Hub Freight Entry Gate', 
+      street: isDeliveryJobMode ? 'Buyer Commercial Access Road' : 'Mandi Access Road' 
+    },
+    { 
+      lat: destLat, 
+      lng: destLng, 
+      maneuver: 'Arrive at Destination', 
+      instruction: isDeliveryJobMode ? 'Arrive at Buyer Gate for Open-Box Inspection' : 'Arrive at Destination Unloading Gate', 
+      street: activeTrip?.destination?.title || (isDeliveryJobMode ? 'Buyer Commercial Address' : 'Destination Terminal Mandi Hub') 
+    }
+  ];
+
   const activeWaypoint = waypoints[currentStepIdx] || waypoints[0] || {
     lat: originLat,
     lng: originLng,
     maneuver: 'Start Navigation',
-    instruction: 'Begin trip towards destination hub gate',
-    street: 'Agri Transit Highway',
+    instruction: isDeliveryJobMode ? 'Begin trip towards buyer delivery location' : 'Begin trip towards destination hub gate',
+    street: isDeliveryJobMode ? 'Buyer Commercial Route' : 'Agri Transit Highway',
   };
 
   const vehiclePos = { lat: activeWaypoint.lat, lng: activeWaypoint.lng };
@@ -269,15 +333,16 @@ export default function TransporterNavMap({
           />
 
           {/* Origin / Farm Pickup Pin */}
+          {/* Origin / Farm or Hub Pickup Pin */}
           <Marker
             position={[originLat, originLng]}
-            icon={createCustomIcon('pickup', activeTrip?.origin?.title?.slice(0, 20) || 'Farm Pickup')}
+            icon={createCustomIcon('pickup', activeTrip?.origin?.title?.slice(0, 20) || (isDeliveryJobMode ? 'Hub Pickup' : 'Farm Pickup'))}
           />
 
-          {/* Destination Delivery Hub Pin */}
+          {/* Destination Delivery Hub or Buyer Pin */}
           <Marker
             position={[destLat, destLng]}
-            icon={createCustomIcon('destination', activeTrip?.destination?.title?.slice(0, 20) || 'Delivery Hub')}
+            icon={createCustomIcon('destination', activeTrip?.destination?.title?.slice(0, 20) || (isDeliveryJobMode ? 'Buyer Doorstep' : 'Delivery Hub'))}
           />
 
           {/* Animated Transporter Truck Pin */}

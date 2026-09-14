@@ -34,42 +34,85 @@ const createReview = async (req, res) => {
     }
 
     const createdReviews = [];
+    const itemReviewsInput = req.body.itemReviews;
 
-    // Create review for each crop item in the order
-    for (const item of order.items) {
-      const existingReview = await Review.findOne({
-        orderId: order._id,
-        cropListingId: item.cropListingId,
-        buyerId,
-      });
+    if (Array.isArray(itemReviewsInput) && itemReviewsInput.length > 0) {
+      for (const itemRev of itemReviewsInput) {
+        const targetItem = (Array.isArray(order.items) && order.items.length > 0)
+          ? order.items.find(
+              (i) => (i._id && i._id.toString() === (itemRev.orderItemId || '').toString()) ||
+                     (i.cropListingId && i.cropListingId.toString() === (itemRev.cropListingId || '').toString())
+            ) || order.items[0]
+          : null;
 
-      if (existingReview) {
-        // Update existing review
-        existingReview.rating = rating;
-        existingReview.comment = comment || existingReview.comment;
-        existingReview.qualityAspects = {
-          freshness: freshness || 5,
-          packaging: packaging || 5,
-          deliverySpeed: deliverySpeed || 5,
-        };
-        await existingReview.save();
-        createdReviews.push(existingReview);
-      } else {
-        // Create new review
-        const review = await Review.create({
+        const targetListingId = itemRev.cropListingId || (targetItem ? targetItem.cropListingId : null) || order._id;
+        const targetSellerId = (targetItem ? targetItem.sellerId : null) || req.user._id;
+        const itemRating = Number(itemRev.rating) || Number(rating) || 5;
+        const itemComment = itemRev.comment || comment || '';
+
+        const existingReview = await Review.findOne({
+          orderId: order._id,
+          cropListingId: targetListingId,
+          buyerId,
+        });
+
+        if (existingReview) {
+          existingReview.rating = itemRating;
+          existingReview.comment = itemComment || existingReview.comment;
+          await existingReview.save();
+          createdReviews.push(existingReview);
+        } else {
+          const review = await Review.create({
+            orderId: order._id,
+            cropListingId: targetListingId,
+            buyerId,
+            sellerId: targetSellerId,
+            rating: itemRating,
+            comment: itemComment,
+            qualityAspects: {
+              freshness: itemRev.freshness || freshness || 5,
+              packaging: itemRev.packaging || packaging || 5,
+              deliverySpeed: itemRev.deliverySpeed || deliverySpeed || 5,
+            },
+          });
+          createdReviews.push(review);
+        }
+      }
+    } else {
+      // Fallback: Create or update review for each crop item in the order with global rating
+      for (const item of order.items) {
+        const existingReview = await Review.findOne({
           orderId: order._id,
           cropListingId: item.cropListingId,
           buyerId,
-          sellerId: item.sellerId,
-          rating,
-          comment: comment || '',
-          qualityAspects: {
+        });
+
+        if (existingReview) {
+          existingReview.rating = rating;
+          existingReview.comment = comment || existingReview.comment;
+          existingReview.qualityAspects = {
             freshness: freshness || 5,
             packaging: packaging || 5,
             deliverySpeed: deliverySpeed || 5,
-          },
-        });
-        createdReviews.push(review);
+          };
+          await existingReview.save();
+          createdReviews.push(existingReview);
+        } else {
+          const review = await Review.create({
+            orderId: order._id,
+            cropListingId: item.cropListingId,
+            buyerId,
+            sellerId: item.sellerId,
+            rating,
+            comment: comment || '',
+            qualityAspects: {
+              freshness: freshness || 5,
+              packaging: packaging || 5,
+              deliverySpeed: deliverySpeed || 5,
+            },
+          });
+          createdReviews.push(review);
+        }
       }
     }
 

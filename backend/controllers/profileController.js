@@ -132,6 +132,19 @@ const autoAssignHubToUnassignedUsers = async (hub) => {
         entity.assignedHub = nearestHubId;
         await entity.save();
         console.log(`📌 Re-assigned nearest Hub (ID: ${nearestHubId}) to user ID: ${entity._id}`);
+        try {
+          const CropListing = require('../models/marketplace/CropListing');
+          const sellerUserId = entity.userId || entity._id;
+          const updateFields = { assignedHub: nearestHubId };
+          if (entity.address) updateFields.location = entity.address;
+          await CropListing.updateMany(
+            { sellerId: sellerUserId },
+            { $set: updateFields }
+          );
+          console.log(`🌾 Cascaded nearest Hub (ID: ${nearestHubId}) to crop listings of seller: ${sellerUserId}`);
+        } catch (cropErr) {
+          console.warn('⚠️ Error cascading nearest Hub to CropListings:', cropErr.message);
+        }
       }
     }
   } catch (err) {
@@ -180,6 +193,18 @@ const createFarmerProfile = async (req, res, next) => {
     console.log('✅ Farmer Document Saved Successfully in MongoDB Atlas:', farmer._id);
     if (finalAssignedHub) {
       console.log('📍 Auto-Assigned Nearest Hub ID to Farmer:', finalAssignedHub);
+      try {
+        const CropListing = require('../models/marketplace/CropListing');
+        const updateFields = { assignedHub: finalAssignedHub };
+        if (cleanAddress) updateFields.location = cleanAddress;
+        const cascadeRes = await CropListing.updateMany(
+          { sellerId: req.user._id },
+          { $set: updateFields }
+        );
+        console.log(`🌾 Cascade updated assignedHub to ${finalAssignedHub} on ${cascadeRes.modifiedCount} crop listing(s) for farmer ${req.user._id}`);
+      } catch (cropErr) {
+        console.warn('⚠️ Error cascading assignedHub to crop listings:', cropErr.message);
+      }
     }
 
     res.status(200).json({
@@ -249,6 +274,18 @@ const createFpoProfile = async (req, res, next) => {
     console.log('✅ FPO Document Saved Successfully in MongoDB Atlas:', fpo._id);
     if (finalAssignedHub) {
       console.log('📍 Auto-Assigned Nearest Hub ID to FPO:', finalAssignedHub);
+      try {
+        const CropListing = require('../models/marketplace/CropListing');
+        const updateFields = { assignedHub: finalAssignedHub };
+        if (cleanAddress) updateFields.location = cleanAddress;
+        const cascadeRes = await CropListing.updateMany(
+          { sellerId: req.user._id },
+          { $set: updateFields }
+        );
+        console.log(`🌾 Cascade updated assignedHub to ${finalAssignedHub} on ${cascadeRes.modifiedCount} crop listing(s) for FPO ${req.user._id}`);
+      } catch (cropErr) {
+        console.warn('⚠️ Error cascading assignedHub to crop listings:', cropErr.message);
+      }
     }
 
     res.status(200).json({
@@ -414,6 +451,10 @@ const createHubProfile = async (req, res, next) => {
       facilitiesAvailable,
       servedPincodes,
       status,
+      operatingHours,
+      loadingDocksCount,
+      managerEmail,
+      totalCratesCapacity,
     } = req.body;
 
     if (!hubName || !hubName.trim()) {
@@ -444,6 +485,10 @@ const createHubProfile = async (req, res, next) => {
       facilitiesAvailable: facilitiesAvailable || [],
       servedPincodes: servedPincodes || [],
       status: status || 'active',
+      operatingHours: operatingHours || '06:00 AM - 09:00 PM',
+      loadingDocksCount: Number(loadingDocksCount) >= 0 ? Number(loadingDocksCount) : 4,
+      managerEmail: managerEmail || req.user.email || '',
+      totalCratesCapacity: Number(totalCratesCapacity) >= 0 ? Number(totalCratesCapacity) : 2500,
     };
 
     const hub = await Hub.findOneAndUpdate(
@@ -480,11 +525,11 @@ const getMyFullProfile = async (req, res, next) => {
 
     // Fetch all existing role documents for this user
     const [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
-      Farmer.findOne({ userId: user._id }),
-      Fpo.findOne({ userId: user._id }),
+      Farmer.findOne({ userId: user._id }).populate('assignedHub'),
+      Fpo.findOne({ userId: user._id }).populate('assignedHub'),
       IndustrialBuyer.findOne({ userId: user._id }),
       IndividualBuyer.findOne({ userId: user._id }),
-      DeliveryAgent.findOne({ userId: user._id }),
+      DeliveryAgent.findOne({ userId: user._id }).populate('assignedHub'),
       Hub.findOne({ $or: [{ managerId: user._id }, { userId: user._id }] }),
     ]);
 
@@ -494,6 +539,26 @@ const getMyFullProfile = async (req, res, next) => {
     else if (user.role === 'individual_buyer') roleProfile = indvBuyer;
     else if (user.role === 'delivery_agent') roleProfile = delAgent;
     else if (user.role === 'hub') roleProfile = hub;
+
+    let roleObj = roleProfile ? roleProfile.toObject() : null;
+
+    // Calculate Haversine distance in KM if coordinates exist
+    if (roleObj && roleObj.assignedHub && typeof roleObj.assignedHub === 'object' && roleObj.address) {
+      const farmCoords = roleObj.address.location?.coordinates;
+      const hubCoords = roleObj.assignedHub.address?.location?.coordinates;
+      if (Array.isArray(farmCoords) && Array.isArray(hubCoords) && farmCoords.length === 2 && hubCoords.length === 2) {
+        const [lng1, lat1] = farmCoords;
+        const [lng2, lat2] = hubCoords;
+        if (lat1 && lng1 && lat2 && lng2) {
+          const R = 6371;
+          const dLat = (lat2 - lat1) * (Math.PI / 180);
+          const dLng = (lng2 - lng1) * (Math.PI / 180);
+          const a = Math.sin(dLat/2)*Math.sin(dLat/2) + Math.cos(lat1*(Math.PI/180))*Math.cos(lat2*(Math.PI/180))*Math.sin(dLng/2)*Math.sin(dLng/2);
+          const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+          roleObj.assignedHub.distanceKm = Math.round(R * c * 10) / 10;
+        }
+      }
+    }
 
     // Collect any previously saved common fields across roles
     const savedFields = {
@@ -517,8 +582,9 @@ const getMyFullProfile = async (req, res, next) => {
     };
 
     res.status(200).json({
+      success: true,
       user,
-      roleProfile,
+      roleProfile: roleObj || roleProfile,
       savedFields,
     });
   } catch (error) {

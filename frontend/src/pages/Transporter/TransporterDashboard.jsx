@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { 
   Truck, 
@@ -10,28 +10,139 @@ import {
   AlertCircle, 
   Sparkles
 } from 'lucide-react';
+import { io } from 'socket.io-client';
 import TransporterNavMap from '../../components/transporter/TransporterNavMap';
 import TripActionModal from '../../components/transporter/TripActionModal';
 import { mockActiveTrips } from '../../utils/transporterMockData';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function TransporterDashboard() {
   const { lang = 'en', t } = useOutletContext() || {};
   const tr = t?.dashboard || {};
 
-  // Active trip (decided by the system/backend)
-  const [activeTrip, setActiveTrip] = useState(mockActiveTrips[0]);
+  // Active trip (decided by real backend DB data)
+  const [activeTrip, setActiveTrip] = useState(null);
+  const [availableJobs, setAvailableJobs] = useState([]);
   const [activeSideTab, setActiveSideTab] = useState('next_stop'); // 'next_stop' | 'manifest'
+  const [isClaiming, setIsClaiming] = useState(false);
+  const [newJobNotification, setNewJobNotification] = useState(null);
 
   // Modal state
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [modalActionType, setModalActionType] = useState('verify_pickup'); // 'verify_pickup' | 'verify_delivery'
 
+  const fetchTransporterData = () => {
+    // Sync active trip from backend
+    apiFetch('/api/transporter/active-trip')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data) {
+          setActiveTrip(data.activeTrip || null);
+        }
+      })
+      .catch(err => console.warn('Active trip sync notice:', err.message));
+
+    // Sync broadcasted available jobs
+    apiFetch('/api/transporter/available-jobs')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && Array.isArray(data.jobs)) {
+          setAvailableJobs(data.jobs);
+        }
+      })
+      .catch(err => console.warn('Available jobs sync notice:', err.message));
+
+    // Sync persistent unread notifications for reconnect sync
+    apiFetch('/api/transporter/notifications')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && Array.isArray(data.notifications) && data.notifications.length > 0) {
+          const unread = data.notifications.find(n => !n.read);
+          if (unread) {
+            setNewJobNotification(unread.message);
+          }
+        }
+      })
+      .catch(err => console.warn('Notification sync notice:', err.message));
+  };
+
+  useEffect(() => {
+    fetchTransporterData();
+    // 4-second polling fallback so drivers receive notifications
+    const interval = setInterval(fetchTransporterData, 4000);
+
+    // Socket.io Real-Time Event Listener
+    let socket;
+    try {
+      const backendUrl = window.location.origin.includes('5173')
+        ? 'http://localhost:5000'
+        : window.location.origin;
+
+      socket = io(backendUrl, { transports: ['websocket', 'polling'] });
+
+      socket.on('connect', () => {
+        socket.emit('join_transporters');
+      });
+
+      socket.on('NEW_JOB_AVAILABLE', (notificationData) => {
+        setNewJobNotification(notificationData?.message || '🌾 New Pickup Dispatch Request Available Near You!');
+        fetchTransporterData();
+      });
+    } catch (err) {
+      console.warn('Socket client connection notice:', err.message);
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (socket) socket.disconnect();
+    };
+  }, []);
+
+  const handleClaimJob = async (jobId) => {
+    try {
+      setIsClaiming(true);
+      const res = await apiFetch(`/api/transporter/claim-job/${jobId}`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data.success !== false) {
+        if (data.activeTrip) {
+          setActiveTrip(data.activeTrip);
+        } else {
+          // Re-fetch active trip as fallback
+          const tripRes = await apiFetch('/api/transporter/active-trip');
+          if (tripRes.ok) {
+            const tripData = await tripRes.json();
+            if (tripData.activeTrip) setActiveTrip(tripData.activeTrip);
+          }
+        }
+        setAvailableJobs(prev => prev.filter(j => j.id !== jobId));
+      } else {
+        alert(data.message || 'Failed to claim job. Please try again.');
+      }
+    } catch (err) {
+      console.warn('Claim job error:', err.message);
+      alert('Network error while claiming job. Please try again.');
+    } finally {
+      setIsClaiming(false);
+    }
+  };
+
   // Update trip status progression
   const handleMilestoneUpdate = (newStatus) => {
-    setActiveTrip((prev) => ({
-      ...prev,
-      legStatus: newStatus,
-    }));
+    if (newStatus === 'completed' || newStatus === 'arrived_at_destination') {
+      setActiveTrip(null);
+      setTimeout(fetchTransporterData, 500);
+    } else {
+      setActiveTrip((prev) => ({
+        ...prev,
+        legStatus: newStatus,
+      }));
+    }
+    apiFetch(`/api/transporter/trip/${activeTrip?.legId || 'leg_694829104'}/milestone`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: newStatus }),
+    }).catch(e => console.warn(e));
   };
 
   const isPickupJob = activeTrip?.jobMode === 'pickup';
@@ -53,20 +164,69 @@ export default function TransporterDashboard() {
   const isNextTargetOrigin = activeTrip?.legStatus === 'assigned';
 
   const nextAddress = nextTarget?.address || {};
-  const fullAddressString = [
-    nextAddress.addressLine,
-    nextAddress.village,
-    nextAddress.taluka,
-    nextAddress.district,
-    nextAddress.state,
-    nextAddress.pincode
-  ].filter(Boolean).join(', ');
+  const fullAddressString = typeof nextAddress === 'string' && nextAddress
+    ? nextAddress
+    : nextAddress.formatted || [
+        nextAddress.addressLine,
+        nextAddress.village,
+        nextAddress.taluka,
+        nextAddress.district,
+        nextAddress.state,
+        nextAddress.pincode ? `- ${nextAddress.pincode}` : null
+      ].filter(Boolean).join(', ') || 'Address details pending';
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* MILESTONE PROGRESSION STEPPER WITH SYSTEM-ASSIGNED STATUS */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
-        {/* System-Assigned Job Info Bar */}
+      {/* REAL-TIME PICKUP DISPATCH NOTIFICATION ALERT BANNER */}
+      {/* REAL-TIME SYSTEM DIRECT ASSIGNMENT ALERT BANNER */}
+      {activeTrip && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-800 text-white shadow-md space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/20 text-white flex items-center justify-center shrink-0">
+                <Truck className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-200 block">
+                  {lang === 'hi' ? '⚡ प्रत्यक्ष सिस्टम प्रेषण असाइन किया गया' : '⚡ Direct System Assignment Active'}
+                </span>
+                <h5 className="text-sm font-extrabold text-white">
+                  {activeTrip.jobMode === 'delivery'
+                    ? (lang === 'hi' ? 'हब प्रेषण द्वार से खरीदार डिलीवरी असाइन हुई' : 'Hub Outbound Shipment Assigned to You')
+                    : (lang === 'hi' ? 'खेत पिकअप लॉजिस्टिक्स असाइन हुआ' : 'Farm Pickup Shipment Assigned to You')}
+                </h5>
+              </div>
+            </div>
+            <span className="text-xs font-black bg-white text-emerald-950 px-3.5 py-1.5 rounded-xl shadow-xs">
+              {lang === 'hi' ? 'सक्रिय असाइनमेंट 🟢' : 'Active Assignment 🟢'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!activeTrip && (
+        <div className="space-y-4">
+          <div className="p-8 rounded-3xl bg-white border border-slate-200 shadow-2xs text-center space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-2">
+              <Truck className="w-7 h-7 animate-pulse" />
+            </div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              {lang === 'hi' ? '🟢 आप ऑनलाइन हैं और प्रत्यक्ष असाइनमेंट हेतु तैयार हैं' : '🟢 Online & Ready for Direct Dispatch Assignment'}
+            </h3>
+            <p className="text-xs text-slate-500 max-w-lg mx-auto font-medium">
+              {lang === 'hi'
+                ? 'सिस्टम स्वचालित रूप से आपकी प्राथमिक मंडी हब और जीपीएस निकटता के आधार पर सीधे आपके लिए प्रेषण असाइन करेगा।'
+                : 'Stay online! The Khet-Setu Hybrid Assignment Engine automatically dispatches ready shipments directly to your dashboard based on your Primary Mandi Hub and GPS location.'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {activeTrip ? (
+        <>
+          {/* MILESTONE PROGRESSION STEPPER WITH SYSTEM-ASSIGNED STATUS */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
+          {/* System-Assigned Job Info Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2 flex-wrap">
             <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
@@ -78,7 +238,7 @@ export default function TransporterDashboard() {
               <span>
                 {isPickupJob 
                   ? (lang === 'hi' ? 'सौंपा गया खेत पिकअप (Pickup)' : 'System Assigned: Farmer Farm Pickup') 
-                  : (lang === 'hi' ? 'सौंपी गई हब डिलीवरी (Delivery)' : 'System Assigned: Hub Corridor Delivery')}
+                  : (lang === 'hi' ? 'सौंपी गई खरीदार डिलीवरी (Buyer Delivery)' : 'System Assigned: Buyer Doorstep Delivery')}
               </span>
             </span>
 
@@ -88,9 +248,9 @@ export default function TransporterDashboard() {
           </div>
 
           <div className="text-xs font-bold text-slate-600 truncate">
-            <span>{activeTrip.origin.title}</span>
+            <span>{activeTrip?.origin?.title || 'Origin Loading Site'}</span>
             <span className="text-emerald-600 mx-1.5 font-black">➔</span>
-            <span>{activeTrip.destination.title}</span>
+            <span>{activeTrip?.destination?.title || 'Destination Hub'}</span>
           </div>
         </div>
         <div className="flex items-center justify-between relative">
@@ -153,35 +313,32 @@ export default function TransporterDashboard() {
                     setModalActionType('verify_pickup');
                     setIsActionModalOpen(true);
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95 animate-pulse"
                 >
                   <Package className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'पिकअप OTP सत्यापित करें' : 'Verify Pickup OTP'}</span>
+                  <span>
+                    {isPickupJob 
+                      ? (lang === 'hi' ? '1. पिकअप OTP दर्ज करें (किसान से)' : '1. Enter Pickup OTP (From Farmer)')
+                      : (lang === 'hi' ? '1. हब पिकअप OTP दर्ज करें (हब मैनेजर से)' : '1. Enter Hub Pickup OTP (From Hub Manager)')}
+                  </span>
                 </button>
               )}
 
-              {activeTrip.legStatus === 'picked_up' && (
-                <button
-                  type="button"
-                  onClick={() => handleMilestoneUpdate('in_transit')}
-                  className="px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
-                >
-                  <Truck className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'ट्रांजिट शुरू करें' : 'Start Highway Transit'}</span>
-                </button>
-              )}
-
-              {(activeTrip.legStatus === 'in_transit' || activeTrip.legStatus === 'arrived_at_destination') && (
+              {['picked_up', 'in_transit', 'arrived_at_destination'].includes(activeTrip.legStatus) && (
                 <button
                   type="button"
                   onClick={() => {
                     setModalActionType('verify_delivery');
                     setIsActionModalOpen(true);
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  className="px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95 animate-pulse"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'गेट पास व अनलोडिंग सत्यापित करें' : 'Verify Gate Pass & Finish Trip'}</span>
+                  <span>
+                    {isPickupJob
+                      ? (lang === 'hi' ? '2. डिलीवरी OTP दर्ज करें (गंतव्य हब से)' : '2. Enter Destination Delivery OTP (From Hub)')
+                      : (lang === 'hi' ? '2. ग्राहक डिलीवरी OTP दर्ज करें (खरीदार से)' : '2. Enter Buyer Delivery OTP (From Buyer at Gate)')}
+                  </span>
                 </button>
               )}
 
@@ -234,9 +391,16 @@ export default function TransporterDashboard() {
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     <span className="font-extrabold text-slate-900 text-sm">
-                      {isNextTargetOrigin
+                      {nextTarget?.type === 'farm'
                         ? (lang === 'hi' ? 'किसान खेत पिकअप स्थल' : 'Farmer Farm Pickup Stop')
-                        : (lang === 'hi' ? 'मंडी-हब गंतव्य गेट' : 'Destination Hub Unloading Gate')}
+                        : (nextTarget?.type === 'buyer'
+                            ? (lang === 'hi' ? 'खरीदार डिलीवरी स्थान' : 'Buyer Commercial Unloading Stop')
+                            : (isNextTargetOrigin
+                                ? (lang === 'hi' ? 'आरंभिक मंडी-हब प्रेषण गेट' : 'Origin Mandi Hub Outbound Gate')
+                                : (lang === 'hi' ? 'मंडी-हब गंतव्य गेट' : 'Destination Hub Unloading Gate')
+                              )
+                          )
+                      }
                     </span>
                   </div>
 
@@ -322,7 +486,7 @@ export default function TransporterDashboard() {
                   </div>
 
                   <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                    Payout: ₹{activeTrip.payoutAmount?.toLocaleString('en-IN')}
+                    Payout: ₹{(activeTrip?.payoutAmount || 350).toLocaleString('en-IN')}
                   </span>
                 </div>
 
@@ -378,7 +542,7 @@ export default function TransporterDashboard() {
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
                     <span className="text-[10px] text-slate-400 font-bold block">Transfer OTP:</span>
                     <span className="font-mono font-black text-slate-900 tracking-wider">
-                      {activeTrip.transferOtp || '3195'}
+                      {activeTrip?.transferOtp || '3195'}
                     </span>
                   </div>
                 </div>
@@ -387,6 +551,8 @@ export default function TransporterDashboard() {
           </div>
         </div>
       </div>
+    </>
+  ) : null}
 
       {/* TRIP ACTION MODAL */}
       <TripActionModal

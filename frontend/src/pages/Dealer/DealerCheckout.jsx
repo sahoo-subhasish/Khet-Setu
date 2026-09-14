@@ -23,13 +23,15 @@ import {
   BadgeCheck,
   X,
   AlertCircle,
+  Warehouse,
+  User,
   ShoppingCart,
   Trash2
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { apiFetch, apiClient } from '../../utils/apiClient';
 import { fetchUserCart, updateCartItemService, removeFromCartService } from '../../utils/cartService';
-import { resolveSellerName, resolveOriginHub } from '../../utils/sellerHubResolver';
+import { resolveSellerName, resolveOriginHub, resolveHubAddress } from '../../utils/sellerHubResolver';
 
 export default function DealerCheckout() {
   const location = useLocation();
@@ -63,6 +65,9 @@ export default function DealerCheckout() {
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [animStage, setAnimStage] = useState(0); // 0: hidden, 1: seed/sprout growth, 2: checkmark pop, 3: text & buttons
   const [confirmedOrderRef, setConfirmedOrderRef] = useState(null);
+
+  // Error state for API failure / incomplete profile
+  const [orderError, setOrderError] = useState(null);
 
   // Load Real-Time User Profile & Real-Time Cart Data
   useEffect(() => {
@@ -122,10 +127,10 @@ export default function DealerCheckout() {
         console.warn('Profile fetch fallback:', err.message);
       }
 
-      // 2. Fetch Real-Time Cart Items
+      // 2. Load Cart Data with Direct Real-Time Relation to Cart Drawer & Backend Storage
       const stateData = location.state || {};
       const normalizeList = (items) =>
-        items.map((i) => {
+        (items || []).map((i) => {
           const listing = typeof i.cropListingId === 'object' && i.cropListingId !== null ? i.cropListingId : null;
           const sellerObj = listing && listing.sellerId ? listing.sellerId : (typeof i.sellerId === 'object' ? i.sellerId : null);
           const hubObj = listing && listing.assignedHub ? listing.assignedHub : (typeof i.originHubId === 'object' ? i.originHubId : null);
@@ -138,8 +143,19 @@ export default function DealerCheckout() {
             ? (hubObj.hubName || (hubObj.address?.district ? `${hubObj.address.district} Regional Mandi Hub` : null))
             : (i.originHub && i.originHub !== 'Local Hub' && i.originHub !== 'Central Hub' && i.originHub !== 'Central Mandi Hub' ? i.originHub : null);
 
-          const cropName = (listing && listing.cropName) || i.cropName || i.name || 'Fresh Produce';
-          const variety = (listing && listing.variety) || i.variety || 'Grade A Standard';
+          const rawCropName = (listing && listing.cropName) || i.cropName || i.name || 'Fresh Produce';
+          let cleanCropName = rawCropName;
+          let extractedVariety = (listing && listing.variety) || i.variety || 'Grade A Standard';
+
+          if (rawCropName.includes('(') && rawCropName.includes(')')) {
+            const parts = rawCropName.split('(');
+            cleanCropName = parts[0].trim();
+            const insideParen = parts[1].replace(')', '').trim();
+            if (insideParen && (extractedVariety === 'Grade A Standard' || !extractedVariety)) {
+              extractedVariety = insideParen;
+            }
+          }
+
           const pricePerUnit = (listing && listing.pricePerUnit) || Number(i.pricePerUnit) || 0;
           const coverImage = (listing && listing.images && listing.images.length > 0)
             ? listing.images[0]
@@ -150,21 +166,25 @@ export default function DealerCheckout() {
           const listingStatus = listing ? listing.status : (i.stockAlert?.listingStatus || 'active');
           const isSoldOut = listingStatus === 'sold_out' || availQty <= 0;
           const isInsufficient = !isSoldOut && qty > availQty;
+          const itemUnit = ((i.unit || (listing && listing.unit) || 'quintal').toString()).toLowerCase().trim();
+          const targetId = listing ? listing._id : (i.id || i.cropListingId || i._id);
 
           return {
-            id: listing ? listing._id : (i.id || i.cropListingId || i._id),
-            cropListingId: listing ? listing._id : (i.cropListingId || i.id || i._id),
-            cropName,
-            cropNameHi: i.cropNameHi || cropName,
-            variety,
+            id: targetId,
+            cropListingId: targetId,
+            cropName: cleanCropName,
+            cropNameHi: i.cropNameHi || cleanCropName,
+            variety: extractedVariety,
             category: (listing && listing.category) || i.category || 'veggies',
             coverImage,
             pricePerUnit,
             quantity: qty,
-            unit: i.unit || (listing && listing.unit) || 'quintal',
-            sellerName: realSellerName || resolveSellerName(i.sellerName, cropName, i.sellerRole),
+            unit: itemUnit,
+            sellerName: realSellerName || resolveSellerName(i.sellerName, cleanCropName, i.sellerRole),
             sellerRole: (listing && listing.sellerRole) || i.sellerRole || 'farmer',
-            originHub: realOriginHub || resolveOriginHub(i.originHub, cropName),
+            originHub: realOriginHub || resolveOriginHub(i.originHub, cleanCropName),
+            assignedHub: hubObj || i.assignedHub || i.originHubId,
+            originHubId: hubObj || i.originHubId || i.assignedHub,
             qualityGrade: (listing && listing.qualityGrade) || i.qualityGrade || 'Grade A Verified',
             availableQuantity: availQty,
             isInsufficient,
@@ -197,50 +217,30 @@ export default function DealerCheckout() {
           listingStatus: 'active'
         };
         setCheckoutItems([singleItem]);
-      } else if (stateData.cartItems && stateData.cartItems.length > 0) {
-        setCheckoutItems(normalizeList(stateData.cartItems));
-      } else if (context.cart && context.cart.length > 0) {
+        setIsLoadingCart(false);
+      } else if (Array.isArray(context.cart)) {
+        // Live context.cart is the single source of truth (shared directly with Cart Drawer)
         setCheckoutItems(normalizeList(context.cart));
+        setIsLoadingCart(false);
       } else {
-        // Load cart from MongoDB / local cart service
+        // Fallback load from API / Local Cart if context.cart is undefined
         try {
           const cartRes = await fetchUserCart();
-          if (cartRes?.cart?.items && cartRes.cart.items.length > 0) {
+          if (cartRes?.cart?.items && Array.isArray(cartRes.cart.items)) {
             setCheckoutItems(normalizeList(cartRes.cart.items));
-          } else if (stateData.product && stateData.seller) {
-            const cropName = stateData.product.name || 'Fresh Produce';
-            const singleItem = {
-              id: stateData.seller.sellerListingId || stateData.product.id,
-              cropListingId: stateData.seller.sellerListingId || stateData.product.id,
-              cropName,
-              cropNameHi: stateData.product.nameHi || stateData.product.name,
-              variety: stateData.seller.variety || 'Grade A Standard',
-              category: stateData.product.category || 'veggies',
-              coverImage: stateData.seller.sellerPhoto || stateData.product.coverImage,
-              pricePerUnit: Number(stateData.seller.pricePerUnit) || 0,
-              quantity: Number(stateData.orderQuantity || stateData.quantity) || 1,
-              unit: stateData.unit || stateData.seller.unit || 'quintal',
-              sellerName: resolveSellerName(stateData.seller.sellerName, cropName, stateData.seller.sellerRole),
-              sellerRole: stateData.seller.sellerRole || 'farmer',
-              originHub: resolveOriginHub(stateData.seller.originHub, cropName),
-              qualityGrade: stateData.seller.qualityGrade || 'Grade A+',
-              availableQuantity: stateData.seller.availableQuantity !== undefined ? Number(stateData.seller.availableQuantity) : 500,
-              isInsufficient: false,
-              isSoldOut: false,
-              listingStatus: 'active'
-            };
-            setCheckoutItems([singleItem]);
+          } else {
+            setCheckoutItems([]);
           }
         } catch (err) {
           console.warn('Cart load error:', err.message);
+          setCheckoutItems([]);
         }
+        setIsLoadingCart(false);
       }
-
-      setIsLoadingCart(false);
     }
 
     loadData();
-  }, [location.state]);
+  }, [location.state, context.cart]);
 
   // Global Stock Status Check
   const stockErrors = checkoutItems.filter((i) => i.isInsufficient || i.isSoldOut);
@@ -285,14 +285,14 @@ export default function DealerCheckout() {
 
   const hubHandlingFee = Math.round(
     checkoutItems.reduce(
-      (sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.35 : 35),
+      (sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.35 : 35),
       0
     )
   );
 
   const logisticsFee = Math.round(
     checkoutItems.reduce(
-      (sum, item) => sum + item.quantity * (item.unit === 'kg' ? 0.95 : 95),
+      (sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.95 : 95),
       0
     )
   );
@@ -345,18 +345,23 @@ export default function DealerCheckout() {
   const handleConfirmOrder = async () => {
     if (checkoutItems.length === 0) return;
     setIsSubmitting(true);
+    setOrderError(null);
 
     const firstItem = checkoutItems[0];
     const generatedOrderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
 
+    let apiRes = null;
     try {
-      await apiClient.post('/api/orders', {
+      apiRes = await apiClient.post('/api/orders', {
         items: checkoutItems.map((item) => ({
           cropListingId: item.cropListingId || item.id,
           quantity: item.quantity,
           unit: item.unit,
+          sellerId: item.sellerId,
           sellerName: item.sellerName,
+          sellerRole: item.sellerRole || 'farmer',
           originHub: item.originHub,
+          originHubId: item.originHubId || item.assignedHub,
           pricePerUnit: item.pricePerUnit,
           cropName: item.cropName,
           variety: item.variety,
@@ -371,84 +376,113 @@ export default function DealerCheckout() {
       console.warn('Backend order placement info:', apiErr.message);
     }
 
-    setTimeout(() => {
-      const newOrder = {
-        orderId: generatedOrderId,
-        createdAt: new Date().toISOString(),
-        status: 'placed',
-        statusLabel: 'Order Placed (Pending Farmer Confirmation)',
-        statusLabelHi: 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)',
-        seller: {
-          name: resolveSellerName(firstItem.sellerName, firstItem.cropName),
-          role: firstItem.sellerRole || 'farmer',
-          originHub: resolveOriginHub(firstItem.originHub, firstItem.cropName),
-          originHubCode: 'HUB-01'
-        },
-        buyer: {
-          name: receiverName,
-          phone: receiverPhone,
-          email: userEmail,
-          deliveryAddress: deliveryAddress
-        },
-        items: checkoutItems,
-        item: {
-          cropId: firstItem.id,
-          cropName: firstItem.cropName,
-          cropNameHi: firstItem.cropNameHi || firstItem.cropName,
-          variety: firstItem.variety,
-          image: firstItem.coverImage || firstItem.image,
-          quantity: firstItem.quantity,
-          unit: firstItem.unit,
-          pricePerUnit: firstItem.pricePerUnit,
-          qualityGrade: firstItem.qualityGrade || 'Grade A'
-        },
-        costs: {
-          cropSubtotal,
-          hubHandlingFee,
-          logisticsFee,
-          platformFee,
-          tax,
-          totalAmount
-        },
-        payment: {
-          method: paymentMethod,
-          status: 'escrow_hold'
-        },
-        trackingTimeline: [
-          { step: 'placed', title: 'Order Placed', desc: 'Order registered on KhetSetu network', timestamp: 'Just now', completed: true, current: true },
-          { step: 'seller_accepted', title: 'Farmer Confirmed', desc: 'Harvest prep & loading', timestamp: 'Pending', completed: false },
-          { step: 'origin_hub_received', title: 'Origin Hub Received', desc: 'Dispatched to regional hub', timestamp: 'Pending', completed: false },
-          { step: 'quality_approved', title: 'Quality Grade Approved', desc: 'Lab & moisture test', timestamp: 'Pending', completed: false },
-          { step: 'in_transit', title: 'Inter-Hub Transit', desc: 'Carrier dispatch', timestamp: 'Pending', completed: false },
-          { step: 'delivered', title: 'Delivered & Verified', desc: 'Open box inspection on delivery', timestamp: 'Pending', completed: false }
-        ]
-      };
-
-      // Save order to localStorage
-      try {
-        const saved = localStorage.getItem('khetsetu_dealer_orders');
-        const existing = saved ? JSON.parse(saved) : [];
-        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify([newOrder, ...existing]));
-      } catch (err) {
-        console.error('Error saving order:', err);
-      }
-
-      // Clear Cart after successful order placement
-      if (context.clearCart) {
-        context.clearCart();
-      }
-
+    // 🛑 Check for Backend API Failure / Incomplete Profile
+    if (!apiRes || !apiRes.success || !apiRes.order) {
       setIsSubmitting(false);
-      setIsPaymentModalOpen(false);
+      const errorMsg = apiRes?.message || 'Order placement failed. Please verify your delivery details and try again.';
+      setOrderError(errorMsg);
+      return; // STOP execution! Do not show success modal or clear cart.
+    }
 
-      // Open Agri-themed Order Confirmed animation modal
-      setConfirmedOrderRef(newOrder);
-      setIsSuccessModalOpen(true);
-      setAnimStage(1);
+    const backendOrder = apiRes.order;
+    const finalOrderId = backendOrder.orderId || generatedOrderId;
+    const backendId = backendOrder._id;
 
-      setTimeout(() => setAnimStage(2), 1300);
-      setTimeout(() => setAnimStage(3), 2000);
-    }, 600);
+    const extraItemsCount = checkoutItems.length - 1;
+    const uniqueSellersCount = new Set(checkoutItems.map((i) => i.sellerName)).size;
+    const sellerDisplayName = uniqueSellersCount > 1
+      ? `${resolveSellerName(firstItem.sellerName, firstItem.cropName)} (+${uniqueSellersCount - 1} more sellers)`
+      : resolveSellerName(firstItem.sellerName, firstItem.cropName);
+
+    const cropDisplayName = extraItemsCount > 0
+      ? `${firstItem.cropName} (+${extraItemsCount} more items)`
+      : firstItem.cropName;
+
+    const newOrder = {
+      orderId: finalOrderId,
+      _id: backendId,
+      createdAt: backendOrder?.createdAt || new Date().toISOString(),
+      status: 'placed',
+      statusLabel: 'Order Placed (Pending Farmer Confirmation)',
+      statusLabelHi: 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)',
+      seller: {
+        name: sellerDisplayName,
+        role: firstItem.sellerRole || 'farmer',
+        originHub: resolveOriginHub(firstItem.originHub, firstItem.cropName),
+        originHubCode: 'HUB-01'
+      },
+      buyer: {
+        name: receiverName,
+        phone: receiverPhone,
+        email: userEmail,
+        deliveryAddress: deliveryAddress
+      },
+      items: checkoutItems,
+      item: {
+        cropId: firstItem.id,
+        cropName: cropDisplayName,
+        cropNameHi: extraItemsCount > 0 ? `${firstItem.cropNameHi || firstItem.cropName} (+${extraItemsCount} अधिक)` : (firstItem.cropNameHi || firstItem.cropName),
+        variety: firstItem.variety,
+        image: firstItem.coverImage || firstItem.image,
+        quantity: firstItem.quantity,
+        unit: firstItem.unit,
+        pricePerUnit: firstItem.pricePerUnit,
+        qualityGrade: firstItem.qualityGrade || 'Grade A'
+      },
+      costs: {
+        cropSubtotal,
+        hubHandlingFee,
+        logisticsFee,
+        platformFee,
+        tax,
+        totalAmount
+      },
+      payment: {
+        method: paymentMethod,
+        status: 'escrow_hold'
+      },
+      trackingTimeline: [
+        { step: 'placed', title: 'Order Placed', desc: 'Order registered on KhetSetu network', timestamp: 'Just now', completed: true, current: true },
+        { step: 'seller_accepted', title: 'Farmer Confirmed', desc: 'Harvest prep & loading', timestamp: 'Pending', completed: false },
+        { step: 'origin_hub_received', title: 'Origin Hub Received', desc: 'Dispatched to regional hub', timestamp: 'Pending', completed: false },
+        { step: 'quality_approved', title: 'Quality Grade Approved', desc: 'Lab & moisture test', timestamp: 'Pending', completed: false },
+        { step: 'in_transit', title: 'Inter-Hub Transit', desc: 'Carrier dispatch', timestamp: 'Pending', completed: false },
+        { step: 'delivered', title: 'Delivered & Verified', desc: 'Open box inspection on delivery', timestamp: 'Pending', completed: false }
+      ]
+    };
+
+    // Save order immediately to localStorage
+    try {
+      const saved = localStorage.getItem('khetsetu_dealer_orders');
+      const existing = saved ? JSON.parse(saved) : [];
+      const isDup = existing.some((o) => o && (o.orderId === finalOrderId || (backendId && o._id === backendId)));
+      if (!isDup) {
+        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify([newOrder, ...existing]));
+      }
+    } catch (err) {
+      console.error('Error saving order:', err);
+    }
+
+    // Clear Cart after successful order placement
+    if (context.clearCart) {
+      context.clearCart();
+    }
+    try {
+      localStorage.removeItem('khetsetu_dealer_cart');
+      localStorage.removeItem('khetsetu_guest_cart');
+      apiClient.delete('/api/cart/clear').catch(() => {});
+    } catch (e) {}
+
+    setIsSubmitting(false);
+    setIsPaymentModalOpen(false);
+
+    // Open Agri-themed Order Confirmed animation modal
+    setConfirmedOrderRef(newOrder);
+    setIsSuccessModalOpen(true);
+    setAnimStage(1);
+
+    setTimeout(() => setAnimStage(2), 1300);
+    setTimeout(() => setAnimStage(3), 2000);
   };
 
   return (
@@ -670,9 +704,10 @@ export default function DealerCheckout() {
                             <h3 className="font-extrabold text-sm sm:text-base text-slate-900 leading-snug">
                               {lang === 'hi' && item.cropNameHi ? item.cropNameHi : item.cropName}
                             </h3>
-                            <p className="text-xs text-slate-500 font-medium">
-                              {item.variety || 'Grade A Standard'} • {resolveSellerName(item.sellerName, item.cropName, item.sellerRole)}
-                            </p>
+                            <div className="text-xs text-slate-600 font-semibold flex items-center gap-1.5 pt-0.5">
+                              <User className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>Owner / Farmer: <strong className="text-slate-900">{resolveSellerName(item.sellerName || (typeof item.sellerId === 'object' ? (item.sellerId?.companyName || item.sellerId?.fullName || item.sellerId?.name) : null), item.cropName)}</strong></span>
+                            </div>
                           </div>
                           
                           <button
@@ -685,24 +720,21 @@ export default function DealerCheckout() {
                           </button>
                         </div>
 
-                        {/* Badges & Live Stock Indicator */}
-                        <div className="flex items-center gap-2 flex-wrap text-xs pt-0.5">
-                          <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[10px]">
-                            <BadgeCheck className="w-3.5 h-3.5 text-blue-600 fill-blue-100" />
-                            <span>KhetSetu Assured</span>
+                        {/* Assigned Hub & Full Address */}
+                        <div className="bg-white/80 p-2.5 rounded-xl border border-slate-200/80 space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                              <Warehouse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                              <span>Assigned Mandi Hub: <strong className="text-purple-900 font-extrabold">{resolveOriginHub(item.originHub || (typeof item.originHubId === 'object' ? item.originHubId?.hubName : null) || (typeof item.assignedHub === 'object' ? item.assignedHub?.hubName : null), item.cropName)}</strong></span>
+                            </div>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                              {item.variety || 'Grade A'}
+                            </span>
                           </div>
-                          <span className="text-xs text-slate-500 font-medium">
-                            Origin: <strong>{resolveOriginHub(item.originHub, item.cropName)}</strong>
-                          </span>
-                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
-                            item.availableQuantity > 50
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : item.availableQuantity > 0
-                              ? 'bg-amber-50 text-amber-800 border-amber-200'
-                              : 'bg-red-50 text-red-800 border-red-200'
-                          }`}>
-                            Live Stock: {item.availableQuantity} {item.unit === 'kg' ? 'kg' : 'Qtl'}
-                          </span>
+                          <div className="text-[11px] text-slate-500 font-medium flex items-center gap-1">
+                            <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span>Hub Address: <strong className="text-slate-700">{resolveHubAddress(item.originHub || (typeof item.originHubId === 'object' ? item.originHubId?.hubName : null) || (typeof item.assignedHub === 'object' ? item.assignedHub?.hubName : null), item.cropName, item.assignedHub || item.originHubId)}</strong></span>
+                          </div>
                         </div>
 
                         {/* Price per unit & Subtotal */}
@@ -1226,6 +1258,16 @@ export default function DealerCheckout() {
                 {paymentMethod === 'netbanking' && <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />}
               </div>
             </div>
+
+            {/* API Order Error Notice */}
+            {orderError && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 space-y-2 animate-in fade-in duration-200">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  <p className="text-xs font-bold leading-relaxed">{typeof orderError === 'string' ? orderError : (orderError.message || 'Order placement failed')}</p>
+                </div>
+              </div>
+            )}
 
             {/* Action Buttons */}
             <div className="pt-2 flex items-center gap-3">

@@ -21,6 +21,95 @@ import PastTrips from './pages/Transporter/PastTrips';
 import TransporterEarnings from './pages/Transporter/TransporterEarnings';
 import TransporterProfile from './pages/Transporter/TransporterProfile';
 
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, errorInfo) {
+    console.error('⚠️ KhetSetu UI Error Boundary Caught An Error:', error, errorInfo);
+  }
+
+  handleReload = () => {
+    try {
+      const keysToSanitize = ['khetsetu_seller_orders_cache', 'khetsetu_dealer_orders'];
+      keysToSanitize.forEach((k) => {
+        const val = localStorage.getItem(k);
+        if (val) {
+          try {
+            const parsed = JSON.parse(val);
+            if (!Array.isArray(parsed)) {
+              localStorage.removeItem(k);
+            }
+          } catch (e) {
+            localStorage.removeItem(k);
+          }
+        }
+      });
+    } catch (e) {}
+
+    this.setState({ hasError: false, error: null });
+
+    const currentPath = window.location.pathname;
+    let userRole = '';
+    try {
+      const prof = localStorage.getItem('khetsetu_user_profile');
+      if (prof) {
+        const parsed = JSON.parse(prof);
+        userRole = parsed.frontendRole || parsed.role || '';
+      }
+    } catch (e) {}
+
+    if (currentPath.startsWith('/dealer') || currentPath.startsWith('/buyer') || ['dealer', 'individual_buyer', 'industrial_buyer'].includes(userRole)) {
+      window.location.href = currentPath.startsWith('/dealer') ? currentPath : '/dealer/products';
+    } else if (currentPath.startsWith('/hub') || userRole === 'hub') {
+      window.location.href = currentPath.startsWith('/hub') ? currentPath : '/hub/inventory';
+    } else {
+      window.location.href = currentPath.startsWith('/farmer') ? currentPath : '/farmer/profile';
+    }
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full flex items-center justify-center bg-[#f8faf8] p-6 font-sans">
+          <div className="max-w-md w-full bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-200 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center mx-auto text-2xl font-bold shadow-2xs">
+              🌾
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+              KhetSetu Dashboard
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-medium">
+              A temporary display update occurred. Click below to refresh your session cleanly.
+            </p>
+            {this.state.error?.message && (
+              <p className="text-[11px] font-mono text-amber-700 bg-amber-50 p-2 rounded-xl border border-amber-200 truncate">
+                {this.state.error.message}
+              </p>
+            )}
+            <div className="pt-2">
+              <button
+                onClick={this.handleReload}
+                className="w-full py-3.5 px-6 rounded-2xl bg-[#2e7d32] hover:bg-[#236026] text-white font-bold text-sm shadow-md shadow-emerald-900/20 transition-all cursor-pointer"
+              >
+                Reload Dashboard
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 function App() {
   // Callback when profile is completed and submitted
   const handleProfileSubmit = (profilePayload) => {
@@ -28,7 +117,8 @@ function App() {
   };
 
   return (
-    <BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
       <div className="w-full min-h-screen">
         <Routes>
           {/* Login & OTP Verification Route */}
@@ -69,6 +159,9 @@ function App() {
           <Route path="/fpo" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/fpo/*" element={<Navigate to="/farmer/profile" replace />} />
           <Route path="/buyer" element={<Navigate to="/dealer/products" replace />} />
+          <Route path="/buyer/orders" element={<Navigate to="/dealer/orders" replace />} />
+          <Route path="/buyer/products" element={<Navigate to="/dealer/products" replace />} />
+          <Route path="/buyer/checkout" element={<Navigate to="/dealer/checkout" replace />} />
           <Route path="/buyer/*" element={<Navigate to="/dealer/products" replace />} />
 
           {/* Hub Manager Dashboard Routes (2 Options: Hub Inventory & Orders) */}
@@ -99,6 +192,7 @@ function App() {
         </Routes>
       </div>
     </BrowserRouter>
+  </ErrorBoundary>
   );
 }
 

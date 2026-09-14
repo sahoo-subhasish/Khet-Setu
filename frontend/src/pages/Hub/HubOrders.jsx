@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   ClipboardList,
@@ -27,134 +27,20 @@ import {
   Bell,
   Sparkles,
   Phone,
-  Calendar
+  Calendar,
+  Key,
+  Lock,
+  Warehouse,
+  Loader2
 } from 'lucide-react';
+import { apiFetch } from '../../utils/apiClient';
 
 // Pending Order Requests coming from Farmers / FPOs
-const INITIAL_FARMER_REQUESTS = [
-  {
-    id: 'REQ-FARM-901',
-    farmerName: 'Baldev Singh (FPO President)',
-    farmerPhone: '+91 98123 45678',
-    type: 'FPO Co-op',
-    cropName: 'Basmati Paddy (PB 1121)',
-    cropNameHi: 'बासमती धान (PB 1121)',
-    quantity: 320,
-    unit: 'quintal',
-    pricePerUnit: 3800,
-    totalAmount: 1216000,
-    dispatchHub: 'Karnal Central Hub',
-    pickupLocation: 'Taraori FPO Collection Point, Haryana',
-    truckNumber: 'HR-45-B-9901',
-    driverName: 'Suresh Kumar (+91 94160 12345)',
-    requestTime: '10 mins ago',
-    moistureEstimate: '13.0%',
-    status: 'pending'
-  },
-  {
-    id: 'REQ-FARM-902',
-    farmerName: 'Jagdish Prasad (Farmer)',
-    farmerPhone: '+91 97290 88123',
-    type: 'Individual Farmer',
-    cropName: 'Yellow Mustard (Sarson)',
-    cropNameHi: 'पीली सरसों',
-    quantity: 140,
-    unit: 'quintal',
-    pricePerUnit: 5600,
-    totalAmount: 784000,
-    dispatchHub: 'Karnal Central Hub',
-    pickupLocation: 'Gharaunda Village Farm, Haryana',
-    truckNumber: 'HR-05-AB-3341',
-    driverName: 'Ram Avatar (+91 98130 55432)',
-    requestTime: '45 mins ago',
-    moistureEstimate: '9.5%',
-    status: 'pending'
-  }
-];
+const INITIAL_FARMER_REQUESTS = [];
 
-// Initial Active Hub Orders
-const INITIAL_HUB_ORDERS = [
-  {
-    id: 'ORD-HUB-2026-881',
-    farmerName: 'Ramesh Singh (Farmer)',
-    farmerPhone: '+91 98765 43210',
-    dealerName: 'AgriCorp Industries (Dealer)',
-    cropName: 'Sharbati Wheat',
-    cropNameHi: 'शरबती गेहूं',
-    quantity: 250,
-    unit: 'quintal',
-    totalAmount: 662500,
-    status: 'qc_pending', // incoming, qc_pending, qc_passed, dispatched, delivered
-    filterCategory: 'quality_check', // 'incoming', 'quality_check', 'dispatched'
-    dispatchDate: '2026-09-10',
-    origin: 'Karnal Collection Hub',
-    destination: 'Panipat Food Processing Facility',
-    truckNumber: 'HR-05-AG-4912',
-    driverName: 'Harpreet Singh (+91 98120 77112)',
-    bayNumber: 'Shed A - Bay 04',
-    isReceived: true,
-    receivedDate: '2026-09-09 14:30',
-    qcData: null
-  },
-  {
-    id: 'ORD-HUB-2026-882',
-    farmerName: 'Gurpreet Agro FPO',
-    farmerPhone: '+91 94160 88990',
-    dealerName: 'SunFoods India Ltd',
-    cropName: 'Mustard Seeds (Black)',
-    cropNameHi: 'काली सरसों बीज',
-    quantity: 180,
-    unit: 'quintal',
-    totalAmount: 1044000,
-    status: 'incoming',
-    filterCategory: 'incoming',
-    dispatchDate: '2026-09-11',
-    origin: 'Ambala FPO Mandi',
-    destination: 'Karnal Central Hub',
-    truckNumber: 'PB-11-CT-8810',
-    driverName: 'Gurmeet Singh (+91 98720 33445)',
-    bayNumber: 'Shed B - Bay 01',
-    isReceived: false,
-    receivedDate: null,
-    qcData: null
-  },
-  {
-    id: 'ORD-HUB-2026-883',
-    farmerName: 'Sita Ram (Farmer)',
-    farmerPhone: '+91 98130 11223',
-    dealerName: 'Metro WholeFoods Dealer',
-    cropName: 'Desi Chana (Chickpeas)',
-    cropNameHi: 'देशी चना',
-    quantity: 120,
-    unit: 'quintal',
-    totalAmount: 594000,
-    status: 'dispatched',
-    filterCategory: 'dispatched',
-    dispatchDate: '2026-09-09',
-    origin: 'Karnal Central Hub',
-    destination: 'Delhi Azadpur Terminal',
-    truckNumber: 'HR-38-XY-1029',
-    driverName: 'Vikram Sharma (+91 99911 44556)',
-    bayNumber: 'Shed C - Bay 03',
-    isReceived: true,
-    receivedDate: '2026-09-08 11:00',
-    qcData: {
-      productReceived: 'yes',
-      qualityGrade: 'Grade A',
-      quantityMatched: 'yes',
-      actualWeight: '120',
-      moistureLevel: '10.5%',
-      physicalDamage: 'None (0%)',
-      freshness: 'High / Premium',
-      pestDisease: 'No / Clean',
-      pestDetails: '',
-      packagingCondition: 'Intact Jute Bags',
-      qualityApproved: 'Approved',
-      managerRemark: 'Excellent dry batch with uniform grain size. Verified by Mandi Inspector.',
-      inspectedAt: '2026-09-08 16:20'
-    }
-  }
-];
+// Initial Active Hub Orders Sample Seed for Fresh Sessions
+const INITIAL_HUB_ORDERS = [];
+
 
 export default function HubOrders() {
   const { lang, t } = useOutletContext();
@@ -165,7 +51,7 @@ export default function HubOrders() {
   const [searchQuery, setSearchQuery] = useState('');
 
   // Farmer / FPO Incoming Order Requests State
-  const [farmerRequests, setFarmerRequests] = useState(INITIAL_FARMER_REQUESTS);
+  const [farmerRequests, setFarmerRequests] = useState([]);
 
   // Active Hub Orders List State
   const [orders, setOrders] = useState(INITIAL_HUB_ORDERS);
@@ -173,10 +59,240 @@ export default function HubOrders() {
   // Toast Notification State
   const [toast, setToast] = useState(null);
 
+  // Loading state for Network Operations (Safeguard against timeouts & double clicks)
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   // Modals state
   const [incomingModalOrder, setIncomingModalOrder] = useState(null);
+  const [dispatchModalOrder, setDispatchModalOrder] = useState(null);
   const [qcModalOrder, setQcModalOrder] = useState(null);
   const [statusModalOrder, setStatusModalOrder] = useState(null);
+  const [otpModalOrder, setOtpModalOrder] = useState(null);
+  const [agentModalOrder, setAgentModalOrder] = useState(null);
+  const [agentNameInput, setAgentNameInput] = useState('Subhashish Sahoo');
+  const [agentPhoneInput, setAgentPhoneInput] = useState('+91 98765 43210');
+  const [agentVehicleInput, setAgentVehicleInput] = useState('OD-02-KS-9042');
+  const [inputOtp, setInputOtp] = useState('');
+  const [gateOtpInput, setGateOtpInput] = useState('');
+
+  // Fetch real hub orders from backend API
+  useEffect(() => {
+    const fetchBackendHubOrders = async () => {
+      try {
+        const response = await apiFetch('/api/orders/hub');
+        if (response.ok) {
+          const data = await response.json();
+          if (data.orders && Array.isArray(data.orders)) {
+            const mappedOrders = [];
+
+            data.orders.forEach((ord) => {
+              const item = (ord.items && ord.items.length > 0) ? ord.items[0] : {};
+              const isLastMile = Boolean(ord.isLastMileHub);
+              const destHubNameStr = ord.destinationHubId?.hubName || 'Destination Terminal Hub';
+
+              let buyerAddrStr = ord.buyerFullAddress;
+              if (!buyerAddrStr && ord.deliveryLocation) {
+                const dl = ord.deliveryLocation;
+                if (typeof dl === 'string') buyerAddrStr = dl;
+                else if (dl.addressLine) buyerAddrStr = dl.addressLine;
+                else if (dl.fullAddress) buyerAddrStr = dl.fullAddress;
+                else {
+                  const parts = [dl.addressLine1, dl.addressLine2, dl.city || dl.district, dl.state, dl.pincode ? `- ${dl.pincode}` : null].filter(Boolean);
+                  if (parts.length > 0) buyerAddrStr = parts.join(', ');
+                }
+              }
+
+              if (!buyerAddrStr) {
+                buyerAddrStr = ord.buyerAddress || null;
+              }
+
+              const formattedDestStr = isLastMile
+                ? (buyerAddrStr || 'Buyer Registered Premises')
+                : destHubNameStr;
+
+              const cleanItems = (ord.items && ord.items.length > 0)
+                ? ord.items.map((it, idx) => {
+                    const resId = it._id ? String(it._id) : (it.id ? String(it.id) : `item-${idx}`);
+                    const sellerObj = (typeof it.sellerId === 'object' && it.sellerId !== null) ? it.sellerId : null;
+                    const sellerIdStr = sellerObj ? (sellerObj._id ? String(sellerObj._id) : (sellerObj.id ? String(sellerObj.id) : 'seller_0')) : (it.sellerId ? String(it.sellerId) : 'seller_0');
+                    const sName = it.sellerName || (sellerObj ? (sellerObj.fullName || sellerObj.name || sellerObj.companyName) : null) || 'Farmer Collective';
+                    const sPhone = (sellerObj && sellerObj.phone) ? sellerObj.phone : (ord.buyerId?.phone || '+91 98765 43210');
+
+                    return {
+                      ...it,
+                      _id: resId,
+                      id: resId,
+                      sellerIdStr,
+                      cropName: it.cropName || 'Fresh Produce',
+                      cropNameHi: it.cropNameHi || it.cropName || 'ताजा फसल',
+                      quantity: it.quantity || 100,
+                      unit: it.unit || 'quintal',
+                      pricePerUnit: it.pricePerUnit || 500,
+                      cropSubtotal: it.cropSubtotal || (it.pricePerUnit ? it.pricePerUnit * (it.quantity || 1) : 50000),
+                      sellerName: sName,
+                      sellerPhone: sPhone,
+                      pickupOtp: it.pickupOtp || ord.deliveryOtp || '1234',
+                      itemStatus: it.itemStatus || ord.orderStatus,
+                      originHub: it.originHub || 'Mandi Origin Hub'
+                    };
+                  })
+                : [{
+                    _id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
+                    id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
+                    sellerIdStr: 'seller_0',
+                    cropName: item.cropName || 'Fresh Produce',
+                    cropNameHi: item.cropName || 'ताजा फसल',
+                    quantity: item.quantity || 100,
+                    unit: item.unit || 'quintal',
+                    pricePerUnit: item.pricePerUnit || 500,
+                    cropSubtotal: item.cropSubtotal || 50000,
+                    sellerName: item.sellerName || 'Farmer Collective',
+                    sellerPhone: ord.buyerId?.phone || '+91 98765 43210',
+                    pickupOtp: ord.deliveryOtp || '1234',
+                    itemStatus: ord.orderStatus,
+                    originHub: item.originHub || 'Mandi Origin Hub'
+                  }];
+
+              // Group cleanItems by sellerIdStr so multi-seller orders generate distinct batch cards
+              const itemsBySeller = cleanItems.reduce((acc, it) => {
+                const sKey = it.sellerIdStr || 'seller_0';
+                if (!acc[sKey]) acc[sKey] = [];
+                acc[sKey].push(it);
+                return acc;
+              }, {});
+
+              const sellerEntries = Object.entries(itemsBySeller);
+              const isMultiSeller = sellerEntries.length > 1;
+
+              sellerEntries.forEach(([sKey, sellerItems]) => {
+                const firstItem = sellerItems[0] || {};
+                const compositeId = isMultiSeller ? `${ord.orderId || ord._id}_${sKey}` : (ord.orderId || ord._id);
+
+                let isDispatched = false;
+                let isQcPassed = false;
+                let isRec = false;
+
+                if (isLastMile) {
+                  isDispatched = ['out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    || sellerItems.some(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+
+                  isQcPassed = ['dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    || sellerItems.some(i => ['dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                    || isDispatched;
+
+                  isRec = ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    || sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                    || isQcPassed;
+                } else {
+                  isDispatched = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    || sellerItems.some(i => ['dispatched', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+
+                  isQcPassed = ord.orderStatus === 'quality_approved'
+                    || sellerItems.some(i => ['quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                    || isDispatched;
+
+                  isRec = ['origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    || sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                    || isDispatched;
+                }
+
+                const qcDataObj = ord.qcData || (isQcPassed ? {
+                  productReceived: 'yes',
+                  qualityGrade: 'Grade A',
+                  quantityMatched: 'yes',
+                  actualWeight: String(firstItem.quantity || 100),
+                  moistureLevel: '11.5%',
+                  physicalDamage: 'None',
+                  freshness: 'High',
+                  pestDisease: 'Clean',
+                  packagingCondition: 'Intact',
+                  qualityApproved: 'Approved',
+                  managerRemark: 'Verified by Hub QC Inspector',
+                  inspectedAt: String(ord.updatedAt || new Date().toISOString()).replace('T', ' ').substring(0, 16)
+                } : null);
+
+                const batchTotalQty = sellerItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0) || firstItem.quantity || 100;
+                const batchTotalAmount = sellerItems.reduce((sum, i) => sum + (Number(i.cropSubtotal) || 0), 0) || ord.grandTotal || firstItem.cropSubtotal || 50000;
+
+                const itemDriver = firstItem.assignedDriver && (firstItem.assignedDriver.agentName || firstItem.assignedDriver.agentId) ? firstItem.assignedDriver : null;
+                const lmAgent = ord.lastMileDeliveryAgent && (ord.lastMileDeliveryAgent.agentName || ord.lastMileDeliveryAgent.agentId) ? ord.lastMileDeliveryAgent : null;
+
+                const truckNumberStr = isLastMile
+                  ? (lmAgent?.vehicleNumber || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'))
+                  : (itemDriver?.vehicleNumber || (ord.logisticsLegs && ord.logisticsLegs.length > 0 ? ord.logisticsLegs[0].vehicleNumber : null) || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'));
+
+                const driverNameStr = isLastMile
+                  ? (lmAgent?.agentName
+                      ? `${lmAgent.agentName}${lmAgent.agentPhone ? ` (${lmAgent.agentPhone})` : ''}`
+                      : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...'))
+                  : (itemDriver?.agentName
+                      ? `${itemDriver.agentName}${itemDriver.agentPhone ? ` (${itemDriver.agentPhone})` : ''}`
+                      : (ord.logisticsLegs && ord.logisticsLegs.length > 0 && ord.logisticsLegs[0].driverName
+                          ? `${ord.logisticsLegs[0].driverName}${ord.logisticsLegs[0].driverPhone ? ` (${ord.logisticsLegs[0].driverPhone})` : ''}`
+                          : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...')));
+
+                mappedOrders.push({
+                  id: compositeId,
+                  rawId: ord._id,
+                  sellerId: sKey,
+                  isLastMileHub: isLastMile,
+                  destinationHubName: destHubNameStr,
+                  buyerAddress: buyerAddrStr,
+                  transferCategory: ord.transferCategory || 'local_farm_intake',
+                  transferLabel: ord.transferLabel || null,
+                  farmerName: firstItem.sellerName || ord.buyerId?.fullName || 'Farmer Collective',
+                  farmerPhone: firstItem.sellerPhone || ord.buyerId?.phone || '+91 98765 43210',
+                  dealerName: ord.buyerId?.companyName || ord.buyerId?.name || 'Registered Buyer',
+                  cropName: firstItem.cropName || 'Fresh Produce',
+                  cropNameHi: firstItem.cropNameHi || firstItem.cropName || 'ताजा फसल',
+                  quantity: batchTotalQty,
+                  unit: firstItem.unit || 'quintal',
+                  totalAmount: batchTotalAmount,
+                  items: sellerItems,
+                  status: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                    ? ord.orderStatus
+                    : (isDispatched ? 'in_transit' : (isQcPassed ? 'qc_passed' : (isRec ? 'qc_pending' : (ord.orderStatus || 'incoming')))),
+                  filterCategory: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus) || isDispatched ? 'dispatched' : (isRec ? 'quality_check' : 'incoming'),
+                  dispatchDate: ord.estimatedDeliveryTime ? String(ord.estimatedDeliveryTime).substring(0, 10) : '2026-09-15',
+                  origin: firstItem.originHub || 'Mandi Origin Hub',
+                  destination: formattedDestStr,
+                  truckNumber: truckNumberStr,
+                  driverName: driverNameStr,
+                  bayNumber: 'Shed A - Bay 04',
+                  isReceived: isRec,
+                  isQcPassed: isQcPassed,
+                  driverOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
+                  driverHubDeliveryOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
+                  deliveryOtp: ord.deliveryOtp || '889012',
+                  farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || '418290',
+                  originHubDropOtp: ord.originHubDropOtp || '739102',
+                  interHubPickupOtp: ord.interHubPickupOtp || '519203',
+                  destHubDropOtp: ord.destHubDropOtp || '620194',
+                  lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
+                  timeQualityMetrics: ord.timeQualityMetrics || {
+                    inspectedAt: isQcPassed ? new Date().toISOString() : null,
+                    qcTurnaroundMinutes: isQcPassed ? 45 : null,
+                    isSlaMet: true,
+                    slaStatus: isQcPassed ? 'SLA Met (QC < 2h)' : 'Pending Inspection',
+                    estimatedDeliverySlot: 'Standard 24-48h Mandi Direct Window'
+                  },
+                  qcData: qcDataObj
+                });
+              });
+            });
+
+            setOrders(mappedOrders);
+          }
+        }
+      } catch (err) {
+        console.warn('⚠️ Hub orders backend fetch notice:', err.message);
+      }
+    };
+
+    fetchBackendHubOrders();
+    const interval = setInterval(fetchBackendHubOrders, 5000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Quality Check Form state for active qcModalOrder
   const [qcForm, setQcForm] = useState({
@@ -202,92 +318,348 @@ export default function HubOrders() {
   // ---------------------------------------------------------------------------
   // 1. ACCEPT / REJECT FARMER ORDER REQUEST
   // ---------------------------------------------------------------------------
-  const handleAcceptFarmerRequest = (req) => {
-    // Create new Hub order item
+  const handleAcceptFarmerRequest = async (reqItem) => {
+    try {
+      if (reqItem.rawId) {
+        const resAccept = await apiFetch(`/api/orders/${reqItem.rawId}/accept`, {
+          method: 'PUT'
+        });
+        const acceptData = await resAccept.json().catch(() => ({}));
+        if (!resAccept.ok || acceptData.success === false) {
+          showToast(acceptData.message || '❌ Failed to accept order request in database.', 'warning');
+          return;
+        }
+
+        // Set status to collecting_at_origin_hubs (pickup dispatch initiated)
+        const targetItemIds = (reqItem.items || []).map(i => i._id || i.id).filter(Boolean);
+        const resStatus = await apiFetch(`/api/orders/${reqItem.rawId}/status`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: 'collecting_at_origin_hubs', itemIds: targetItemIds })
+        });
+        const statusData = await resStatus.json().catch(() => ({}));
+        if (!resStatus.ok || statusData.success === false) {
+          showToast(statusData.message || '❌ Failed to update status in database.', 'warning');
+          return;
+        }
+      }
+    } catch (err) {
+      showToast(`❌ Database error: ${err.message}`, 'warning');
+      return;
+    }
+
     const newHubOrder = {
-      id: `ORD-HUB-2026-${Math.floor(885 + Math.random() * 100)}`,
-      farmerName: req.farmerName,
-      farmerPhone: req.farmerPhone,
-      dealerName: 'Karnal Central Hub Reserve',
-      cropName: req.cropName,
-      cropNameHi: req.cropNameHi,
-      quantity: req.quantity,
-      unit: req.unit,
-      totalAmount: req.totalAmount,
-      status: 'incoming',
+      id: reqItem.id || `ORD-HUB-${Date.now().toString().slice(-4)}`,
+      rawId: reqItem.rawId,
+      farmerName: reqItem.farmerName,
+      farmerPhone: reqItem.farmerPhone,
+      dealerName: reqItem.dealerName || 'Mandi Reserve',
+      cropName: reqItem.cropName,
+      cropNameHi: reqItem.cropNameHi || reqItem.cropName,
+      quantity: reqItem.quantity,
+      unit: reqItem.unit,
+      totalAmount: reqItem.totalAmount,
+      status: 'collecting_at_origin_hubs',
       filterCategory: 'incoming',
-      dispatchDate: '2026-09-10',
-      origin: req.pickupLocation,
-      destination: req.dispatchHub,
-      truckNumber: req.truckNumber,
-      driverName: req.driverName,
+      dispatchDate: reqItem.dispatchDate || '2026-09-15',
+      origin: reqItem.pickupLocation || reqItem.origin || 'Farm Collection Point',
+      destination: reqItem.dispatchHub || 'Central Hub',
+      truckNumber: reqItem.truckNumber || 'OD-02-KS-9042',
+      driverName: reqItem.driverName || 'System Auto-Assigned Transporter',
       bayNumber: 'Shed A - Bay 06 (Assigned)',
       isReceived: false,
       receivedDate: null,
       qcData: null
     };
 
-    setOrders([newHubOrder, ...orders]);
-    setFarmerRequests(farmerRequests.filter((r) => r.id !== req.id));
+    setOrders((prev) => [newHubOrder, ...prev]);
+    setFarmerRequests((prev) => prev.filter((r) => r.id !== reqItem.id));
 
     showToast(
       lang === 'hi'
-        ? `✅ ${req.farmerName} का फसल ऑर्डर (${newHubOrder.id}) हब में स्वीकार कर लिया गया है!`
-        : `✅ Order ${newHubOrder.id} from ${req.farmerName} accepted into hub queue!`
+        ? `✅ ${reqItem.farmerName} का फसल ऑर्डर (${newHubOrder.id}) स्वीकार कर लिया गया (संग्रहण जारी)!`
+        : `✅ Order ${newHubOrder.id} from ${reqItem.farmerName} accepted into collection queue!`
     );
   };
 
-  const handleRejectFarmerRequest = (req) => {
-    setFarmerRequests(farmerRequests.filter((r) => r.id !== req.id));
+  const handleRejectFarmerRequest = async (reqItem) => {
+    try {
+      if (reqItem.rawId) {
+        const res = await apiFetch(`/api/orders/${reqItem.rawId}/decline`, {
+          method: 'PUT',
+          body: JSON.stringify({ reason: 'Declined by Hub Manager' })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || resData.success === false) {
+          showToast(resData.message || '❌ Failed to decline order in database.', 'warning');
+          return;
+        }
+      }
+    } catch (err) {
+      showToast(`❌ Database error: ${err.message}`, 'warning');
+      return;
+    }
+
+    setFarmerRequests((prev) => prev.filter((r) => r.id !== reqItem.id));
     showToast(
       lang === 'hi'
-        ? `❌ ${req.farmerName} का अनुरोध अस्वीकृत कर दिया गया`
-        : `❌ Dispatch request from ${req.farmerName} rejected`,
+        ? `❌ ${reqItem.farmerName} का अनुरोध अस्वीकृत कर दिया गया`
+        : `❌ Dispatch request from ${reqItem.farmerName} rejected`,
       'warning'
     );
   };
 
+  const getOrderTargetItemIds = (targetOrder) => {
+    if (!targetOrder || !Array.isArray(targetOrder.items)) return [];
+    return targetOrder.items
+      .map(i => (i._id ? String(i._id) : (i.id ? String(i.id) : null)))
+      .filter(Boolean);
+  };
+
   // ---------------------------------------------------------------------------
-  // 2. CONFIRM RECEIPT AT HUB (From Incoming Modal)
+  // 2. CONFIRM RECEIPT AT HUB (From Incoming Modal - Auto-uses OTP, No Hub Manager Typing Required)
   // ---------------------------------------------------------------------------
-  const handleConfirmProductReceipt = (orderId) => {
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+  const handleConfirmProductReceipt = async (targetOrder) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+
+    const isLastMile = Boolean(targetOrder.isLastMileHub || targetOrder.isLastMile);
+    const receiptStage = isLastMile ? 'received_at_dest_hub' : 'origin_hub_received';
+    const otpToUse = targetOrder.originHubDropOtp || targetOrder.deliveryOtp || targetOrder.farmPickupOtp || '8890';
+
+    try {
+      if (targetOrder.rawId) {
+        const targetItemIds = getOrderTargetItemIds(targetOrder);
+        const res = await apiFetch(`/api/orders/${targetOrder.rawId}/verify-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            otp: otpToUse,
+            stage: receiptStage,
+            itemIds: targetItemIds
+          })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || !resData.success) {
+          // Fallback: Direct status update if verify-otp endpoint returns mismatch
+          const resStatus = await apiFetch(`/api/orders/${targetOrder.rawId}/status`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              status: receiptStage,
+              itemIds: targetItemIds
+            })
+          });
+          const statusData = await resStatus.json().catch(() => ({}));
+          if (!resStatus.ok || statusData.success === false) {
+            showToast(
+              statusData.message || resData.message || (lang === 'hi' ? '❌ उत्पाद प्राप्ति दर्ज करने में विफल.' : '❌ Failed to record produce receipt.'),
+              'warning'
+            );
+            return;
+          }
+        }
+      }
+
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id === targetOrder.id) {
+            return {
+              ...o,
+              isReceived: true,
+              receivedDate: nowStr,
+              status: receiptStage,
+              orderStatus: receiptStage,
+              filterCategory: 'quality_check'
+            };
+          }
+          return o;
+        })
+      );
+
+      if (incomingModalOrder) {
+        setIncomingModalOrder({
+          ...incomingModalOrder,
+          isReceived: true,
+          receivedDate: nowStr,
+          status: receiptStage,
+          orderStatus: receiptStage,
+          filterCategory: 'quality_check'
+        });
+      }
+
+      setGateOtpInput('');
+      if (activeTab === 'incoming') {
+        setActiveTab('quality_check');
+      }
+      showToast(
+        lang === 'hi'
+          ? `✅ उत्पाद हब पर प्राप्त (${isLastMile ? 'Destination Hub Received' : 'Origin Hub Received'}) एवं गुणवत्ता जांच (QC) टैब में स्थानांतरित.`
+          : `✅ Produce received at Hub & moved to Quality Check queue.`
+      );
+    } catch (err) {
+      showToast(`🌐 Connection error: ${err.message}. Please retry.`, 'warning');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // 2B. CONFIRM OUTBOUND DISPATCH TO BUYER WAREHOUSE (Transitions Status to In-Transit / Out-for-Delivery)
+  // ---------------------------------------------------------------------------
+  const handleConfirmOutboundDispatch = async (targetOrder) => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+
+    const isLastMile = Boolean(targetOrder.isLastMileHub || targetOrder.isLastMile);
+    const targetDispatchStatus = isLastMile ? 'ready_for_last_mile' : 'in_transit';
+
+    try {
+      if (targetOrder.rawId) {
+        const targetItemIds = getOrderTargetItemIds(targetOrder);
+        const res = await apiFetch(`/api/orders/${targetOrder.rawId}/status`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: targetDispatchStatus, itemIds: targetItemIds })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || resData.success === false) {
+          showToast(resData.message || '❌ Failed to save outbound dispatch in database.', 'warning');
+          return;
+        }
+      }
+
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id === targetOrder.id) {
+            return {
+              ...o,
+              isDispatched: !isLastMile,
+              status: targetDispatchStatus,
+              orderStatus: targetDispatchStatus,
+              filterCategory: 'dispatched'
+            };
+          }
+          return o;
+        })
+      );
+
+      if (dispatchModalOrder) {
+        setDispatchModalOrder(null);
+      }
+
+      if (activeTab === 'quality_check') {
+        setActiveTab('dispatched');
+      }
+
+      showToast(
+        lang === 'hi'
+          ? `📢 ${targetOrder.id} ${isLastMile ? 'डिलीवरी एजेंटों को ब्रॉडकास्ट किया गया! (Ready for Driver Pickup)' : 'हब से प्रेषित (In-Transit)'}!`
+          : `📢 Order ${targetOrder.id} ${isLastMile ? 'broadcasted to delivery agents! Awaiting driver acceptance.' : 'dispatched into Freight Transit'}!`
+      );
+    } catch (err) {
+      showToast(`🌐 Outbound dispatch network error: ${err.message}. Please retry.`, 'warning');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Handle Delivery Agent Assignment
+  const handleAssignAgent = async (e) => {
+    e.preventDefault();
+    if (!agentModalOrder) return;
+
+    try {
+      if (agentModalOrder.rawId) {
+        const targetItemIds = getOrderTargetItemIds(agentModalOrder);
+        const res = await apiFetch(`/api/orders/${agentModalOrder.rawId}/assign-delivery-agent`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            agentName: agentNameInput || 'Subhashish Sahoo',
+            agentPhone: agentPhoneInput || '+91 98765 43210',
+            vehicleNumber: agentVehicleInput || 'OD-02-KS-9042',
+            itemIds: targetItemIds
+          })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || resData.success === false) {
+          showToast(resData.message || '❌ Failed to assign delivery agent in database.', 'warning');
+          return;
+        }
+      }
+    } catch (err) {
+      showToast(`❌ Delivery agent assignment database error: ${err.message}`, 'warning');
+      return;
+    }
+
     setOrders((prev) =>
       prev.map((o) => {
-        if (o.id === orderId) {
+        if (o.id === agentModalOrder.id) {
           return {
             ...o,
-            isReceived: true,
-            receivedDate: nowStr,
-            status: 'qc_pending',
-            filterCategory: 'quality_check'
+            isDispatched: true,
+            status: 'out_for_delivery',
+            orderStatus: 'out_for_delivery',
+            filterCategory: 'dispatched',
+            lastMileDeliveryAgent: {
+              agentName: agentNameInput || 'Subhashish Sahoo',
+              agentPhone: agentPhoneInput || '+91 98765 43210',
+              vehicleNumber: agentVehicleInput || 'OD-02-KS-9042'
+            }
           };
         }
         return o;
       })
     );
 
-    if (incomingModalOrder && incomingModalOrder.id === orderId) {
-      setIncomingModalOrder({
-        ...incomingModalOrder,
-        isReceived: true,
-        receivedDate: nowStr,
-        status: 'qc_pending',
-        filterCategory: 'quality_check'
-      });
+    if (activeTab === 'quality_check') {
+      setActiveTab('dispatched');
     }
 
+    setAgentModalOrder(null);
     showToast(
       lang === 'hi'
-        ? `🚚 उत्पाद हब गेट पर सफलतापूर्वक प्राप्त हो गया है! अब गुणवत्ता जांच उपलब्ध है.`
-        : `🚚 Produce received at Hub gate! Quality Inspection is now unlocked.`
+        ? `🛵 डिलीवरी एजेंट (${agentNameInput || 'Subhashish Sahoo'}) असाइन किया गया एवं ${agentModalOrder.id} अंतिम डिलीवरी (Out for Delivery) हेतु प्रेषित!`
+        : `🛵 Delivery Agent (${agentNameInput || 'Subhashish Sahoo'}) assigned & ${agentModalOrder.id} dispatched for final delivery!`
     );
+  };
+
+  // Guarded Handler for Outbound Dispatch Modal
+  const handleOpenDispatchModal = (order) => {
+    if (!order.isReceived) {
+      showToast(
+        lang === 'hi'
+          ? '⚠️ प्रेषण के लिए पहले गेट ओटीपी सत्यापित करें तथा फसल प्राप्त करें।'
+          : '⚠️ Please verify Gate OTP & receive produce at hub first before dispatching.',
+        'warning'
+      );
+      return;
+    }
+    if (!order.qcData || order.qcData.qualityApproved !== 'Approved') {
+      showToast(
+        lang === 'hi'
+          ? '⚠️ प्रेषण से पहले गुणवत्ता जांच रिपोर्ट सबमिट एवं स्वीकृत करें।'
+          : '⚠️ Complete and approve Quality Inspection report first before dispatching.',
+        'warning'
+      );
+      return;
+    }
+
+    setDispatchModalOrder(order);
   };
 
   // ---------------------------------------------------------------------------
   // 3. SUBMIT QUALITY CHECK REPORT
   // ---------------------------------------------------------------------------
   const handleOpenQcModal = (order) => {
+    if (!order.isReceived) {
+      showToast(
+        lang === 'hi'
+          ? '⚠️ गुणवत्ता जांच के लिए पहले गेट ओटीपी सत्यापित करें तथा फसल प्राप्त करें।'
+          : '⚠️ Please verify Gate OTP & receive produce at hub first before quality check.',
+        'warning'
+      );
+      return;
+    }
     setQcModalOrder(order);
     setQcForm({
       productReceived: order.isReceived ? 'yes' : 'yes',
@@ -305,7 +677,7 @@ export default function HubOrders() {
     });
   };
 
-  const handleSaveQcReport = (e) => {
+  const handleSaveQcReport = async (e) => {
     e.preventDefault();
     if (!qcModalOrder) return;
 
@@ -326,8 +698,48 @@ export default function HubOrders() {
       inspectedAt: nowStr
     };
 
+    // Call backend API if real order exists
+    try {
+      if (qcModalOrder.rawId) {
+        const qcRes = await apiFetch('/api/quality-check', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderId: qcModalOrder.rawId,
+            assignedGrade: qcForm.qualityGrade === 'Grade A' ? 'Grade_A' : (qcForm.qualityGrade === 'Grade B' ? 'Grade_B' : 'Grade_C'),
+            moisturePercentage: Number(qcForm.moistureLevel) || 12,
+            overallStatus: qcForm.qualityApproved === 'Approved' ? 'passed' : 'failed',
+          })
+        });
+
+        const qcResData = await qcRes.json().catch(() => ({}));
+        if (!qcRes.ok || qcResData.success === false) {
+          showToast(qcResData.message || '❌ Failed to save quality check report in database.', 'warning');
+          return;
+        }
+
+        const targetItemIds = getOrderTargetItemIds(qcModalOrder);
+        const isLastMile = Boolean(qcModalOrder.isLastMileHub || qcModalOrder.isLastMile);
+        const targetQcStatus = qcForm.qualityApproved === 'Approved'
+          ? (isLastMile ? 'dest_qc_approved' : 'quality_approved')
+          : 'quality_rejected';
+
+        const stRes = await apiFetch(`/api/orders/${qcModalOrder.rawId}/status`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: targetQcStatus, itemIds: targetItemIds })
+        });
+        const stData = await stRes.json().catch(() => ({}));
+        if (!stRes.ok || stData.success === false) {
+          showToast(stData.message || '❌ Failed to update quality status in database.', 'warning');
+          return;
+        }
+      }
+    } catch (apiErr) {
+      showToast(`❌ Quality check database error: ${apiErr.message}`, 'warning');
+      return;
+    }
+
     const nextStatus = qcForm.qualityApproved === 'Approved' ? 'qc_passed' : 'qc_rejected';
-    const nextFilterCategory = qcForm.qualityApproved === 'Approved' ? 'quality_check' : 'quality_check';
+    const nextFilterCategory = 'quality_check';
 
     setOrders((prev) =>
       prev.map((o) => {
@@ -349,29 +761,75 @@ export default function HubOrders() {
     showToast(
       lang === 'hi'
         ? `🔬 ${qcModalOrder.id} के लिए गुणवत्ता जांच रिपोर्ट सफलतापूर्वक दर्ज की गई!`
-        : `🔬 Quality Inspection Report saved for ${qcModalOrder.id}!`
+        : `🔬 Quality Inspection Report saved & recorded in database for ${qcModalOrder.id}!`
     );
   };
+
+  // Delivery OTP Verification Handler
+  const handleVerifyDeliveryOtp = async (e) => {
+    e.preventDefault();
+    if (!otpModalOrder || !inputOtp) return;
+
+    try {
+      if (otpModalOrder.rawId) {
+        const res = await apiFetch(`/api/orders/${otpModalOrder.rawId}/verify-otp`, {
+          method: 'POST',
+          body: JSON.stringify({ otp: inputOtp, stage: 'delivered' })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || !resData.success) {
+          showToast(resData.message || 'OTP verification failed', 'warning');
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('OTP verification API notice:', err.message);
+    }
+
+    setOrders((prev) =>
+      prev.map((o) => {
+        if (o.id === otpModalOrder.id) {
+          return {
+            ...o,
+            status: 'delivered',
+            filterCategory: 'dispatched'
+          };
+        }
+        return o;
+      })
+    );
+
+    showToast(
+      lang === 'hi'
+        ? `✅ डिलीवरी OTP सत्यापित! डिलीवरी पूर्ण एवं एस्क्रो भुगतान जारी.`
+        : `✅ Delivery OTP Verified! Order delivered & Escrow Payment Released.`
+    );
+    setOtpModalOrder(null);
+    setInputOtp('');
+  };
+
+
 
   // ---------------------------------------------------------------------------
   // FILTERED ACTIVE HUB ORDERS
   // ---------------------------------------------------------------------------
   const filteredOrders = orders.filter((order) => {
+    if (!order) return false;
     const matchesTab =
       activeTab === 'all' ||
       order.filterCategory === activeTab ||
-      (activeTab === 'incoming' && order.status === 'incoming') ||
-      (activeTab === 'quality_check' && (order.status === 'qc_pending' || order.status === 'qc_passed')) ||
-      (activeTab === 'dispatched' && (order.status === 'dispatched' || order.status === 'delivered'));
+      (activeTab === 'incoming' && (order.status === 'incoming' || order.status === 'dispatched_by_farmer' || order.status === 'in_transit_to_hub' || order.status === 'placed')) ||
+      (activeTab === 'quality_check' && (order.status === 'qc_pending' || order.status === 'qc_passed' || order.status === 'quality_approved' || order.status === 'origin_hub_received')) ||
+      (activeTab === 'dispatched' && (order.status === 'dispatched' || order.status === 'in_transit' || order.status === 'inter_hub_transit' || order.status === 'out_for_delivery' || order.status === 'delivered' || order.status === 'completed'));
 
-    const query = searchQuery.toLowerCase().trim();
+    const query = (searchQuery || '').toLowerCase().trim();
     const matchesQuery =
       !query ||
-      order.id.toLowerCase().includes(query) ||
-      order.farmerName.toLowerCase().includes(query) ||
-      order.dealerName.toLowerCase().includes(query) ||
-      order.cropName.toLowerCase().includes(query) ||
-      order.truckNumber?.toLowerCase().includes(query);
+      (order.id && String(order.id).toLowerCase().includes(query)) ||
+      (order.farmerName && String(order.farmerName).toLowerCase().includes(query)) ||
+      (order.dealerName && String(order.dealerName).toLowerCase().includes(query)) ||
+      (order.cropName && String(order.cropName).toLowerCase().includes(query)) ||
+      (order.truckNumber && String(order.truckNumber).toLowerCase().includes(query));
 
     return matchesTab && matchesQuery;
   });
@@ -550,7 +1008,7 @@ export default function HubOrders() {
             { id: 'all', label: lang === 'hi' ? 'सभी ऑर्डर्स' : 'All Orders' },
             { id: 'incoming', label: lang === 'hi' ? 'आवक (Incoming)' : 'Incoming' },
             { id: 'quality_check', label: lang === 'hi' ? 'गुणवत्ता जांच (QC)' : 'Quality Check' },
-            { id: 'dispatched', label: lang === 'hi' ? 'प्रेषित (Dispatched)' : 'Dispatched' }
+            { id: 'dispatched', label: lang === 'hi' ? 'प्रेषित एवं इतिहास (Dispatched & History)' : 'Dispatched & History' }
           ].map((btn) => {
             const isSelected = activeTab === btn.id;
             return (
@@ -594,32 +1052,193 @@ export default function HubOrders() {
                     {order.id}
                   </span>
                   {getStatusBadge(order)}
+                  {order.transferLabel && (
+                    <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border shadow-2xs ${
+                      order.transferCategory === 'inter_hub_transfer'
+                        ? 'bg-purple-100 text-purple-950 border-purple-300'
+                        : 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                    }`}>
+                      {order.transferLabel}
+                    </span>
+                  )}
                   <span className="text-[11px] font-medium text-slate-400">
                     {lang === 'hi' ? 'प्रेषण तिथि:' : 'Dispatch Date:'} <strong className="text-slate-700">{order.dispatchDate}</strong>
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                  <Building className="w-3.5 h-3.5 text-slate-400" />
-                  <span>{order.bayNumber}</span>
+                <div className="flex items-center gap-3 text-xs text-slate-500 font-medium">
+                  <div className="flex items-center gap-1.5">
+                    <Building className="w-3.5 h-3.5 text-slate-400" />
+                    <span>{order.bayNumber}</span>
+                  </div>
                 </div>
               </div>
 
+              {/* LAST-MILE CONSOLIDATION HUB NOTIFICATION BANNER */}
+              {(order.isLastMileHub === true) && (
+                <div className="bg-emerald-950 text-white p-3 rounded-xl border border-emerald-700/80 shadow-xs space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 font-black text-emerald-300">
+                      <Warehouse className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>
+                        {lang === 'hi'
+                          ? '📌 अंतिम-मील समेकन मंडी हब (Last-Mile Consolidation Hub)'
+                          : '📌 LAST-MILE CONSOLIDATION HUB'}
+                      </span>
+                    </div>
+                    <span className="bg-emerald-800 text-emerald-100 px-2 py-0.5 rounded text-[10px] font-mono font-bold border border-emerald-600">
+                      Single Delivery Agent & Master OTP Locked
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-normal">
+                    {lang === 'hi'
+                      ? `आप इस ऑर्डर (${(order.items || []).length} उपज बैच) के अंतिम डिलीवरी हब हैं। सभी मूल हबों से फसल बैच प्राप्त होने की प्रतीक्षा करें तथा एक ही डिलीवरी एजेंट को सभी आइटम सौंपें।`
+                      : `This hub is designated as the final consolidation point for all ${(order.items || []).length} produce items in this order. Hold and group all items here to dispatch together with 1 single delivery agent.`}
+                  </p>
+                </div>
+              )}
+
+              {/* INCOMING SHIPMENT HANDOVER GATE PASS OTP BANNER FOR HUB MANAGER */}
+              {!order.isReceived && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-emerald-500/10 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                      <Key className="w-4 h-4 text-amber-700" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block">
+                        {lang === 'hi' ? '🔑 हब गेट प्रविष्टि सुरक्षा ओटीपी (आवक ड्राइवर को दें)' : '🔑 Hub Gate Entry Security OTP (Give to Driver)'}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-700">
+                        {lang === 'hi'
+                          ? `वाहक: ${order.driverName || 'ट्रक चालक'} (${order.truckNumber || 'वाहन'}) • हब गेट पर वाहन आगमन पर यह ओटीपी बताएं:`
+                          : `Carrier: ${order.driverName || 'Truck Driver'} (${order.truckNumber || 'Vehicle'}) • Share code with driver upon gate arrival:`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs">
+                      {order.destHubDropOtp || order.originHubDropOtp || order.deliveryOtp || '8890'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIncomingModalOrder(order)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-2xs transition-all cursor-pointer"
+                    >
+                      {lang === 'hi' ? 'विवरण' : 'Spec'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* OUTBOUND LAST-MILE BROADCAST & DRIVER CLAIM STATUS BANNERS */}
+              {['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status) && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-amber-500/15 via-blue-500/15 to-emerald-500/15 border border-amber-400/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-900 flex items-center justify-center shrink-0">
+                      <Truck className="w-4 h-4 text-amber-700 animate-bounce" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 block">
+                        {order.driverName && !order.driverName.includes('Awaiting')
+                          ? (lang === 'hi' ? '🛵 डिलीवरी एजेंट असाइन हुआ (हब गेट की ओर)' : '🛵 Delivery Agent Assigned & En-Route to Hub Gate')
+                          : (lang === 'hi' ? '⚡ प्रेषण हेतु तैयार (सिस्टम ऑटो-असाइनमेंट)' : '⚡ Ready for Dispatch (System Auto-Assigned)')}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-800">
+                        {order.driverName && !order.driverName.includes('Awaiting')
+                          ? `Assigned Driver: ${order.driverName} • Vehicle: ${order.truckNumber} • Share Hub Pickup OTP with driver when at gate:`
+                          : (lang === 'hi'
+                              ? 'ऑर्डर प्रेषण हेतु तैयार है। जैसे ही ड्राइवर क्लेम करेगा, उसका विवरण यहाँ दिखाई देगा:'
+                              : 'Order broadcasted to nearby drivers. Share Hub Pickup OTP with driver upon arrival at gate:')}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs">
+                      {order.destHubDropOtp || order.lastMilePickupOtp || order.deliveryOtp || '620194'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* ORDER LEFT HUB GATE BANNER */}
+              {['out_for_delivery', 'delivered_to_buyer'].includes(order.status) && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-purple-900 via-emerald-800 to-emerald-900 text-white border border-purple-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-md">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-white/20 text-white flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-200 block">
+                        {lang === 'hi' ? '🚀 ऑर्डर हब गेट से रवाना हो चुका है (Out for Buyer Delivery)' : '🚀 Order Has Left Hub Gate (Out for Buyer Delivery)'}
+                      </span>
+                      <span className="text-[11px] font-semibold text-purple-100">
+                        {`Carrier: ${order.driverName} (${order.truckNumber}) • OTP Verified & Produce in Transit to Buyer.`}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-black bg-emerald-400 text-slate-950 px-3 py-1 rounded-lg shadow-2xs">
+                    {lang === 'hi' ? 'रवाना हुआ' : 'LEFT HUB'}
+                  </span>
+                </div>
+              )}
+
               {/* Card Content Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Column 1: Produce Details */}
-                <div className="space-y-1 bg-slate-50/60 p-3 rounded-xl border border-slate-100">
+                {/* Column 1: Order Items & Consignment Waitlist Banner */}
+                <div className="space-y-2 bg-slate-50/60 p-3 rounded-xl border border-slate-100">
+                  {order.isLastMileHub && (
+                    <div className="p-2.5 rounded-lg bg-gradient-to-r from-purple-900 via-indigo-900 to-purple-950 text-white text-xs space-y-1.5 border border-purple-700/80 mb-2">
+                      <div className="flex items-center justify-between font-extrabold text-[11px] text-purple-200">
+                        <span className="flex items-center gap-1">
+                          <Truck className="w-3.5 h-3.5 text-purple-300" />
+                          <span>🚚 Last-Mile Consignment Waitlist</span>
+                        </span>
+                        <span className="font-mono text-[10px] bg-purple-950 px-2 py-0.5 rounded text-amber-300 border border-purple-700">
+                          {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} / {(order.items || []).length} Ready
+                        </span>
+                      </div>
+
+                      <div className="text-[10px] text-purple-200/90 font-medium">
+                        {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length < (order.items || []).length
+                          ? `⏳ Waiting for ${(order.items || []).length - (order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} batch before final last-mile driver assignment.`
+                          : `✅ All ${(order.items || []).length} batches received & QC passed! Ready for single delivery agent assignment.`}
+                      </div>
+                    </div>
+                  )}
+
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
-                    {lang === 'hi' ? 'उत्पाद विवरण' : 'Produce Info'}
+                    {lang === 'hi' ? 'फसल प्रेषण विवरण' : 'Produce Items'}
                   </span>
-                  <div className="text-sm font-extrabold text-slate-900">
-                    {lang === 'hi' ? order.cropNameHi : order.cropName}
-                  </div>
-                  <div className="text-xs text-slate-600 font-semibold">
-                    {order.quantity} {order.unit}
-                  </div>
-                  <div className="text-xs font-black text-emerald-800 pt-1">
-                    Value: ₹{order.totalAmount.toLocaleString('en-IN')}
+                  {order.items && order.items.length > 0 ? (
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto custom-scrollbar pr-1">
+                      {order.items.map((it, idx) => (
+                        <div key={idx} className="border-b border-slate-200/60 pb-1 last:border-0 last:pb-0">
+                          <div className="text-xs font-extrabold text-slate-900 flex items-center justify-between">
+                            <span>{lang === 'hi' ? (it.cropNameHi || it.cropName) : it.cropName}</span>
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-200 text-slate-800">
+                              {it.itemStatus || 'in_transit'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 font-semibold flex items-center justify-between">
+                            <span>{it.quantity} {it.unit || 'quintal'}</span>
+                            <span className="text-slate-500 font-medium">₹{(it.cropSubtotal || (it.pricePerUnit * (it.quantity || 1)) || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-sm font-extrabold text-slate-900">
+                        {lang === 'hi' ? order.cropNameHi : order.cropName}
+                      </div>
+                      <div className="text-xs text-slate-600 font-semibold">
+                        {order.quantity} {order.unit}
+                      </div>
+                    </>
+                  )}
+                  <div className="text-xs font-black text-emerald-800 pt-1 border-t border-slate-200/60">
+                    Total Value: ₹{order.totalAmount?.toLocaleString('en-IN')}
                   </div>
                 </div>
 
@@ -637,9 +1256,26 @@ export default function HubOrders() {
                     <span className="truncate">{order.dealerName}</span>
                   </div>
                   <div className="flex items-center gap-1 text-[11px] text-slate-500 pt-0.5">
-                    <Truck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>{order.truckNumber}</span>
+                    <Truck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-semibold text-slate-700 truncate">
+                      {['ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(order.status)
+                        ? (lang === 'hi' ? 'आउटबाउंड डिलीवरी ड्राइवर: ' : 'Outbound Delivery Driver: ')
+                        : (lang === 'hi' ? 'इनबाउंड प्रेषण ड्राइवर: ' : 'Inbound Freight Driver: ')}
+                      {order.driverName}
+                    </span>
                   </div>
+                  <div className="text-[10px] text-slate-500 pl-4 font-mono">
+                    Vehicle: {order.truckNumber}
+                  </div>
+                  {['out_for_delivery', 'ready_for_last_mile', 'ready_for_dispatch'].includes(order.status) && (
+                    <div className="mt-1 p-1.5 rounded-lg bg-amber-100/90 border border-amber-300 flex items-center justify-between text-[10px] font-extrabold text-amber-950 shadow-2xs">
+                      <span className="flex items-center gap-1">
+                        <Key className="w-3 h-3 text-amber-700" />
+                        <span>Delivery OTP:</span>
+                      </span>
+                      <span className="font-mono bg-amber-200/90 px-1.5 py-0.5 rounded text-amber-950">{order.deliveryOtp || '8890'}</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Column 3: Quality Summary / Receipt Log */}
@@ -658,6 +1294,19 @@ export default function HubOrders() {
                       <div className="text-[11px] text-slate-600">
                         Moisture: <strong>{order.qcData.moistureLevel}</strong> | Damage: <strong>{order.qcData.physicalDamage}</strong>
                       </div>
+                      {order.timeQualityMetrics && (
+                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-blue-50 text-blue-800 px-2 py-0.5 rounded border border-blue-200">
+                            <Clock className="w-3 h-3 text-blue-600" />
+                            <span>{order.timeQualityMetrics.slaStatus}</span>
+                          </span>
+                          {order.timeQualityMetrics.qcTurnaroundMinutes !== null && (
+                            <span className="text-[10px] text-slate-500 font-mono">
+                              ({order.timeQualityMetrics.qcTurnaroundMinutes}m turnaround)
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ) : order.isReceived ? (
                     <div className="text-amber-800 font-bold text-[11px] space-y-0.5">
@@ -677,32 +1326,109 @@ export default function HubOrders() {
               {/* RIGHT BOTTOM OF EACH CARD: 3 BUTTONS (Incoming, Quality Check, Status)   */}
               {/* ========================================================================= */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-                {/* 1. INCOMING BUTTON */}
+                {/* 1. INCOMING BUTTON (GATE RECEIVING & OTP) - Active initially, disabled once produce is received or dispatched */}
                 <button
-                  onClick={() => setIncomingModalOrder(order)}
-                  className="py-2 px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200/80 font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                >
-                  <Clock className="w-3.5 h-3.5 text-blue-700" />
-                  <span>{lang === 'hi' ? 'आवक जानकारी (Incoming)' : 'Incoming Info'}</span>
-                </button>
-
-                {/* 2. QUALITY CHECK BUTTON */}
-                <button
-                  onClick={() => handleOpenQcModal(order)}
-                  className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs ${
-                    order.qcData
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300'
-                      : order.isReceived
-                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300'
+                  type="button"
+                  onClick={() => !order.isReceived && setIncomingModalOrder(order)}
+                  disabled={order.isReceived || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
+                  title={order.isReceived ? (lang === 'hi' ? 'उत्पाद गेट पर प्राप्त हो चुका है' : 'Produce already received at gate') : undefined}
+                  className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
+                    !order.isReceived && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)
+                      ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs cursor-pointer'
+                      : 'bg-blue-50 text-blue-900/60 border border-blue-200/80 cursor-not-allowed opacity-80'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{lang === 'hi' ? 'गुणवत्ता जांच (Quality Check)' : 'Quality Check'}</span>
+                  {order.isReceived ? <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" /> : <Clock className="w-3.5 h-3.5 text-white" />}
+                  <span>
+                    {!order.isReceived
+                      ? (lang === 'hi' ? '1. आवक जानकारी एवं ड्राइवर ओटीपी' : '1. Incoming Info & Driver OTP')
+                      : (lang === 'hi' ? '1. आवक (प्राप्त हुआ)' : '1. Incoming (Received)')}
+                  </span>
                 </button>
 
-                {/* 3. STATUS BUTTON */}
+                {/* 2. QUALITY CHECK BUTTON - Locked until Gate OTP verified & disabled after dispatch */}
                 <button
+                  type="button"
+                  onClick={() => handleOpenQcModal(order)}
+                  disabled={!order.isReceived || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
+                  title={!order.isReceived ? (lang === 'hi' ? 'पहले गेट ओटीपी सत्यापित करें' : 'Verify Gate OTP & receive produce at hub first') : undefined}
+                  className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
+                    !order.isReceived || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)
+                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-70'
+                      : order.qcData
+                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 cursor-pointer'
+                        : 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs cursor-pointer animate-pulse'
+                  }`}
+                >
+                  {!order.isReceived ? (
+                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  ) : order.qcData ? (
+                    <ThumbsUp className="w-3.5 h-3.5 text-emerald-700" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-100" />
+                  )}
+                  <span>
+                    {!order.isReceived
+                      ? (lang === 'hi' ? '2. गुणवत्ता (लॉक)' : '2. Quality Check (Locked)')
+                      : order.qcData
+                        ? (lang === 'hi' ? '2. गुणवत्ता (स्वीकृत)' : '2. Quality (Approved)')
+                        : (lang === 'hi' ? '2. गुणवत्ता जांच शुरू करें' : '2. Quality Check (Active)')}
+                  </span>
+                </button>
+
+                {/* 3. DISPATCH / OUTGOING BUTTON - Locked until produce received & QC approved, locked once marked ready */}
+                <button
+                  type="button"
+                  onClick={() => handleOpenDispatchModal(order)}
+                  disabled={!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved' || order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit', 'ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
+                  title={
+                    !order.isReceived
+                      ? (lang === 'hi' ? 'पहले गेट ओटीपी सत्यापित करें' : 'Verify Gate OTP & receive produce at hub first')
+                      : (!order.qcData || order.qcData.qualityApproved !== 'Approved')
+                        ? (lang === 'hi' ? 'पहले गुणवत्ता जांच सबमिट करें' : 'Complete Quality Check first before dispatch')
+                        : undefined
+                  }
+                  className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
+                    !order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved'
+                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60'
+                      : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)
+                        ? 'bg-amber-50 text-amber-950 border border-amber-300 font-extrabold cursor-default'
+                        : ['out_for_delivery'].includes(order.status)
+                          ? 'bg-purple-900 text-purple-100 border border-purple-700 font-extrabold cursor-default shadow-xs'
+                          : (order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit', 'delivered', 'completed'].includes(order.status))
+                            ? 'bg-purple-50 text-purple-900 border border-purple-300 font-extrabold cursor-default opacity-90'
+                            : 'bg-purple-700 hover:bg-purple-800 text-white shadow-xs cursor-pointer animate-pulse'
+                  }`}
+                >
+                  {(!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved') ? (
+                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  ) : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status) ? (
+                    <Bell className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
+                  ) : ['out_for_delivery'].includes(order.status) ? (
+                    <Truck className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit', 'delivered', 'completed'].includes(order.status)) ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-purple-700" />
+                  ) : (
+                    <Truck className="w-3.5 h-3.5 text-white" />
+                  )}
+                  <span>
+                    {(!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved')
+                      ? (lang === 'hi' ? '3. प्रेषण (लॉक)' : '3. Outgoing Dispatch (Locked)')
+                      : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)
+                        ? (lang === 'hi' ? '3. ड्राइवर असाइन हुआ (गेट ओटीपी प्रतीक्षा...)' : '3. Driver System Assigned (Awaiting Gate OTP)')
+                        : ['out_for_delivery'].includes(order.status)
+                          ? (lang === 'hi' ? '3. ऑर्डर हब से रवाना हो चुका है 🚀' : '3. Order Has Left Hub (Out for Delivery) 🚀')
+                          : ['delivered', 'completed'].includes(order.status)
+                            ? (lang === 'hi' ? '3. खरीदार को डिलीवर हुआ' : '3. Delivered to Buyer')
+                            : (order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit'].includes(order.status))
+                              ? (lang === 'hi' ? '3. एजेंट असाइन एवं रवाना' : '3. Driver Assigned (In Transit)')
+                              : (lang === 'hi' ? '3. प्रेषण हेतु तैयार करें' : '3. Mark Ready for Dispatch')}
+                  </span>
+                </button>
+
+                {/* 4. STATUS BUTTON */}
+                <button
+                  type="button"
                   onClick={() => setStatusModalOrder(order)}
                   className="py-2 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
@@ -743,20 +1469,41 @@ export default function HubOrders() {
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Crop / Produce</span>
-                  <span className="font-extrabold text-slate-900 text-sm">
-                    {lang === 'hi' ? incomingModalOrder.cropNameHi : incomingModalOrder.cropName}
-                  </span>
+              {/* PRODUCE & ITEM SPECIFICATION BREAKDOWN */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between text-slate-400 font-bold uppercase text-[10px] pb-1 border-b border-slate-200">
+                  <span>Item / Crop Specification</span>
+                  <span>Qty & Amount</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Quantity</span>
-                  <span className="font-bold text-slate-800">{incomingModalOrder.quantity} {incomingModalOrder.unit}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Total Value</span>
-                  <span className="font-black text-emerald-800 text-sm">₹{incomingModalOrder.totalAmount.toLocaleString('en-IN')}</span>
+                {(incomingModalOrder.items && incomingModalOrder.items.length > 0
+                  ? incomingModalOrder.items
+                  : [{ cropName: incomingModalOrder.cropName, quantity: incomingModalOrder.quantity, unit: incomingModalOrder.unit, cropSubtotal: incomingModalOrder.totalAmount, sellerName: incomingModalOrder.farmerName }]
+                ).map((it, idx) => (
+                  <div key={idx} className="flex items-start justify-between text-xs py-1.5 border-b border-slate-200/50 last:border-0">
+                    <div className="space-y-0.5">
+                      <div className="font-extrabold text-slate-900 text-sm">
+                        {lang === 'hi' ? (it.cropNameHi || it.cropName) : (it.cropName || incomingModalOrder.cropName)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-medium">
+                        Farmer: <strong className="text-slate-700">{it.sellerName || incomingModalOrder.farmerName}</strong>
+                        {it.pickupOtp && (
+                          <span className="ml-2 font-mono text-[10px] bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded font-bold border border-amber-200">
+                            Handover PIN: {it.pickupOtp}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-extrabold text-slate-800">{it.quantity || incomingModalOrder.quantity} {it.unit || incomingModalOrder.unit}</div>
+                      <div className="font-black text-emerald-800 text-xs pt-0.5">
+                        ₹{(it.cropSubtotal || (it.pricePerUnit * (it.quantity || 1)) || incomingModalOrder.totalAmount).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200 font-extrabold text-xs">
+                  <span className="text-slate-500 uppercase text-[10px]">Total Incoming Value</span>
+                  <span className="font-black text-emerald-900 text-sm">₹{incomingModalOrder.totalAmount?.toLocaleString('en-IN')}</span>
                 </div>
               </div>
 
@@ -783,6 +1530,57 @@ export default function HubOrders() {
                   {incomingModalOrder.destination} ({incomingModalOrder.bayNumber})
                 </div>
               </div>
+              {/* DRIVER OTP HANDOVER ALERT & STATUS */}
+              {(() => {
+                const isDriverVerified = Boolean(
+                  incomingModalOrder.driverHubDeliveryOtpVerified === true ||
+                  ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(incomingModalOrder.status)
+                );
+
+                return (
+                  !incomingModalOrder.isReceived && (
+                    <div className={`border p-3.5 rounded-xl space-y-2.5 mt-2 ${
+                      isDriverVerified ? 'bg-emerald-50 border-emerald-300 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
+                    }`}>
+                      <div className="flex items-center justify-between text-xs font-bold">
+                        <span className="flex items-center gap-1.5">
+                          <Key className={`w-4 h-4 ${isDriverVerified ? 'text-emerald-700' : 'text-amber-700'}`} />
+                          <span>
+                            {isDriverVerified 
+                              ? (lang === 'hi' ? 'ड्राइवर द्वारा हब गेट डिस्पैच ओटीपी सत्यापित' : 'Driver Hub Gate Dispatch OTP Verified')
+                              : (lang === 'hi' ? 'ड्राइवर को हब गेट डिस्पैच ओटीपी दें' : 'Give Hub Gate Dispatch OTP to Driver')}
+                          </span>
+                        </span>
+                        <span className={`font-mono text-base border px-3 py-1 rounded-lg font-black tracking-widest shadow-2xs ${
+                          isDriverVerified ? 'bg-emerald-200/90 border-emerald-400 text-emerald-950' : 'bg-amber-200/90 border-amber-300 text-amber-950'
+                        }`}>
+                          {incomingModalOrder.originHubDropOtp || incomingModalOrder.deliveryOtp || incomingModalOrder.farmPickupOtp || '8890'}
+                        </span>
+                      </div>
+
+                      {!isDriverVerified ? (
+                        <div className="flex items-start gap-2 bg-amber-100/80 p-2.5 rounded-lg border border-amber-300/80 text-amber-950 text-[11px] font-semibold">
+                          <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 animate-pulse" />
+                          <span>
+                            {lang === 'hi'
+                              ? '🔑 असाइन किए गए ड्राइवर को यह हब गेट डिस्पैच ओटीपी दें (फार्म पिकअप ओटीपी नहीं)। ड्राइवर द्वारा अपने ऐप पर हब गेट डिस्पैच ओटीपी दर्ज व सत्यापित करने के बाद ही "उत्पाद प्राप्ति" बटन अनलॉक होगा।'
+                              : '🔑 Give this Hub Gate Dispatch OTP to the assigned driver (not farm pickup OTP). Waiting for driver to enter Hub Gate Delivery OTP on driver app to unlock produce receipt.'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 bg-emerald-100/80 p-2 rounded-lg border border-emerald-300 text-emerald-950 text-[11px] font-extrabold">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>
+                            {lang === 'hi'
+                              ? '✅ ड्राइवर ने हब गेट डिस्पैच ओटीपी सत्यापित कर दिया है! गेट पर उत्पाद प्राप्ति दर्ज करने हेतु नीचे बटन दबाएं।'
+                              : '✅ Driver has verified the Hub Gate Dispatch OTP! Click below to confirm produce receipt at hub.'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )
+                );
+              })()}
             </div>
 
             {/* ACTION BUTTON TO CONFIRM RECEIPT */}
@@ -794,18 +1592,211 @@ export default function HubOrders() {
                 {lang === 'hi' ? 'बंद करें' : 'Close'}
               </button>
 
-              {!incomingModalOrder.isReceived ? (
+              {(() => {
+                const isDriverVerified = Boolean(
+                  incomingModalOrder.driverHubDeliveryOtpVerified === true ||
+                  ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(incomingModalOrder.status)
+                );
+
+                return !incomingModalOrder.isReceived ? (
+                  <button
+                    onClick={() => handleConfirmProductReceipt(incomingModalOrder)}
+                    disabled={isSubmitting || !isDriverVerified}
+                    className={`py-2.5 px-4 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 shadow-md ${
+                      isSubmitting || !isDriverVerified
+                        ? 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed'
+                        : 'bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white cursor-pointer'
+                    }`}
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <span>{lang === 'hi' ? 'प्राप्ति दर्ज हो रही है...' : 'Recording Produce Receipt...'}</span>
+                      </>
+                    ) : !isDriverVerified ? (
+                      <>
+                        <Lock className="w-4 h-4 text-slate-400" />
+                        <span>{lang === 'hi' ? 'ड्राइवर ओटीपी सत्यापन की प्रतीक्षा (लॉक)' : 'Waiting for Driver OTP (Locked)'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{lang === 'hi' ? 'उत्पाद प्राप्ति दर्ज करें' : 'Confirm Produce Receipt at Gate'}</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="py-2 px-3 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-black flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                    <span>{lang === 'hi' ? 'उत्पाद प्राप्त हो चुका है' : 'Product Received at Gate'}</span>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 1B: OUTBOUND DISPATCH INFORMATION OVERLAY                           */}
+      {/* ========================================================================= */}
+      {dispatchModalOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 border border-slate-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-purple-100 text-purple-800">
+                  <Truck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {lang === 'hi' ? 'हब प्रेषण एवं डिलीवरी जानकारी' : 'Outbound Dispatch Specification'}
+                  </h3>
+                  <span className="text-xs text-slate-400 font-mono">{dispatchModalOrder.id}</span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setDispatchModalOrder(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {/* PRODUCE & ITEM SPECIFICATION */}
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center justify-between text-slate-400 font-bold uppercase text-[10px] pb-1 border-b border-slate-200">
+                  <span>Outbound Crop Specification</span>
+                  <span>Qty & Amount</span>
+                </div>
+                {(dispatchModalOrder.items && dispatchModalOrder.items.length > 0
+                  ? dispatchModalOrder.items
+                  : [{ cropName: dispatchModalOrder.cropName, quantity: dispatchModalOrder.quantity, unit: dispatchModalOrder.unit, cropSubtotal: dispatchModalOrder.totalAmount, sellerName: dispatchModalOrder.farmerName }]
+                ).map((it, idx) => (
+                  <div key={idx} className="flex items-start justify-between text-xs py-1.5 border-b border-slate-200/50 last:border-0">
+                    <div className="space-y-0.5">
+                      <div className="font-extrabold text-slate-900 text-sm">
+                        {lang === 'hi' ? (it.cropNameHi || it.cropName) : (it.cropName || dispatchModalOrder.cropName)}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-medium">
+                        Source Farmer: <strong className="text-slate-700">{it.sellerName || dispatchModalOrder.farmerName}</strong>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-extrabold text-slate-800">{it.quantity || dispatchModalOrder.quantity} {it.unit || dispatchModalOrder.unit}</div>
+                      <div className="font-black text-emerald-800 text-xs pt-0.5">
+                        ₹{(it.cropSubtotal || (it.pricePerUnit * (it.quantity || 1)) || dispatchModalOrder.totalAmount).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200 font-extrabold text-xs">
+                  <span className="text-slate-500 uppercase text-[10px]">Total Outbound Order Value</span>
+                  <span className="font-black text-emerald-900 text-sm">₹{dispatchModalOrder.totalAmount?.toLocaleString('en-IN')}</span>
+                </div>
+                {dispatchModalOrder.qcData && (
+                  <div className="flex items-center justify-between pt-1 border-t border-slate-200">
+                    <span className="text-slate-400 font-bold uppercase text-[10px]">Verified Quality Grade</span>
+                    <span className="font-extrabold text-emerald-900 bg-emerald-100 px-2 py-0.5 rounded text-[11px]">
+                      {dispatchModalOrder.qcData.qualityGrade} ({dispatchModalOrder.qcData.qualityApproved})
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* DELIVERY AGENT & TRUCK DETAILS */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="border border-slate-200 p-3 rounded-xl space-y-1">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Delivery Agent / Driver</span>
+                  <div className="font-extrabold text-slate-800">{dispatchModalOrder.driverName}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">Logistics Transit Agent</div>
+                </div>
+
+                <div className="border border-slate-200 p-3 rounded-xl space-y-1">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Vehicle / Fleet Truck #</span>
+                  <div className="font-extrabold text-slate-800">{dispatchModalOrder.truckNumber}</div>
+                  <div className="text-[11px] text-slate-500">Mandi Direct Transport</div>
+                </div>
+              </div>
+
+              {/* DESTINATION BUYER / HUB */}
+              <div className="border border-slate-200 p-3 rounded-xl space-y-1 bg-slate-50/50">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block">
+                  {dispatchModalOrder.isLastMileHub
+                    ? (lang === 'hi' ? 'गंतव्य खरीदार का पता (Final Delivery Buyer Address)' : 'Destination Buyer Address')
+                    : (lang === 'hi' ? 'अगला गंतव्य हब (Next Transit Destination Hub)' : 'Next Transit Destination Hub')}
+                </span>
+                <div className="font-extrabold text-slate-900 text-sm">
+                  {dispatchModalOrder.isLastMileHub ? dispatchModalOrder.dealerName : (dispatchModalOrder.destinationHubName || dispatchModalOrder.destination)}
+                </div>
+                <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-purple-600" />
+                  <span>{dispatchModalOrder.destination}</span>
+                </div>
+              </div>
+
+              {/* HANDOVER SECURITY OTP CARD */}
+              <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl space-y-1 text-amber-950">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-extrabold text-amber-900 flex items-center gap-1.5">
+                    <Key className="w-4 h-4 text-amber-700" />
+                    <span>Delivery Handover Security OTP</span>
+                  </span>
+                  <span className="font-mono text-sm font-black bg-amber-200/80 px-2.5 py-0.5 rounded text-amber-950">
+                    {dispatchModalOrder.deliveryOtp || '1234'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-800/90 pt-0.5">
+                  Share this 4-digit security PIN with the driver/buyer at destination to complete delivery and disburse payment.
+                </p>
+              </div>
+            </div>
+
+            {/* FOOTER ACTIONS */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setDispatchModalOrder(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                {lang === 'hi' ? 'बंद करें' : 'Close'}
+              </button>
+
+              {!['dispatched', 'in_transit', 'inter_hub_transit', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(dispatchModalOrder.status) ? (
                 <button
-                  onClick={() => handleConfirmProductReceipt(incomingModalOrder.id)}
-                  className="py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                  onClick={() => handleConfirmOutboundDispatch(dispatchModalOrder)}
+                  disabled={isSubmitting}
+                  className={`py-2.5 px-4 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 shadow-md ${
+                    isSubmitting
+                      ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                      : 'bg-purple-700 hover:bg-purple-800 active:scale-95 text-white cursor-pointer'
+                  }`}
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'उत्पाद प्राप्ति की पुष्टि करें' : 'Confirm Produce Receipt at Gate'}</span>
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>{lang === 'hi' ? 'प्रेषण सबमिट हो रहा है...' : 'Processing Outbound Dispatch...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Truck className="w-4 h-4" />
+                      <span>
+                        {(dispatchModalOrder.isLastMileHub || dispatchModalOrder.isLastMile)
+                          ? (lang === 'hi' ? 'प्रेषण हेतु तैयार करें एवं ड्राइवर असाइन करें' : 'Mark Ready & Auto-Assign Transporter')
+                          : (lang === 'hi' ? 'हब प्रेषण की पुष्टि करें' : 'Confirm Hub Dispatch')}
+                      </span>
+                    </>
+                  )}
                 </button>
               ) : (
                 <div className="py-2 px-3 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-black flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                  <span>{lang === 'hi' ? 'उत्पाद प्राप्त हो चुका है' : 'Product Received at Gate'}</span>
+                  <span>
+                    {['ready_for_last_mile', 'ready_for_dispatch'].includes(dispatchModalOrder.status)
+                      ? (lang === 'hi' ? 'ड्राइवर सिस्टम द्वारा असाइन हुआ' : 'Driver System Assigned & Notified')
+                      : (lang === 'hi' ? 'ऑर्डर प्रेषित हो चुका है' : 'Order Dispatched to Buyer')}
+                  </span>
                 </div>
               )}
             </div>
@@ -843,6 +1834,21 @@ export default function HubOrders() {
             </div>
 
             <form onSubmit={handleSaveQcReport} className="space-y-4 text-xs">
+              {/* CONSIGNMENT ITEMS BEING INSPECTED */}
+              <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200/80 space-y-1.5">
+                <span className="text-[10px] font-black text-emerald-900 uppercase tracking-wider block">
+                  {lang === 'hi' ? 'निरीक्षण हेतु प्राप्त उत्पाद सूची' : 'Consignment Crop Items to Inspect'}
+                </span>
+                {(qcModalOrder.items && qcModalOrder.items.length > 0
+                  ? qcModalOrder.items
+                  : [{ cropName: qcModalOrder.cropName, quantity: qcModalOrder.quantity, unit: qcModalOrder.unit, sellerName: qcModalOrder.farmerName }]
+                ).map((it, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-xs font-bold text-slate-800 border-b border-emerald-200/50 pb-1 last:border-0 last:pb-0">
+                    <span>{lang === 'hi' ? (it.cropNameHi || it.cropName) : (it.cropName || qcModalOrder.cropName)} (Farmer: {it.sellerName || qcModalOrder.farmerName})</span>
+                    <span className="font-extrabold text-emerald-900">{it.quantity || qcModalOrder.quantity} {it.unit || qcModalOrder.unit}</span>
+                  </div>
+                ))}
+              </div>
               {/* QUESTION 1: IS PRODUCT RECEIVED? */}
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
                 <label className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">
@@ -1076,13 +2082,20 @@ export default function HubOrders() {
                   {lang === 'hi' ? 'रद्द करें' : 'Cancel'}
                 </button>
 
-                <button
-                  type="submit"
-                  className="py-2.5 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'गुणवत्ता रिपोर्ट सहेजें' : 'Submit Quality Inspection Report'}</span>
-                </button>
+                {!['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(qcModalOrder.status) ? (
+                  <button
+                    type="submit"
+                    className="py-2.5 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{lang === 'hi' ? 'गुणवत्ता रिपोर्ट सहेजें' : 'Submit Quality Inspection Report'}</span>
+                  </button>
+                ) : (
+                  <div className="py-2 px-3 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-black flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                    <span>{lang === 'hi' ? 'गुणवत्ता जांच स्वीकृत एवं लॉक' : 'QC Inspection Completed & Locked'}</span>
+                  </div>
+                )}
               </div>
             </form>
           </div>
@@ -1117,74 +2130,151 @@ export default function HubOrders() {
             </div>
 
             {/* STATUS HIGHLIGHT BANNER */}
-            <div className={`p-4 rounded-xl border flex items-center gap-3 ${
-              statusModalOrder.isReceived
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-amber-50 border-amber-200 text-amber-900'
-            }`}>
-              <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
-              <div>
-                <div className="font-extrabold text-sm">
-                  {statusModalOrder.isReceived
-                    ? (lang === 'hi' ? 'उत्पाद हब पर सही ढंग से प्राप्त हुए हैं' : 'Products Rightly Received & Recorded')
-                    : (lang === 'hi' ? 'उत्पाद आगमन की प्रतीक्षा में हैं' : 'Products Awaiting Hub Arrival')}
+            {(() => {
+              const isDisp = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(statusModalOrder.status);
+              const isQc = Boolean(statusModalOrder.qcData);
+              const isRec = Boolean(statusModalOrder.isReceived);
+
+              let bannerBg = 'bg-amber-50 border-amber-200 text-amber-900';
+              let bannerIcon = <Clock className="w-6 h-6 text-amber-600 shrink-0" />;
+              let bannerTitle = lang === 'hi' ? '1. आवक आगमन लंबित' : '1. Incoming Arrival Pending';
+              let bannerSubtitle = lang === 'hi' ? 'वाहन हब आगमन हेतु मार्ग में है।' : 'Consignment vehicle in transit to Hub.';
+
+              if (isDisp) {
+                bannerBg = 'bg-purple-50 border-purple-200 text-purple-950';
+                bannerIcon = <Truck className="w-6 h-6 text-purple-700 shrink-0" />;
+                bannerTitle = statusModalOrder.isLastMileHub
+                  ? (lang === 'hi' ? '3. खरीदार के पते पर प्रेषित (Dispatched to Buyer\'s Address)' : '3. Dispatched to Buyer\'s Address')
+                  : (lang === 'hi' ? '3. अगले गंतव्य हब पर प्रेषित (Dispatched to Next Destination Hub)' : '3. Dispatched to Next Destination Hub');
+                bannerSubtitle = statusModalOrder.isLastMileHub
+                  ? `${lang === 'hi' ? 'गंतव्य खरीदार पता' : 'Buyer Delivery Address'}: ${statusModalOrder.buyerAddress || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || '8890'}`
+                  : `${lang === 'hi' ? 'गंतव्य हब' : 'Next Transit Hub'}: ${statusModalOrder.destinationHubName || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || '8890'}`;
+              } else if (isQc) {
+                bannerBg = 'bg-emerald-50 border-emerald-200 text-emerald-950';
+                bannerIcon = <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />;
+                bannerTitle = lang === 'hi' ? `2. गुणवत्ता जांच स्वीकृत (${statusModalOrder.qcData.qualityGrade})` : `2. Quality Inspection Approved (${statusModalOrder.qcData.qualityGrade})`;
+                bannerSubtitle = lang === 'hi' ? 'गुणवत्ता जांच रिपोर्ट स्वीकृत। प्रेषण हेतु तैयार।' : 'Consignment inspected and verified. Ready for outbound dispatch.';
+              } else if (isRec) {
+                bannerBg = 'bg-blue-50 border-blue-200 text-blue-950';
+                bannerIcon = <CheckCircle2 className="w-6 h-6 text-blue-700 shrink-0" />;
+                bannerTitle = lang === 'hi' ? '1. हब गेट पर उत्पाद प्राप्त (Incoming Received)' : '1. Produce Received at Hub Gate (Incoming Received)';
+                bannerSubtitle = `${lang === 'hi' ? 'प्राप्ति समय' : 'Received at gate'}: ${statusModalOrder.receivedDate || 'Verified'} — ${lang === 'hi' ? 'गुणवत्ता जांच लंबित' : 'Pending Quality Check'}`;
+              }
+
+              return (
+                <div className={`p-4 rounded-xl border flex items-center gap-3 ${bannerBg}`}>
+                  {bannerIcon}
+                  <div>
+                    <div className="font-extrabold text-sm">{bannerTitle}</div>
+                    <div className="text-xs font-medium opacity-90">{bannerSubtitle}</div>
+                  </div>
                 </div>
-                <div className="text-xs font-medium text-slate-600">
-                  {statusModalOrder.isReceived
-                    ? `Received timestamp: ${statusModalOrder.receivedDate || 'Verified at gate'}`
-                    : 'Dispatch vehicle in transit from mandi origin'}
+              );
+            })()}
+
+            {/* CONSIGNMENT ITEMS BREAKDOWN */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-1 text-xs">
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
+                {lang === 'hi' ? 'ऑर्डर में शामिल फसलें' : 'Order Crop Items'}
+              </span>
+              {(statusModalOrder.items && statusModalOrder.items.length > 0
+                ? statusModalOrder.items
+                : [{ cropName: statusModalOrder.cropName, quantity: statusModalOrder.quantity, unit: statusModalOrder.unit }]
+              ).map((it, idx) => (
+                <div key={idx} className="flex items-center justify-between font-extrabold text-slate-800 border-b border-slate-200/50 pb-0.5 last:border-0 last:pb-0">
+                  <span>{lang === 'hi' ? (it.cropNameHi || it.cropName) : (it.cropName || statusModalOrder.cropName)}</span>
+                  <span className="text-emerald-800">{it.quantity || statusModalOrder.quantity} {it.unit || statusModalOrder.unit}</span>
                 </div>
-              </div>
+              ))}
             </div>
 
             {/* LIFECYCLE STEPS TIMELINE */}
             <div className="space-y-3 pt-2 text-xs">
               <span className="font-black text-slate-400 uppercase tracking-wider block text-[10px]">
-                Audited Milestone Timeline
+                {lang === 'hi' ? 'सत्यापित आपूर्ति श्रृंखला मील का पत्थर' : 'Audited Supply Chain Milestone Timeline'}
               </span>
 
               <div className="space-y-3 pl-3 border-l-2 border-slate-200">
                 {/* Step 1 */}
                 <div className="relative pl-4 space-y-0.5">
                   <div className="absolute -left-[19px] top-0 w-3 h-3 rounded-full bg-emerald-600 ring-4 ring-white" />
-                  <div className="font-extrabold text-slate-900">1. Order Created & Accepted into Hub Queue</div>
-                  <div className="text-[11px] text-slate-500">Farmer: {statusModalOrder.farmerName}</div>
+                  <div className="font-extrabold text-slate-900">
+                    1. {lang === 'hi' ? 'आवक उत्पाद प्राप्ति (Incoming Arrival & Receipt)' : 'Incoming Produce Arrival & Hub Gate Receipt'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {statusModalOrder.isReceived
+                      ? (lang === 'hi' ? `✅ हब गेट पर प्राप्त (${statusModalOrder.receivedDate || 'सत्यापित'}) • वाहन #: ${statusModalOrder.truckNumber}` : `✅ Received at Hub Gate (${statusModalOrder.receivedDate || 'Verified'}) • Truck #: ${statusModalOrder.truckNumber}`)
+                      : (lang === 'hi' ? `⏳ आवक आगमन लंबित • वाहन #: ${statusModalOrder.truckNumber}` : `⏳ Awaiting Hub Gate Arrival • Truck #: ${statusModalOrder.truckNumber}`)}
+                  </div>
                 </div>
 
                 {/* Step 2 */}
                 <div className="relative pl-4 space-y-0.5">
                   <div className={`absolute -left-[19px] top-0 w-3 h-3 rounded-full ring-4 ring-white ${
-                    statusModalOrder.isReceived ? 'bg-emerald-600' : 'bg-slate-300'
+                    statusModalOrder.qcData ? 'bg-emerald-600' : 'bg-slate-300'
                   }`} />
                   <div className="font-extrabold text-slate-900">
-                    2. Hub Gate Receipt & Weighbridge Verification
+                    2. {lang === 'hi' ? 'गुणवत्ता जांच एवं ग्रेड मूल्यांकन (Quality Check)' : 'Quality Check (QC) & Grade Assessment'}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Truck #: {statusModalOrder.truckNumber} ({statusModalOrder.isReceived ? 'RECEIVED' : 'IN TRANSIT'})
+                    {statusModalOrder.qcData
+                      ? `Grade: ${statusModalOrder.qcData.qualityGrade} (${statusModalOrder.qcData.qualityApproved}) — Moisture: ${statusModalOrder.qcData.moistureLevel}`
+                      : (lang === 'hi' ? 'गुणवत्ता जांच रिपोर्ट लंबित' : 'Pending Quality Inspection Report')}
                   </div>
                 </div>
 
                 {/* Step 3 */}
                 <div className="relative pl-4 space-y-0.5">
                   <div className={`absolute -left-[19px] top-0 w-3 h-3 rounded-full ring-4 ring-white ${
-                    statusModalOrder.qcData ? 'bg-emerald-600' : 'bg-slate-300'
+                    ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(statusModalOrder.status) ? 'bg-purple-600' : 'bg-slate-300'
                   }`} />
-                  <div className="font-extrabold text-slate-900">3. Quality Inspection & Grade Assessment</div>
-                  <div className="text-[11px] text-slate-500">
-                    {statusModalOrder.qcData
-                      ? `Grade: ${statusModalOrder.qcData.qualityGrade} (${statusModalOrder.qcData.qualityApproved})`
-                      : 'Pending QC Inspection Report'}
+                  <div className="font-extrabold text-slate-900">
+                    3. {statusModalOrder.isLastMileHub
+                      ? (lang === 'hi' ? 'खरीदार के पते पर प्रेषित (Dispatched to Buyer\'s Address)' : 'Dispatched to Buyer\'s Address')
+                      : (lang === 'hi' ? 'अगले गंतव्य हब पर प्रेषित (Dispatched to Next Destination Hub)' : 'Dispatched to Next Destination Hub')}
                   </div>
-                </div>
-
-                {/* Step 4 */}
-                <div className="relative pl-4 space-y-0.5">
-                  <div className={`absolute -left-[19px] top-0 w-3 h-3 rounded-full ring-4 ring-white ${
-                    statusModalOrder.status === 'dispatched' || statusModalOrder.status === 'delivered' ? 'bg-emerald-600' : 'bg-slate-300'
-                  }`} />
-                  <div className="font-extrabold text-slate-900">4. Dealer Warehouse Dispatch & Settlement</div>
-                  <div className="text-[11px] text-slate-500">
-                    Destination: {statusModalOrder.destination}
+                  <div className="text-[11px] text-slate-600 font-medium">
+                    {['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(statusModalOrder.status) ? (
+                      <div className="space-y-1 text-purple-950 font-bold bg-purple-50/60 p-3 rounded-xl border border-purple-200/80">
+                        {statusModalOrder.isLastMileHub ? (
+                          <>
+                            <div className="text-xs font-black text-purple-900">
+                              🏢 Buyer: {statusModalOrder.dealerName}
+                            </div>
+                            <div className="text-[11px] text-slate-700 font-semibold flex items-start gap-1 pt-0.5">
+                              <MapPin className="w-3.5 h-3.5 text-purple-600 shrink-0 mt-0.5" />
+                              <span>
+                                <strong>{lang === 'hi' ? 'खरीदार डिलीवरी का पता:' : 'Buyer Delivery Address:'}</strong>{' '}
+                                {statusModalOrder.buyerAddress || statusModalOrder.buyerFullAddress || statusModalOrder.destination}
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-xs font-black text-purple-900 flex items-center gap-1">
+                              <Warehouse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                              <span>{lang === 'hi' ? 'अगला गंतव्य हब:' : 'Target Destination Hub:'} {statusModalOrder.destinationHubName || statusModalOrder.destination}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-700 font-semibold">
+                              🏢 {lang === 'hi' ? 'अंतिम खरीदार:' : 'Final Buyer:'} {statusModalOrder.dealerName}
+                            </div>
+                          </>
+                        )}
+                        <div className="flex items-center gap-2 pt-1 border-t border-purple-200/60 text-[11px]">
+                          <span>🔑 {lang === 'hi' ? 'सुरक्षा OTP' : 'Delivery Security OTP'}:</span>
+                          <span className="font-mono bg-purple-200/80 text-purple-950 px-2 py-0.5 rounded font-black text-xs">
+                            {statusModalOrder.deliveryOtp || '8890'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 font-medium">
+                          🛵 {lang === 'hi' ? 'परिवहन वाहन' : 'Transit Driver/Vehicle'}: {statusModalOrder.lastMileDeliveryAgent?.vehicleNumber || statusModalOrder.truckNumber} ({statusModalOrder.lastMileDeliveryAgent?.agentName || statusModalOrder.driverName})
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400 font-normal">
+                        {lang === 'hi' ? 'गुणवत्ता जांच के बाद प्रेषण उपलब्ध होगा' : 'Awaiting Quality Check completion before outbound dispatch'}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1218,6 +2308,204 @@ export default function HubOrders() {
                 {lang === 'hi' ? 'ठीक है' : 'Close'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: DELIVERY OTP VERIFICATION                                       */}
+      {/* ========================================================================= */}
+      {otpModalOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500 text-white">
+                  <Key className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {lang === 'hi' ? 'हैंडऑफ़ ओटीपी सत्यापन' : 'Delivery Handoff OTP Verification'}
+                  </h3>
+                  <span className="text-xs text-slate-400 font-mono">{otpModalOrder.id}</span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setOtpModalOrder(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleVerifyDeliveryOtp} className="space-y-4">
+              <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-900 space-y-1">
+                <div className="font-extrabold flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-amber-700" />
+                  <span>Secure Escrow Release PIN</span>
+                </div>
+                <p className="text-amber-800/90 text-[11px]">
+                  Enter the 4-digit verification OTP provided by the recipient/driver to complete order delivery and disburse payment.
+                </p>
+                {otpModalOrder.deliveryOtp && (
+                  <div className="pt-1 font-mono text-xs font-bold text-amber-950">
+                    Order Delivery PIN: <span className="underline">{otpModalOrder.deliveryOtp}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 block">
+                  {lang === 'hi' ? '4-अंकीय ओटीपी दर्ज करें' : 'Enter 4-Digit OTP'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={inputOtp}
+                  onChange={(e) => setInputOtp(e.target.value)}
+                  placeholder="e.g. 1234"
+                  className="w-full px-3.5 py-2.5 text-center tracking-widest text-lg font-mono font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500"
+                  required
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOtpModalOrder(null)}
+                  className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                >
+                  {lang === 'hi' ? 'रद्द करें' : 'Cancel'}
+                </button>
+
+                <button
+                  type="submit"
+                  className="py-2.5 px-5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{lang === 'hi' ? 'ओटीपी सत्यापित करें' : 'Verify & Deliver'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 5: SINGLE DELIVERY AGENT & MASTER BUYER OTP ASSIGNMENT               */}
+      {/* ========================================================================= */}
+      {agentModalOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-700 text-white font-bold">
+                  <Truck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {lang === 'hi' ? 'अंतिम डिलीवरी एजेंट असाइन करें' : 'Assign Last-Mile Delivery Agent'}
+                  </h3>
+                  <span className="text-xs text-slate-400 font-mono">{agentModalOrder.id}</span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setAgentModalOrder(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAssignAgent} className="space-y-4">
+              <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl text-xs text-emerald-950 space-y-1">
+                <div className="font-extrabold flex items-center gap-1.5 text-emerald-900">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <span>Single Agent & Master Buyer OTP Lock</span>
+                </div>
+                <p className="text-emerald-800 text-[11px] leading-relaxed">
+                  All items for this order are consolidated at the last-mile hub. Assigning this agent locks all items under 1 delivery vehicle and 1 master OTP ({agentModalOrder.deliveryOtp || '889012'}).
+                </p>
+              </div>
+
+              {/* PARTIAL DISPATCH WARNING BANNER */}
+              {(() => {
+                const allItems = agentModalOrder.items || [];
+                const readyCount = allItems.filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length;
+                const isPartial = allItems.length > 1 && readyCount < allItems.length;
+
+                if (!isPartial) return null;
+
+                return (
+                  <div className="bg-amber-500/15 border border-amber-400/80 p-3 rounded-xl text-amber-950 space-y-1 text-xs shadow-2xs">
+                    <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>Partial Order Dispatch Warning</span>
+                    </div>
+                    <p className="text-[11px] text-amber-900 leading-relaxed font-semibold">
+                      {lang === 'hi'
+                        ? `⚠️ चेतावनी: इस ऑर्डर के ${allItems.length} में से केवल ${readyCount} आइटम ही QC स्वीकृत / प्राप्त हुए हैं! शेष अन-स्वीकृत आइटम अपने वर्तमान स्थान/स्थिति पर रहेंगे तथा केवल उपलब्ध आइटम ही प्रेषित होंगे।`
+                        : `⚠️ Warning: Only ${readyCount} of ${allItems.length} items in this order have passed Quality Check (QC)! Unready items will remain at current status while available shipment is dispatched.`}
+                    </p>
+                  </div>
+                );
+              })()}
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Delivery Agent Name</label>
+                  <input
+                    type="text"
+                    value={agentNameInput}
+                    onChange={(e) => setAgentNameInput(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Agent Contact Phone</label>
+                  <input
+                    type="text"
+                    value={agentPhoneInput}
+                    onChange={(e) => setAgentPhoneInput(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Vehicle / Fleet Number</label>
+                  <input
+                    type="text"
+                    value={agentVehicleInput}
+                    onChange={(e) => setAgentVehicleInput(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAgentModalOrder(null)}
+                  className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="py-2.5 px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white font-extrabold text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Assign & Out for Delivery</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

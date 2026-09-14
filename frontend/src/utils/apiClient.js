@@ -13,6 +13,13 @@ export const getAuthToken = () => {
 
 // Helper to clear session data and redirect to login on 401
 export const handleUnauthorized = (message = 'Your session has expired. Please log in again.') => {
+  const currentPath = window.location.pathname;
+  // Never wipe session or force page reload if user is already on auth/login pages
+  if (currentPath === '/' || currentPath === '/login' || currentPath === '/profile-completion') {
+    console.warn(`[handleUnauthorized Notice]: ${message} (Suppressed on ${currentPath})`);
+    return;
+  }
+
   try {
     localStorage.removeItem('khetsetu_auth_token');
     localStorage.removeItem('khetsetu_user_profile');
@@ -20,10 +27,9 @@ export const handleUnauthorized = (message = 'Your session has expired. Please l
     console.warn(e);
   }
 
-  // Prevent multiple consecutive alerts
+  // Prevent multiple consecutive redirects
   if (!window._isRedirectingToLogin) {
     window._isRedirectingToLogin = true;
-    alert(message);
     window.location.href = '/login';
   }
 };
@@ -63,15 +69,11 @@ export const apiFetch = async (url, options = {}) => {
       const errorData = await response.json().catch(() => ({}));
       const reason = errorData.message || 'Session expired or not authorized';
       handleUnauthorized(`Session Expired: ${reason}`);
-      throw new Error(reason);
     }
 
     return response;
   } catch (error) {
-    if (error.message.includes('Session Expired')) {
-      throw error;
-    }
-    console.error(`API Error [${url}]:`, error.message);
+    console.warn(`API Error [${url}]:`, error.message);
     throw error;
   }
 };

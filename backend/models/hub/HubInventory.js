@@ -82,7 +82,7 @@ const hubInventorySchema = new mongoose.Schema(
     // Quality Grade Snapshot from Inspection
     assignedGrade: {
       type: String,
-      enum: ['Grade_A', 'Grade_B', 'Grade_C', 'Uninspected'],
+      enum: ['Grade_A', 'Grade_B', 'Grade_C', 'Grade A', 'Grade A+', 'Grade B', 'Grade C', 'Rejected', 'Uninspected'],
       default: 'Uninspected',
     },
 
@@ -105,6 +105,11 @@ const hubInventorySchema = new mongoose.Schema(
     },
 
     // Batch Status & Expiry Lifecycle
+    dispatchedItemIds: [
+      {
+        type: String,
+      },
+    ],
     batchStatus: {
       type: String,
       enum: ['in_stock', 'partially_dispatched', 'fully_dispatched', 'spoiled'],

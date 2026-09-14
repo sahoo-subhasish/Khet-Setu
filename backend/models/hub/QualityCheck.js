@@ -7,6 +7,7 @@ const qualityCheckSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true, // e.g. "QC-2026-9482"
+      default: () => `QC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
     },
 
     // Reference Links
@@ -137,6 +138,10 @@ const qualityCheckSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // QC Return Handover OTP & SLA Metrics
+    qcReturnOtp: { type: String },
+    qcTurnaroundMinutes: { type: Number },
+
     inspectedAt: {
       type: Date,
       default: Date.now,
@@ -162,7 +167,6 @@ qualityCheckSchema.pre('save', function (next) {
 });
 
 // Indexes for fast querying
-qualityCheckSchema.index({ qualityCheckId: 1 }, { unique: true });
 qualityCheckSchema.index({ orderId: 1, hubId: 1 });
 qualityCheckSchema.index({ hubId: 1, overallStatus: 1 });
 qualityCheckSchema.index({ inspectorId: 1, createdAt: -1 });

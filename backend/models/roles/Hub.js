@@ -61,6 +61,29 @@ const hubSchema = new mongoose.Schema(
       enum: ['active', 'maintenance', 'inactive'],
       default: 'active',
     },
+    operatingHours: {
+      type: String,
+      trim: true,
+      default: '06:00 AM - 09:00 PM',
+    },
+    loadingDocksCount: {
+      type: Number,
+      min: 0,
+      default: 4,
+    },
+    managerEmail: {
+      type: String,
+      trim: true,
+    },
+    totalCratesCapacity: {
+      type: Number,
+      min: 0,
+      default: 2500,
+    },
+    isDemoHub: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

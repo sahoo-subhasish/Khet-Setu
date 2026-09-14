@@ -27,6 +27,7 @@ export function setLocalCart(items) {
 export function clearLocalCart() {
   try {
     localStorage.removeItem(LOCAL_CART_KEY);
+    localStorage.removeItem('khetsetu_dealer_cart');
   } catch (e) {
     console.warn('Local cart clear error:', e);
   }
@@ -231,6 +232,16 @@ export async function updateCartItemService(cropListingId, quantity, unit) {
 export async function removeFromCartService(cropListingId) {
   const token = localStorage.getItem('khetsetu_auth_token');
 
+  const updateLocalStorageAfterRemoval = (targetId) => {
+    let localItems = getLocalCart();
+    localItems = localItems.filter((i) => (i.cropListingId || i.id) !== targetId);
+    setLocalCart(localItems);
+    try {
+      localStorage.setItem('khetsetu_dealer_cart', JSON.stringify(localItems));
+    } catch (e) {}
+    return localItems;
+  };
+
   if (token) {
     try {
       const res = await apiFetch(`/api/cart/item/${cropListingId}`, {
@@ -238,23 +249,24 @@ export async function removeFromCartService(cropListingId) {
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.success) return data;
+        if (data.success) {
+          updateLocalStorageAfterRemoval(cropListingId);
+          return data;
+        }
       }
     } catch (err) {
       console.warn('API Remove Cart item error:', err.message);
     }
   }
 
-  let localItems = getLocalCart();
-  localItems = localItems.filter((i) => i.cropListingId !== cropListingId);
-  setLocalCart(localItems);
+  const updatedLocal = updateLocalStorageAfterRemoval(cropListingId);
 
   return {
     success: true,
     cart: {
-      items: localItems,
-      totalFarmersSubtotal: localItems.reduce((acc, i) => acc + (i.pricePerUnit * i.quantity), 0),
-      grandTotal: localItems.reduce((acc, i) => acc + (i.pricePerUnit * i.quantity), 0)
+      items: updatedLocal,
+      totalFarmersSubtotal: updatedLocal.reduce((acc, i) => acc + (i.pricePerUnit * i.quantity), 0),
+      grandTotal: updatedLocal.reduce((acc, i) => acc + (i.pricePerUnit * i.quantity), 0)
     }
   };
 }

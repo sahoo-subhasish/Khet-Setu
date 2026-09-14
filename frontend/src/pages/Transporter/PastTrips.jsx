@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { 
   Search, 
@@ -15,21 +15,45 @@ import {
   X, 
   ExternalLink,
   Clock,
-  ArrowRight
+  ArrowRight,
+  Loader2
 } from 'lucide-react';
-import { mockPastTrips } from '../../utils/transporterMockData';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function PastTrips() {
   const { lang = 'en', t } = useOutletContext() || {};
   const tr = t?.pastTrips || {};
 
+  const [trips, setTrips] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('all'); // 'all' | 'first_mile' | 'inter_hub_transfer' | 'last_mile'
   const [selectedStatus, setSelectedStatus] = useState('all'); // 'all' | 'completed' | 'in_transit'
   const [activeModalTrip, setActiveModalTrip] = useState(null);
 
+  useEffect(() => {
+    fetchTripHistory();
+  }, []);
+
+  const fetchTripHistory = async () => {
+    try {
+      setLoading(true);
+      const res = await apiFetch('/api/transporter/trips/history');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.trips)) {
+          setTrips(data.trips);
+        }
+      }
+    } catch (err) {
+      console.warn('Trip history fetch error:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Filtered trips
-  const filteredTrips = mockPastTrips.filter((trip) => {
+  const filteredTrips = trips.filter((trip) => {
     // Type filter
     if (selectedType !== 'all' && trip.legType !== selectedType) return false;
 
@@ -40,10 +64,10 @@ export default function PastTrips() {
     // Search query
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const matchManifest = trip.manifestNumber.toLowerCase().includes(q);
-      const matchFrom = trip.fromLocation.toLowerCase().includes(q) || trip.fromCity.toLowerCase().includes(q);
-      const matchTo = trip.toLocation.toLowerCase().includes(q) || trip.toCity.toLowerCase().includes(q);
-      const matchCrop = trip.cropSummary.toLowerCase().includes(q);
+      const matchManifest = (trip.manifestNumber || '').toLowerCase().includes(q);
+      const matchFrom = (trip.fromLocation || '').toLowerCase().includes(q) || (trip.fromCity || '').toLowerCase().includes(q);
+      const matchTo = (trip.toLocation || '').toLowerCase().includes(q) || (trip.toCity || '').toLowerCase().includes(q);
+      const matchCrop = (trip.cropSummary || '').toLowerCase().includes(q);
       return matchManifest || matchFrom || matchTo || matchCrop;
     }
 
@@ -95,25 +119,39 @@ export default function PastTrips() {
 
       {/* PAST TRIPS LIST */}
       <div className="space-y-3.5">
-        {filteredTrips.length === 0 ? (
+        {loading ? (
+          <div className="p-12 flex flex-col items-center justify-center space-y-3 bg-white rounded-3xl border border-slate-200">
+            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
+            <span className="text-xs font-bold text-slate-500">
+              {lang === 'hi' ? 'ट्रिप इतिहास लोड हो रहा है...' : 'Fetching completed trip history & manifests from database...'}
+            </span>
+          </div>
+        ) : filteredTrips.length === 0 ? (
           <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 space-y-3">
             <div className="w-14 h-14 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
               <Truck className="w-7 h-7" />
             </div>
             <h4 className="font-bold text-slate-800 text-sm">
-              {tr.emptyTrips || 'No trips found matching your filter criteria.'}
+              {lang === 'hi' ? 'डेटाबेस में कोई पिछला ट्रिप नहीं मिला।' : 'No completed rides or manifests recorded in database yet.'}
             </h4>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedType('all');
-                setSelectedStatus('all');
-              }}
-              className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
-            >
-              {lang === 'hi' ? 'सभी फ़िल्टर साफ़ करें' : 'Clear all filters'}
-            </button>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {lang === 'hi'
+                ? 'जब आप नए ऑर्डर/खेप स्वीकार और पूर्ण करेंगे तो उनके मैनिफेस्ट और डिजिटल गेट पास यहाँ दिखाई देंगे।'
+                : 'When you accept and complete farm pickup or hub delivery assignments, verified digital manifests will appear here.'}
+            </p>
+            {(searchQuery || selectedType !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedType('all');
+                  setSelectedStatus('all');
+                }}
+                className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+              >
+                {lang === 'hi' ? 'सभी फ़िल्टर साफ़ करें' : 'Clear all filters'}
+              </button>
+            )}
           </div>
         ) : (
           filteredTrips.map((trip) => (
@@ -131,7 +169,7 @@ export default function PastTrips() {
 
                   {/* Leg category tag */}
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                    {trip.legTypeLabel}
+                    {trip.legTypeLabel || 'Farm Pickup'}
                   </span>
 
                   {/* Date & Time */}
@@ -159,27 +197,19 @@ export default function PastTrips() {
                   <span>•</span>
                   <span>{trip.distanceKm} km</span>
                 </div>
-
-                {/* Customer Review snippet */}
-                {trip.reviewFeedback && (
-                  <p className="text-[11px] text-slate-500 italic bg-slate-50 p-2 rounded-xl border border-slate-100 max-w-2xl">
-                    "{trip.reviewFeedback}"
-                  </p>
-                )}
               </div>
 
               {/* Right Column: Payout, Rating & Modal Button */}
               <div className="flex sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between sm:justify-end gap-3 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100">
                 <div className="text-left sm:text-right">
                   <div className="font-mono font-black text-lg text-slate-900">
-                    ₹{trip.payoutAmount?.toLocaleString('en-IN')}
+                    ₹{(trip.payoutAmount || 0).toLocaleString('en-IN')}
                   </div>
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full mt-0.5">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>{lang === 'hi' ? 'बैंक भुगतान पूर्ण' : 'Payout Released'}</span>
                   </span>
                 </div>
-
 
                 {/* Open Modal Button */}
                 <button
@@ -248,19 +278,37 @@ export default function PastTrips() {
                 </div>
               </div>
 
-              {/* Cargo & Crate details */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    {lang === 'hi' ? 'लोडेड फसल एवं क्रेट्स' : 'Cargo & Crates Handled'}
+              {/* Cargo & Real Shipment Crop Items */}
+              <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-2">
+                <div className="flex items-center justify-between border-b border-emerald-200/60 pb-1.5">
+                  <span className="text-[10px] font-black text-emerald-900 uppercase tracking-wider">
+                    {lang === 'hi' ? 'सत्यापित प्रेषण फसल आइटम्स (Real Order Items)' : 'Verified Shipment Crop Items'}
                   </span>
-                  <span className="font-black text-emerald-800 font-mono">
+                  <span className="font-black text-emerald-900 font-mono text-xs">
                     {activeModalTrip.totalWeightKg} kg ({activeModalTrip.cratesCount} Crates)
                   </span>
                 </div>
-                <p className="font-extrabold text-slate-900 text-sm">
-                  {activeModalTrip.cropSummary}
-                </p>
+
+                {Array.isArray(activeModalTrip.items) && activeModalTrip.items.length > 0 ? (
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar pr-1">
+                    {activeModalTrip.items.map((it, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-xs font-bold text-slate-800 bg-white p-2.5 rounded-xl border border-emerald-100/90 shadow-2xs">
+                        <div className="space-y-0.5">
+                          <div className="text-slate-900 font-extrabold">{it.cropName} <span className="text-[11px] text-slate-500 font-normal">({it.variety || 'Grade A'})</span></div>
+                          <div className="text-[11px] text-slate-500 font-medium">Farmer: <strong className="text-slate-700">{it.sellerName}</strong></div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono text-emerald-900 font-black">{it.quantity} {it.unit || 'quintal'}</div>
+                          {it.cropSubtotal > 0 && <div className="text-[10px] text-slate-500 font-bold">₹{it.cropSubtotal.toLocaleString('en-IN')}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-extrabold text-slate-900 text-sm">
+                    {activeModalTrip.cropSummary}
+                  </p>
+                )}
               </div>
 
               {/* Security Audit codes from Schema */}
@@ -296,7 +344,7 @@ export default function PastTrips() {
                 </div>
 
                 <span className="font-mono font-black text-base text-emerald-900">
-                  ₹{activeModalTrip.payoutAmount?.toLocaleString('en-IN')}
+                  ₹{(activeModalTrip.payoutAmount || 0).toLocaleString('en-IN')}
                 </span>
               </div>
             </div>

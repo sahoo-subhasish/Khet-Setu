@@ -1324,11 +1324,11 @@ export default function MyCrops() {
           </div>
           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/60">
             <span className="text-[10px] font-medium text-slate-500 block">{curText.summaryTotalStock}</span>
-            <span className="text-base font-bold text-emerald-700">{totalStockItems.toLocaleString()} Units</span>
+            <span className="text-base font-bold text-emerald-700">{(Number(totalStockItems) || 0).toLocaleString()} Units</span>
           </div>
           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/60 col-span-2 sm:col-span-1">
             <span className="text-[10px] font-medium text-slate-500 block">{curText.summaryEstValue}</span>
-            <span className="text-base font-bold text-slate-800">₹{estimatedInventoryValue.toLocaleString()}</span>
+            <span className="text-base font-bold text-slate-800">₹{(Number(estimatedInventoryValue) || 0).toLocaleString()}</span>
           </div>
         </div>
       </div>
@@ -1518,20 +1518,20 @@ export default function MyCrops() {
                       <div className="p-2 rounded-xl bg-slate-50/90 border border-slate-200/80 text-[11px] space-y-1">
                         <div className="flex items-center justify-between text-slate-600 font-medium">
                           <span>{lang === 'hi' ? 'प्रारंभिक कुल उपज (Had):' : 'Initial Batch (Had):'}</span>
-                          <strong className="text-slate-800 font-bold">{initialQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</strong>
+                          <strong className="text-slate-800 font-bold">{(Number(initialQty) || 0).toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</strong>
                         </div>
 
-                        {soldQty > 0 && (
+                        {Number(soldQty) > 0 && (
                           <div className="flex items-center justify-between text-amber-800 font-semibold">
                             <span>{lang === 'hi' ? 'बिक्री हुई फसल (Sold):' : 'Sold & Dispatched:'}</span>
-                            <span className="font-black text-amber-900">-{soldQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</span>
+                            <span className="font-black text-amber-900">-{(Number(soldQty) || 0).toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}</span>
                           </div>
                         )}
 
                         <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 font-black text-emerald-900">
                           <span>{lang === 'hi' ? 'बिक्री के बाद शेष (Left):' : 'Stock Left:'}</span>
                           <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 font-black text-xs">
-                            {remainingQty.toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}
+                            {(Number(remainingQty) || 0).toLocaleString()} {displayUnit === 'kg' ? 'kg' : 'Qtl'}
                           </span>
                         </div>
                       </div>
