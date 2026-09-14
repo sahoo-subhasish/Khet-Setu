@@ -280,12 +280,8 @@ const getActiveTrip = async (req, res, next) => {
     const sellerObj = (typeof firstItem.sellerId === 'object' && firstItem.sellerId !== null) ? firstItem.sellerId : (cropSellerObj || {});
     const destHubObj = (typeof activeOrder.destinationHubId === 'object' && activeOrder.destinationHubId !== null) ? activeOrder.destinationHubId : {};
 
-    // Strictly filter items to ONLY those owned by this target farmer/seller
-    const targetSellerId = (sellerObj._id || firstItem.sellerId?._id || firstItem.sellerId || '').toString();
-    const targetItems = candidateItems.filter(it => {
-      const itSellerId = (it.sellerId?._id || it.sellerId || '').toString();
-      return !targetSellerId || !itSellerId || targetSellerId === itSellerId;
-    });
+    // Keep ALL candidate items assigned to this driver across all farmers
+    const targetItems = candidateItems;
 
     let farmerRealName = sellerObj.fullName || sellerObj.name
       || cropSellerObj?.fullName || cropSellerObj?.name;
@@ -318,6 +314,36 @@ const getActiveTrip = async (req, res, next) => {
 
     const farmerAddressFormatted = formatAddress(farmerAddrObj, 'Farmer Farm Site, Rural Agricultural Zone');
     const destHubAddressFormatted = formatAddress(destHubAddrObj, 'Destination Mandi Hub');
+
+    // Build complete list of farmer pickups for all items in multi-farmer batch
+    const farmerPickups = [];
+    for (const it of targetItems) {
+      const itCropObj = (typeof it.cropListingId === 'object' && it.cropListingId !== null) ? it.cropListingId : null;
+      const itCropSellerObj = (itCropObj && typeof itCropObj.sellerId === 'object') ? itCropObj.sellerId : null;
+      const itSellerObj = (typeof it.sellerId === 'object' && it.sellerId !== null) ? it.sellerId : (itCropSellerObj || {});
+
+      let itFarmerName = itSellerObj.fullName || itSellerObj.name || itCropSellerObj?.fullName || itCropSellerObj?.name || it.sellerName;
+      if (!itFarmerName || ['verified seller', 'farmer owner', 'farmer producer'].includes(itFarmerName.toLowerCase())) {
+        itFarmerName = it.sellerName || 'Farmer Producer';
+      }
+
+      const itFarmerPhone = itSellerObj.phone || itCropSellerObj?.phone || it.sellerPhone || farmerPhone;
+      const itFarmerAddrObj = await resolveFarmerAddress(itSellerObj, itCropObj, it);
+      const itFarmerAddressFormatted = formatAddress(itFarmerAddrObj, 'Farmer Farm Site, Rural Agricultural Zone');
+
+      farmerPickups.push({
+        id: (itSellerObj._id || it._id).toString(),
+        itemId: it._id.toString(),
+        farmerName: itFarmerName,
+        farmerPhone: itFarmerPhone,
+        address: itFarmerAddressFormatted,
+        cropName: it.cropName || 'Fresh Produce',
+        quantityKg: (Number(it.quantity) || 1) * (it.unit === 'kg' ? 1 : 100),
+        pickupOtp: it.pickupOtp || activeOrder.farmPickupOtp || '4182',
+        isCollected: Boolean(it.driverPickupOtpVerified || ['dispatched_by_farmer', 'collecting_at_farm', 'origin_hub_received'].includes(it.itemStatus)),
+        itemStatus: it.itemStatus
+      });
+    }
 
     const firstLeg = activeOrder.logisticsLegs && activeOrder.logisticsLegs.length > 0 ? activeOrder.logisticsLegs[0] : {};
 
@@ -440,6 +466,7 @@ const getActiveTrip = async (req, res, next) => {
       transferOtp: activeOrder.deliveryOtp || activeOrder.farmPickupOtp || '8890',
       payoutAmount: firstLeg.payoutAmount || activeOrder.finalDeliveryFee || 0,
       payoutStatus: firstLeg.payoutStatus || 'pending',
+      farmerPickups,
       manifest: {
         manifestNumber: `MNF-${activeOrder.orderId}`,
         manifestType: 'inbound_farmer_pickup',
@@ -1544,12 +1571,14 @@ const verifyTripOtp = async (req, res, next) => {
             return it;
           });
 
-          // Dynamically derive master order status based on minimum item progress
-          const { deriveMasterOrderStatus } = require('../utils/orderStatusDeriver');
+          // Dynamically derive master order status & consolidation status based on item progress
+          const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
           order.orderStatus = deriveMasterOrderStatus(order.items);
+          order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
 
           order.markModified('items');
           order.markModified('orderStatus');
+          order.markModified('consolidationStatus');
           order.markModified('driverHubDeliveryOtpVerified');
           await order.save();
 

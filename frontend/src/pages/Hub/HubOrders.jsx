@@ -76,219 +76,230 @@ export default function HubOrders() {
   const [gateOtpInput, setGateOtpInput] = useState('');
 
   // Fetch real hub orders from backend API
-  useEffect(() => {
-    const fetchBackendHubOrders = async () => {
-      try {
-        const response = await apiFetch('/api/orders/hub');
-        if (response.ok) {
-          const data = await response.json();
-          if (data.orders && Array.isArray(data.orders)) {
-            const mappedOrders = [];
+  const fetchBackendHubOrders = async () => {
+    try {
+      const response = await apiFetch('/api/orders/hub');
+      if (response.ok) {
+        const data = await response.json();
+        if (data.orders && Array.isArray(data.orders)) {
+          const mappedOrders = [];
 
-            data.orders.forEach((ord) => {
-              const item = (ord.items && ord.items.length > 0) ? ord.items[0] : {};
-              const isLastMile = Boolean(ord.isLastMileHub);
-              const destHubNameStr = ord.destinationHubId?.hubName || 'Destination Terminal Hub';
+          data.orders.forEach((ord) => {
+            const item = (ord.items && ord.items.length > 0) ? ord.items[0] : {};
+            const isLastMile = Boolean(ord.isLastMileHub);
+            const destHubNameStr = ord.destinationHubId?.hubName || 'Destination Terminal Hub';
 
-              let buyerAddrStr = ord.buyerFullAddress;
-              if (!buyerAddrStr && ord.deliveryLocation) {
-                const dl = ord.deliveryLocation;
-                if (typeof dl === 'string') buyerAddrStr = dl;
-                else if (dl.addressLine) buyerAddrStr = dl.addressLine;
-                else if (dl.fullAddress) buyerAddrStr = dl.fullAddress;
-                else {
-                  const parts = [dl.addressLine1, dl.addressLine2, dl.city || dl.district, dl.state, dl.pincode ? `- ${dl.pincode}` : null].filter(Boolean);
-                  if (parts.length > 0) buyerAddrStr = parts.join(', ');
-                }
+            let buyerAddrStr = ord.buyerFullAddress;
+            if (!buyerAddrStr && ord.deliveryLocation) {
+              const dl = ord.deliveryLocation;
+              if (typeof dl === 'string') buyerAddrStr = dl;
+              else if (dl.addressLine) buyerAddrStr = dl.addressLine;
+              else if (dl.fullAddress) buyerAddrStr = dl.fullAddress;
+              else {
+                const parts = [dl.addressLine1, dl.addressLine2, dl.city || dl.district, dl.state, dl.pincode ? `- ${dl.pincode}` : null].filter(Boolean);
+                if (parts.length > 0) buyerAddrStr = parts.join(', ');
+              }
+            }
+
+            if (!buyerAddrStr) {
+              buyerAddrStr = ord.buyerAddress || null;
+            }
+
+            const formattedDestStr = isLastMile
+              ? (buyerAddrStr || 'Buyer Registered Premises')
+              : destHubNameStr;
+
+            const cleanItems = (ord.items && ord.items.length > 0)
+              ? ord.items.map((it, idx) => {
+                  const resId = it._id ? String(it._id) : (it.id ? String(it.id) : `item-${idx}`);
+                  const sellerObj = (typeof it.sellerId === 'object' && it.sellerId !== null) ? it.sellerId : null;
+                  const sellerIdStr = sellerObj ? (sellerObj._id ? String(sellerObj._id) : (sellerObj.id ? String(sellerObj.id) : 'seller_0')) : (it.sellerId ? String(it.sellerId) : 'seller_0');
+                  const sName = it.sellerName || (sellerObj ? (sellerObj.fullName || sellerObj.name || sellerObj.companyName) : null) || 'Farmer Collective';
+                  const sPhone = (sellerObj && sellerObj.phone) ? sellerObj.phone : (ord.buyerId?.phone || '+91 98765 43210');
+
+                  return {
+                    ...it,
+                    _id: resId,
+                    id: resId,
+                    sellerIdStr,
+                    cropName: it.cropName || 'Fresh Produce',
+                    cropNameHi: it.cropNameHi || it.cropName || 'ताजा फसल',
+                    quantity: it.quantity || 100,
+                    unit: it.unit || 'quintal',
+                    pricePerUnit: it.pricePerUnit || 500,
+                    cropSubtotal: it.cropSubtotal || (it.pricePerUnit ? it.pricePerUnit * (it.quantity || 1) : 50000),
+                    sellerName: sName,
+                    sellerPhone: sPhone,
+                    pickupOtp: it.pickupOtp || ord.deliveryOtp || '1234',
+                    itemStatus: it.itemStatus || ord.orderStatus,
+                    originHub: it.originHub || 'Mandi Origin Hub'
+                  };
+                })
+              : [{
+                  _id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
+                  id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
+                  sellerIdStr: 'seller_0',
+                  cropName: item.cropName || 'Fresh Produce',
+                  cropNameHi: item.cropName || 'ताजा फसल',
+                  quantity: item.quantity || 100,
+                  unit: item.unit || 'quintal',
+                  pricePerUnit: item.pricePerUnit || 500,
+                  cropSubtotal: item.cropSubtotal || 50000,
+                  sellerName: item.sellerName || 'Farmer Collective',
+                  sellerPhone: ord.buyerId?.phone || '+91 98765 43210',
+                  pickupOtp: ord.deliveryOtp || '1234',
+                  itemStatus: ord.orderStatus,
+                  originHub: item.originHub || 'Mandi Origin Hub'
+                }];
+
+            // Group cleanItems by sellerIdStr so multi-seller orders generate distinct batch cards
+            const itemsBySeller = cleanItems.reduce((acc, it) => {
+              const sKey = it.sellerIdStr || 'seller_0';
+              if (!acc[sKey]) acc[sKey] = [];
+              acc[sKey].push(it);
+              return acc;
+            }, {});
+
+            const sellerEntries = Object.entries(itemsBySeller);
+            const isMultiSeller = sellerEntries.length > 1;
+
+            sellerEntries.forEach(([sKey, sellerItems]) => {
+              const firstItem = sellerItems[0] || {};
+              const compositeId = isMultiSeller ? `${ord.orderId || ord._id}_${sKey}` : (ord.orderId || ord._id);
+
+              let isDispatched = false;
+              let isQcPassed = false;
+              let isRec = false;
+
+              if (isLastMile) {
+                isDispatched = ['out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.every(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+
+                isQcPassed = ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.every(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                  || isDispatched;
+
+                isRec = ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                  || isQcPassed;
+              } else {
+                isDispatched = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.every(i => ['dispatched', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+
+                isQcPassed = ['quality_approved', 'ready_for_dispatch', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.every(i => ['quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                  || isDispatched;
+
+                isRec = ['origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  || sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                  || isDispatched;
               }
 
-              if (!buyerAddrStr) {
-                buyerAddrStr = ord.buyerAddress || null;
-              }
+              const qcDataObj = ord.qcData || (isQcPassed ? {
+                productReceived: 'yes',
+                qualityGrade: 'Grade A',
+                quantityMatched: 'yes',
+                actualWeight: String(firstItem.quantity || 100),
+                moistureLevel: '11.5%',
+                physicalDamage: 'None',
+                freshness: 'High',
+                pestDisease: 'Clean',
+                packagingCondition: 'Intact',
+                qualityApproved: 'Approved',
+                managerRemark: 'Verified by Hub QC Inspector',
+                inspectedAt: String(ord.updatedAt || new Date().toISOString()).replace('T', ' ').substring(0, 16)
+              } : null);
 
-              const formattedDestStr = isLastMile
-                ? (buyerAddrStr || 'Buyer Registered Premises')
-                : destHubNameStr;
+              const batchTotalQty = sellerItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0) || firstItem.quantity || 100;
+              const batchTotalAmount = sellerItems.reduce((sum, i) => sum + (Number(i.cropSubtotal) || 0), 0) || ord.grandTotal || firstItem.cropSubtotal || 50000;
 
-              const cleanItems = (ord.items && ord.items.length > 0)
-                ? ord.items.map((it, idx) => {
-                    const resId = it._id ? String(it._id) : (it.id ? String(it.id) : `item-${idx}`);
-                    const sellerObj = (typeof it.sellerId === 'object' && it.sellerId !== null) ? it.sellerId : null;
-                    const sellerIdStr = sellerObj ? (sellerObj._id ? String(sellerObj._id) : (sellerObj.id ? String(sellerObj.id) : 'seller_0')) : (it.sellerId ? String(it.sellerId) : 'seller_0');
-                    const sName = it.sellerName || (sellerObj ? (sellerObj.fullName || sellerObj.name || sellerObj.companyName) : null) || 'Farmer Collective';
-                    const sPhone = (sellerObj && sellerObj.phone) ? sellerObj.phone : (ord.buyerId?.phone || '+91 98765 43210');
+              const foundItemWithDriver = sellerItems.find(i => i.assignedDriver && (i.assignedDriver.agentName || i.assignedDriver.agentId))
+                || (ord.items || []).find(i => i.assignedDriver && (i.assignedDriver.agentName || i.assignedDriver.agentId));
+              const itemDriver = foundItemWithDriver ? foundItemWithDriver.assignedDriver : null;
+              const lmAgent = ord.lastMileDeliveryAgent && (ord.lastMileDeliveryAgent.agentName || ord.lastMileDeliveryAgent.agentId) ? ord.lastMileDeliveryAgent : null;
 
-                    return {
-                      ...it,
-                      _id: resId,
-                      id: resId,
-                      sellerIdStr,
-                      cropName: it.cropName || 'Fresh Produce',
-                      cropNameHi: it.cropNameHi || it.cropName || 'ताजा फसल',
-                      quantity: it.quantity || 100,
-                      unit: it.unit || 'quintal',
-                      pricePerUnit: it.pricePerUnit || 500,
-                      cropSubtotal: it.cropSubtotal || (it.pricePerUnit ? it.pricePerUnit * (it.quantity || 1) : 50000),
-                      sellerName: sName,
-                      sellerPhone: sPhone,
-                      pickupOtp: it.pickupOtp || ord.deliveryOtp || '1234',
-                      itemStatus: it.itemStatus || ord.orderStatus,
-                      originHub: it.originHub || 'Mandi Origin Hub'
-                    };
-                  })
-                : [{
-                    _id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
-                    id: item._id ? String(item._id) : (item.id ? String(item.id) : 'item-0'),
-                    sellerIdStr: 'seller_0',
-                    cropName: item.cropName || 'Fresh Produce',
-                    cropNameHi: item.cropName || 'ताजा फसल',
-                    quantity: item.quantity || 100,
-                    unit: item.unit || 'quintal',
-                    pricePerUnit: item.pricePerUnit || 500,
-                    cropSubtotal: item.cropSubtotal || 50000,
-                    sellerName: item.sellerName || 'Farmer Collective',
-                    sellerPhone: ord.buyerId?.phone || '+91 98765 43210',
-                    pickupOtp: ord.deliveryOtp || '1234',
-                    itemStatus: ord.orderStatus,
-                    originHub: item.originHub || 'Mandi Origin Hub'
-                  }];
+              const truckNumberStr = isLastMile
+                ? (lmAgent?.vehicleNumber || itemDriver?.vehicleNumber || (ord.logisticsLegs && ord.logisticsLegs.length > 0 ? ord.logisticsLegs[0].vehicleNumber : null) || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'))
+                : (itemDriver?.vehicleNumber || (ord.logisticsLegs && ord.logisticsLegs.length > 0 ? ord.logisticsLegs[0].vehicleNumber : null) || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'));
 
-              // Group cleanItems by sellerIdStr so multi-seller orders generate distinct batch cards
-              const itemsBySeller = cleanItems.reduce((acc, it) => {
-                const sKey = it.sellerIdStr || 'seller_0';
-                if (!acc[sKey]) acc[sKey] = [];
-                acc[sKey].push(it);
-                return acc;
-              }, {});
+              const driverNameStr = isLastMile
+                ? (lmAgent?.agentName
+                    ? `${lmAgent.agentName}${lmAgent.agentPhone ? ` (${lmAgent.agentPhone})` : ''}`
+                    : (itemDriver?.agentName
+                        ? `${itemDriver.agentName}${itemDriver.agentPhone ? ` (${itemDriver.agentPhone})` : ''}`
+                        : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...')))
+                : (itemDriver?.agentName
+                    ? `${itemDriver.agentName}${itemDriver.agentPhone ? ` (${itemDriver.agentPhone})` : ''}`
+                    : (ord.logisticsLegs && ord.logisticsLegs.length > 0 && ord.logisticsLegs[0].driverName
+                        ? `${ord.logisticsLegs[0].driverName}${ord.logisticsLegs[0].driverPhone ? ` (${ord.logisticsLegs[0].driverPhone})` : ''}`
+                        : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...')));
 
-              const sellerEntries = Object.entries(itemsBySeller);
-              const isMultiSeller = sellerEntries.length > 1;
+              const allOrderActiveItems = (ord.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller');
+              const allOrderQcDoneCount = allOrderActiveItems.filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)).length;
+              const isAllOrderItemsQcDone = allOrderActiveItems.length > 0 && allOrderQcDoneCount === allOrderActiveItems.length;
+              const pendingQcCount = Math.max(0, allOrderActiveItems.length - allOrderQcDoneCount);
 
-              sellerEntries.forEach(([sKey, sellerItems]) => {
-                const firstItem = sellerItems[0] || {};
-                const compositeId = isMultiSeller ? `${ord.orderId || ord._id}_${sKey}` : (ord.orderId || ord._id);
-
-                let isDispatched = false;
-                let isQcPassed = false;
-                let isRec = false;
-
-                if (isLastMile) {
-                  isDispatched = ['out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    || sellerItems.some(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
-
-                  isQcPassed = ['dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    || sellerItems.some(i => ['dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                    || isDispatched;
-
-                  isRec = ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    || sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                    || isQcPassed;
-                } else {
-                  isDispatched = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    || sellerItems.some(i => ['dispatched', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
-
-                  isQcPassed = ord.orderStatus === 'quality_approved'
-                    || sellerItems.some(i => ['quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                    || isDispatched;
-
-                  isRec = ['origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    || sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                    || isDispatched;
-                }
-
-                const qcDataObj = ord.qcData || (isQcPassed ? {
-                  productReceived: 'yes',
-                  qualityGrade: 'Grade A',
-                  quantityMatched: 'yes',
-                  actualWeight: String(firstItem.quantity || 100),
-                  moistureLevel: '11.5%',
-                  physicalDamage: 'None',
-                  freshness: 'High',
-                  pestDisease: 'Clean',
-                  packagingCondition: 'Intact',
-                  qualityApproved: 'Approved',
-                  managerRemark: 'Verified by Hub QC Inspector',
-                  inspectedAt: String(ord.updatedAt || new Date().toISOString()).replace('T', ' ').substring(0, 16)
-                } : null);
-
-                const batchTotalQty = sellerItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0) || firstItem.quantity || 100;
-                const batchTotalAmount = sellerItems.reduce((sum, i) => sum + (Number(i.cropSubtotal) || 0), 0) || ord.grandTotal || firstItem.cropSubtotal || 50000;
-
-                const itemDriver = firstItem.assignedDriver && (firstItem.assignedDriver.agentName || firstItem.assignedDriver.agentId) ? firstItem.assignedDriver : null;
-                const lmAgent = ord.lastMileDeliveryAgent && (ord.lastMileDeliveryAgent.agentName || ord.lastMileDeliveryAgent.agentId) ? ord.lastMileDeliveryAgent : null;
-
-                const truckNumberStr = isLastMile
-                  ? (lmAgent?.vehicleNumber || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'))
-                  : (itemDriver?.vehicleNumber || (ord.logisticsLegs && ord.logisticsLegs.length > 0 ? ord.logisticsLegs[0].vehicleNumber : null) || (lang === 'hi' ? 'आवंटन लंबित' : 'Awaiting Vehicle Assignment'));
-
-                const driverNameStr = isLastMile
-                  ? (lmAgent?.agentName
-                      ? `${lmAgent.agentName}${lmAgent.agentPhone ? ` (${lmAgent.agentPhone})` : ''}`
-                      : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...'))
-                  : (itemDriver?.agentName
-                      ? `${itemDriver.agentName}${itemDriver.agentPhone ? ` (${itemDriver.agentPhone})` : ''}`
-                      : (ord.logisticsLegs && ord.logisticsLegs.length > 0 && ord.logisticsLegs[0].driverName
-                          ? `${ord.logisticsLegs[0].driverName}${ord.logisticsLegs[0].driverPhone ? ` (${ord.logisticsLegs[0].driverPhone})` : ''}`
-                          : (lang === 'hi' ? 'सक्रिय ट्रांसपोर्टर खोज जारी...' : 'Searching Active Transporters...')));
-
-                mappedOrders.push({
-                  id: compositeId,
-                  rawId: ord._id,
-                  sellerId: sKey,
-                  isLastMileHub: isLastMile,
-                  destinationHubName: destHubNameStr,
-                  buyerAddress: buyerAddrStr,
-                  transferCategory: ord.transferCategory || 'local_farm_intake',
-                  transferLabel: ord.transferLabel || null,
-                  farmerName: firstItem.sellerName || ord.buyerId?.fullName || 'Farmer Collective',
-                  farmerPhone: firstItem.sellerPhone || ord.buyerId?.phone || '+91 98765 43210',
-                  dealerName: ord.buyerId?.companyName || ord.buyerId?.name || 'Registered Buyer',
-                  cropName: firstItem.cropName || 'Fresh Produce',
-                  cropNameHi: firstItem.cropNameHi || firstItem.cropName || 'ताजा फसल',
-                  quantity: batchTotalQty,
-                  unit: firstItem.unit || 'quintal',
-                  totalAmount: batchTotalAmount,
-                  items: sellerItems,
-                  status: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                    ? ord.orderStatus
-                    : (isDispatched ? 'in_transit' : (isQcPassed ? 'qc_passed' : (isRec ? 'qc_pending' : (ord.orderStatus || 'incoming')))),
-                  filterCategory: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus) || isDispatched ? 'dispatched' : (isRec ? 'quality_check' : 'incoming'),
-                  dispatchDate: ord.estimatedDeliveryTime ? String(ord.estimatedDeliveryTime).substring(0, 10) : '2026-09-15',
-                  origin: firstItem.originHub || 'Mandi Origin Hub',
-                  destination: formattedDestStr,
-                  truckNumber: truckNumberStr,
-                  driverName: driverNameStr,
-                  bayNumber: 'Shed A - Bay 04',
-                  isReceived: isRec,
-                  isQcPassed: isQcPassed,
-                  driverOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
-                  driverHubDeliveryOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
-                  deliveryOtp: ord.deliveryOtp || '889012',
-                  farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || '418290',
-                  originHubDropOtp: ord.originHubDropOtp || '739102',
-                  interHubPickupOtp: ord.interHubPickupOtp || '519203',
-                  destHubDropOtp: ord.destHubDropOtp || '620194',
-                  lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
-                  timeQualityMetrics: ord.timeQualityMetrics || {
-                    inspectedAt: isQcPassed ? new Date().toISOString() : null,
-                    qcTurnaroundMinutes: isQcPassed ? 45 : null,
-                    isSlaMet: true,
-                    slaStatus: isQcPassed ? 'SLA Met (QC < 2h)' : 'Pending Inspection',
-                    estimatedDeliverySlot: 'Standard 24-48h Mandi Direct Window'
-                  },
-                  qcData: qcDataObj
-                });
+              mappedOrders.push({
+                id: compositeId,
+                rawId: ord._id,
+                sellerId: sKey,
+                isLastMileHub: isLastMile,
+                isAllOrderItemsQcDone: isAllOrderItemsQcDone,
+                pendingQcCount: pendingQcCount,
+                destinationHubName: destHubNameStr,
+                buyerAddress: buyerAddrStr,
+                transferCategory: ord.transferCategory || 'local_farm_intake',
+                transferLabel: ord.transferLabel || null,
+                farmerName: firstItem.sellerName || ord.buyerId?.fullName || 'Farmer Collective',
+                farmerPhone: firstItem.sellerPhone || ord.buyerId?.phone || '+91 98765 43210',
+                dealerName: ord.buyerId?.companyName || ord.buyerId?.name || 'Registered Buyer',
+                cropName: firstItem.cropName || 'Fresh Produce',
+                cropNameHi: firstItem.cropNameHi || firstItem.cropName || 'ताजा फसल',
+                quantity: batchTotalQty,
+                unit: firstItem.unit || 'quintal',
+                totalAmount: batchTotalAmount,
+                items: sellerItems,
+                status: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
+                  ? ord.orderStatus
+                  : (isDispatched ? 'in_transit' : (isQcPassed ? 'qc_passed' : (isRec ? 'qc_pending' : (ord.orderStatus || 'incoming')))),
+                filterCategory: ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus) || isDispatched ? 'dispatched' : (isRec ? 'quality_check' : 'incoming'),
+                dispatchDate: ord.estimatedDeliveryTime ? String(ord.estimatedDeliveryTime).substring(0, 10) : '2026-09-15',
+                origin: firstItem.originHub || 'Mandi Origin Hub',
+                destination: formattedDestStr,
+                truckNumber: truckNumberStr,
+                driverName: driverNameStr,
+                bayNumber: 'Shed A - Bay 04',
+                isReceived: isRec,
+                isQcPassed: isQcPassed,
+                driverOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
+                driverHubDeliveryOtpVerified: Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_origin_hub', 'received_at_dest_hub', 'quality_approved', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)),
+                deliveryOtp: ord.deliveryOtp || '889012',
+                farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || '418290',
+                originHubDropOtp: ord.originHubDropOtp || '739102',
+                interHubPickupOtp: ord.interHubPickupOtp || '519203',
+                destHubDropOtp: ord.destHubDropOtp || '620194',
+                lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
+                timeQualityMetrics: ord.timeQualityMetrics || {
+                  inspectedAt: isQcPassed ? new Date().toISOString() : null,
+                  qcTurnaroundMinutes: isQcPassed ? 45 : null,
+                  isSlaMet: true,
+                  slaStatus: isQcPassed ? 'SLA Met (QC < 2h)' : 'Pending Inspection',
+                  estimatedDeliverySlot: 'Standard 24-48h Mandi Direct Window'
+                },
+                qcData: qcDataObj
               });
             });
+          });
 
-            setOrders(mappedOrders);
-          }
+          setOrders(mappedOrders);
         }
-      } catch (err) {
-        console.warn('⚠️ Hub orders backend fetch notice:', err.message);
       }
-    };
+    } catch (err) {
+      console.warn('⚠️ Hub orders backend fetch notice:', err.message);
+    }
+  };
 
+  useEffect(() => {
     fetchBackendHubOrders();
     const interval = setInterval(fetchBackendHubOrders, 5000);
     return () => clearInterval(interval);
@@ -553,8 +564,8 @@ export default function HubOrders() {
 
       showToast(
         lang === 'hi'
-          ? `📢 ${targetOrder.id} ${isLastMile ? 'डिलीवरी एजेंटों को ब्रॉडकास्ट किया गया! (Ready for Driver Pickup)' : 'हब से प्रेषित (In-Transit)'}!`
-          : `📢 Order ${targetOrder.id} ${isLastMile ? 'broadcasted to delivery agents! Awaiting driver acceptance.' : 'dispatched into Freight Transit'}!`
+          ? `📢 ${targetOrder.id} ${isLastMile ? 'के लिए स्वचालित डिलीवरी एजेंट आवंटित किया गया! (Ready for Driver Pickup)' : 'हब से प्रेषित (In-Transit)'}!`
+          : `📢 Order ${targetOrder.id} ${isLastMile ? 'auto-assigned to delivery agent! Cargo ready for last-mile pickup.' : 'dispatched into Freight Transit'}!`
       );
     } catch (err) {
       showToast(`🌐 Outbound dispatch network error: ${err.message}. Please retry.`, 'warning');
@@ -701,10 +712,15 @@ export default function HubOrders() {
     // Call backend API if real order exists
     try {
       if (qcModalOrder.rawId) {
+        const targetItemIds = getOrderTargetItemIds(qcModalOrder);
+        const targetItemId = targetItemIds[0] || (qcModalOrder.items && qcModalOrder.items[0] ? (qcModalOrder.items[0]._id || qcModalOrder.items[0].id) : null);
+
         const qcRes = await apiFetch('/api/quality-check', {
           method: 'POST',
           body: JSON.stringify({
             orderId: qcModalOrder.rawId,
+            targetItemId: targetItemId,
+            orderItemId: targetItemId,
             assignedGrade: qcForm.qualityGrade === 'Grade A' ? 'Grade_A' : (qcForm.qualityGrade === 'Grade B' ? 'Grade_B' : 'Grade_C'),
             moisturePercentage: Number(qcForm.moistureLevel) || 12,
             overallStatus: qcForm.qualityApproved === 'Approved' ? 'passed' : 'failed',
@@ -717,21 +733,17 @@ export default function HubOrders() {
           return;
         }
 
-        const targetItemIds = getOrderTargetItemIds(qcModalOrder);
-        const isLastMile = Boolean(qcModalOrder.isLastMileHub || qcModalOrder.isLastMile);
-        const targetQcStatus = qcForm.qualityApproved === 'Approved'
-          ? (isLastMile ? 'dest_qc_approved' : 'quality_approved')
-          : 'quality_rejected';
-
-        const stRes = await apiFetch(`/api/orders/${qcModalOrder.rawId}/status`, {
-          method: 'PUT',
-          body: JSON.stringify({ status: targetQcStatus, itemIds: targetItemIds })
-        });
-        const stData = await stRes.json().catch(() => ({}));
-        if (!stRes.ok || stData.success === false) {
-          showToast(stData.message || '❌ Failed to update quality status in database.', 'warning');
-          return;
+        // Check if backend auto-assigned a driver on 100% QC completion
+        if (qcResData.order?.lastMileDeliveryAgent?.agentName) {
+          showToast(
+            lang === 'hi'
+              ? `🛵 सिस्टम द्वारा स्वचालित रूप से डिलीवरी एजेंट असाइन किया गया: ${qcResData.order.lastMileDeliveryAgent.agentName} (${qcResData.order.lastMileDeliveryAgent.vehicleNumber || 'OD 02 AB 1234'})!`
+              : `🛵 System Auto-Assigned Last-Mile Delivery Agent: ${qcResData.order.lastMileDeliveryAgent.agentName} (${qcResData.order.lastMileDeliveryAgent.vehicleNumber || 'OD 02 AB 1234'})!`,
+            'success'
+          );
         }
+
+        await fetchBackendHubOrders();
       }
     } catch (apiErr) {
       showToast(`❌ Quality check database error: ${apiErr.message}`, 'warning');
@@ -1148,8 +1160,8 @@ export default function HubOrders() {
                         {order.driverName && !order.driverName.includes('Awaiting')
                           ? `Assigned Driver: ${order.driverName} • Vehicle: ${order.truckNumber} • Share Hub Pickup OTP with driver when at gate:`
                           : (lang === 'hi'
-                              ? 'ऑर्डर प्रेषण हेतु तैयार है। जैसे ही ड्राइवर क्लेम करेगा, उसका विवरण यहाँ दिखाई देगा:'
-                              : 'Order broadcasted to nearby drivers. Share Hub Pickup OTP with driver upon arrival at gate:')}
+                              ? 'ऑर्डर गुणवत्ता जांच पास कर चुका है। सिस्टम ऑटो-असाइनमेंट द्वारा डिलीवरी ड्राइवर असाइन हो रहा है:'
+                              : 'Order passed QC. System auto-assigning delivery driver. Share Hub Pickup OTP with driver upon arrival at gate:')}
                       </span>
                     </div>
                   </div>
@@ -1380,16 +1392,18 @@ export default function HubOrders() {
                 <button
                   type="button"
                   onClick={() => handleOpenDispatchModal(order)}
-                  disabled={!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved' || order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit', 'ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
+                  disabled={!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved' || (order.isLastMileHub && !order.isAllOrderItemsQcDone && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)) || order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit', 'ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
                   title={
                     !order.isReceived
                       ? (lang === 'hi' ? 'पहले गेट ओटीपी सत्यापित करें' : 'Verify Gate OTP & receive produce at hub first')
                       : (!order.qcData || order.qcData.qualityApproved !== 'Approved')
                         ? (lang === 'hi' ? 'पहले गुणवत्ता जांच सबमिट करें' : 'Complete Quality Check first before dispatch')
-                        : undefined
+                        : (order.isLastMileHub && !order.isAllOrderItemsQcDone && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status))
+                          ? (lang === 'hi' ? `इस ऑर्डर की अन्य ${order.pendingQcCount} फसलों का QC पूरा होने की प्रतीक्षा है` : `Waiting for ${order.pendingQcCount} remaining batch QC in this order`)
+                          : undefined
                   }
                   className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
-                    !order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved'
+                    (!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved' || (order.isLastMileHub && !order.isAllOrderItemsQcDone && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)))
                       ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-60'
                       : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)
                         ? 'bg-amber-50 text-amber-950 border border-amber-300 font-extrabold cursor-default'
@@ -1400,7 +1414,7 @@ export default function HubOrders() {
                             : 'bg-purple-700 hover:bg-purple-800 text-white shadow-xs cursor-pointer animate-pulse'
                   }`}
                 >
-                  {(!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved') ? (
+                  {(!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved' || (order.isLastMileHub && !order.isAllOrderItemsQcDone && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status))) ? (
                     <Lock className="w-3.5 h-3.5 text-slate-400" />
                   ) : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status) ? (
                     <Bell className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
@@ -1414,15 +1428,17 @@ export default function HubOrders() {
                   <span>
                     {(!order.isReceived || !order.qcData || order.qcData.qualityApproved !== 'Approved')
                       ? (lang === 'hi' ? '3. प्रेषण (लॉक)' : '3. Outgoing Dispatch (Locked)')
-                      : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)
-                        ? (lang === 'hi' ? '3. ड्राइवर असाइन हुआ (गेट ओटीपी प्रतीक्षा...)' : '3. Driver System Assigned (Awaiting Gate OTP)')
-                        : ['out_for_delivery'].includes(order.status)
-                          ? (lang === 'hi' ? '3. ऑर्डर हब से रवाना हो चुका है 🚀' : '3. Order Has Left Hub (Out for Delivery) 🚀')
-                          : ['delivered', 'completed'].includes(order.status)
-                            ? (lang === 'hi' ? '3. खरीदार को डिलीवर हुआ' : '3. Delivered to Buyer')
-                            : (order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit'].includes(order.status))
-                              ? (lang === 'hi' ? '3. एजेंट असाइन एवं रवाना' : '3. Driver Assigned (In Transit)')
-                              : (lang === 'hi' ? '3. प्रेषण हेतु तैयार करें' : '3. Mark Ready for Dispatch')}
+                      : (order.isLastMileHub && !order.isAllOrderItemsQcDone && !['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status))
+                        ? (lang === 'hi' ? `3. अन्य फसल QC प्रतीक्षा (${order.pendingQcCount} लंबित)` : `3. Waiting for Batch QC (${order.pendingQcCount} Pending)`)
+                        : ['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)
+                          ? (lang === 'hi' ? '3. ड्राइवर असाइन हुआ (गेट ओटीपी प्रतीक्षा...)' : '3. Driver System Assigned (Awaiting Gate OTP)')
+                          : ['out_for_delivery'].includes(order.status)
+                            ? (lang === 'hi' ? '3. ऑर्डर हब से रवाना हो चुका है 🚀' : '3. Order Has Left Hub (Out for Delivery) 🚀')
+                            : ['delivered', 'completed'].includes(order.status)
+                              ? (lang === 'hi' ? '3. खरीदार को डिलीवर हुआ' : '3. Delivered to Buyer')
+                              : (order.isDispatched || ['dispatched', 'in_transit', 'inter_hub_transit'].includes(order.status))
+                                ? (lang === 'hi' ? '3. एजेंट असाइन एवं रवाना' : '3. Driver Assigned (In Transit)')
+                                : (lang === 'hi' ? '3. प्रेषण हेतु तैयार करें' : '3. Mark Ready for Dispatch')}
                   </span>
                 </button>
 
@@ -1737,6 +1753,18 @@ export default function HubOrders() {
                 </div>
               </div>
 
+              {/* BATCH QC PENDING WARNING BANNER */}
+              {dispatchModalOrder.isLastMileHub && !dispatchModalOrder.isAllOrderItemsQcDone && (
+                <div className="bg-amber-50 border border-amber-300 p-3 rounded-xl flex items-start gap-2 text-amber-950 text-xs font-semibold">
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 animate-pulse" />
+                  <span>
+                    {lang === 'hi'
+                      ? `⏳ इस ऑर्डर के अन्य ${dispatchModalOrder.pendingQcCount || 1} किसान शिपमेंट का QC पूरा होने की प्रतीक्षा है। 100% QC पूरा होने के बाद ही अंतिम डिलीवरी ड्राइवर असाइन होगा।`
+                      : `⏳ Waiting for ${dispatchModalOrder.pendingQcCount || 1} remaining farmer shipment(s) in this order to complete QC before last-mile driver assignment.`}
+                  </span>
+                </div>
+              )}
+
               {/* HANDOVER SECURITY OTP CARD */}
               <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl space-y-1 text-amber-950">
                 <div className="flex items-center justify-between text-xs">
@@ -1766,10 +1794,10 @@ export default function HubOrders() {
               {!['dispatched', 'in_transit', 'inter_hub_transit', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(dispatchModalOrder.status) ? (
                 <button
                   onClick={() => handleConfirmOutboundDispatch(dispatchModalOrder)}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || (dispatchModalOrder.isLastMileHub && !dispatchModalOrder.isAllOrderItemsQcDone)}
                   className={`py-2.5 px-4 rounded-xl font-extrabold text-xs transition-all flex items-center gap-2 shadow-md ${
-                    isSubmitting
-                      ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                    isSubmitting || (dispatchModalOrder.isLastMileHub && !dispatchModalOrder.isAllOrderItemsQcDone)
+                      ? 'bg-slate-200 text-slate-400 border border-slate-300 cursor-not-allowed'
                       : 'bg-purple-700 hover:bg-purple-800 active:scale-95 text-white cursor-pointer'
                   }`}
                 >
@@ -1777,6 +1805,15 @@ export default function HubOrders() {
                     <>
                       <Loader2 className="w-4 h-4 animate-spin text-white" />
                       <span>{lang === 'hi' ? 'प्रेषण सबमिट हो रहा है...' : 'Processing Outbound Dispatch...'}</span>
+                    </>
+                  ) : (dispatchModalOrder.isLastMileHub && !dispatchModalOrder.isAllOrderItemsQcDone) ? (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>
+                        {lang === 'hi'
+                          ? `⏳ ${dispatchModalOrder.pendingQcCount || 1} फसल QC लंबित`
+                          : `⏳ Waiting for ${dispatchModalOrder.pendingQcCount || 1} Batch QC`}
+                      </span>
                     </>
                   ) : (
                     <>

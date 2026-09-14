@@ -272,8 +272,14 @@ async function autoAssignHybridTransporter(orderOrId) {
     }
 
     // Assign lastMileDeliveryAgent ONLY when order has reached or passed Hub QC Approval stage
-    const isReadyForLastMileStage = ['ready_for_last_mile', 'out_for_delivery', 'dest_qc_approved', 'quality_approved'].includes(order.orderStatus);
+    const activeItems = (order.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller');
+    const isAllItemsQcApproved = activeItems.length > 0 && activeItems.every(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus));
+    const isReadyForLastMileStage = ['ready_for_last_mile', 'out_for_delivery', 'dest_qc_approved', 'quality_approved'].includes(order.orderStatus) || isAllItemsQcApproved;
+
     if (isReadyForLastMileStage) {
+      if (order.orderStatus === 'consolidating_at_dest_hub' || isAllItemsQcApproved) {
+        order.orderStatus = 'ready_for_last_mile';
+      }
       order.lastMileDeliveryAgent = {
         agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
         agentName: driverName,
@@ -289,7 +295,7 @@ async function autoAssignHybridTransporter(orderOrId) {
       order.items.forEach((it, idx) => {
         if (!it.assignedDriver || !it.assignedDriver.agentName || isDriverReassigned) {
           it.assignedDriver = {
-            agentId: selectedUser._id,
+            agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
             agentName: driverName,
             agentPhone: driverPhone,
             vehicleNumber: vehicleNumber,
@@ -300,7 +306,7 @@ async function autoAssignHybridTransporter(orderOrId) {
         if (!it.pickupOtp || (isDriverReassigned && !it.driverPickupOtpVerified)) {
           it.pickupOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
         }
-        if (['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
+        if (isReadyForLastMileStage && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
           it.itemStatus = 'ready_for_last_mile';
         }
       });

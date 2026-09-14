@@ -10,6 +10,7 @@ const createQualityCheck = async (req, res, next) => {
     const {
       orderId,
       orderItemId,
+      targetItemId: reqTargetItemId,
       cropListingId,
       hubId,
       declaredQuantity,
@@ -43,20 +44,21 @@ const createQualityCheck = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    // Determine target item
-    let targetItemId = orderItemId;
+    // Determine target item robustly from orderItemId, targetItemId, or itemId
+    const requestedItemId = orderItemId || reqTargetItemId || req.body.itemId;
     let targetItem = null;
+    let targetItemId = null;
 
     if (Array.isArray(orderDoc.items) && orderDoc.items.length > 0) {
-      if (orderItemId) {
+      if (requestedItemId) {
         targetItem = orderDoc.items.find(
-          (i) => i._id.toString() === orderItemId.toString()
+          (i) => (i._id && i._id.toString() === requestedItemId.toString()) || (i.id && i.id.toString() === requestedItemId.toString())
         );
       }
       if (!targetItem) {
         targetItem = orderDoc.items[0];
-        targetItemId = targetItem._id;
       }
+      targetItemId = targetItem._id;
     }
 
     const targetListingId = cropListingId || (targetItem ? targetItem.cropListingId : null) || req.user._id;
@@ -104,7 +106,11 @@ const createQualityCheck = async (req, res, next) => {
 
     // Update corresponding item and order status
     const isApproved = savedQc.overallStatus !== 'failed' && savedQc.assignedGrade !== 'Rejected';
-    const isDestHub = orderDoc.orderStatus === 'arrived_at_dest_hub_gate' || orderDoc.orderStatus === 'received_at_dest_hub' || orderDoc.orderStatus === 'dest_qc_approved' || (orderDoc.destinationHubId && savedQc.hubId && savedQc.hubId.toString() === orderDoc.destinationHubId.toString());
+    const isDestHub = orderDoc.orderStatus === 'arrived_at_dest_hub_gate' ||
+      orderDoc.orderStatus === 'received_at_dest_hub' ||
+      orderDoc.orderStatus === 'dest_qc_approved' ||
+      orderDoc.orderStatus === 'consolidating_at_dest_hub' ||
+      (orderDoc.destinationHubId && savedQc.hubId && savedQc.hubId.toString() === orderDoc.destinationHubId.toString());
     const newItemStatus = isApproved ? (isDestHub ? 'dest_qc_approved' : 'quality_approved') : 'quality_rejected';
 
     if (!isApproved && !savedQc.qcReturnOtp) {
@@ -115,7 +121,8 @@ const createQualityCheck = async (req, res, next) => {
 
     if (Array.isArray(orderDoc.items)) {
       orderDoc.items = orderDoc.items.map((item) => {
-        if (!targetItemId || item._id.toString() === targetItemId.toString()) {
+        const isMatch = targetItemId && ((item._id && item._id.toString() === targetItemId.toString()) || (item.id && item.id.toString() === targetItemId.toString()));
+        if (isMatch) {
           const acceptedQty = Number(savedQc.acceptedQuantity);
           const declaredQty = Number(savedQc.declaredQuantity) || item.quantity;
           const unitPrice = Number(item.pricePerUnit || item.listedPricePerUnit || 0);
@@ -142,19 +149,6 @@ const createQualityCheck = async (req, res, next) => {
     recalculateOrderFinancials(orderDoc);
 
     if (isApproved) {
-      orderDoc.orderStatus = 'ready_for_last_mile';
-      orderDoc.driverHubDeliveryOtpVerified = false;
-      orderDoc.markModified('driverHubDeliveryOtpVerified');
-
-      if (!orderDoc.deliveryOtp) {
-        orderDoc.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
-        orderDoc.markModified('deliveryOtp');
-      }
-      if (!orderDoc.lastMilePickupOtp) {
-        orderDoc.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
-        orderDoc.markModified('lastMilePickupOtp');
-      }
-
       if (savedQc.declaredQuantity > savedQc.acceptedQuantity && savedQc.acceptedQuantity > 0) {
         orderDoc.paymentStatus = 'partially_refunded';
         orderDoc.refundAmount = (savedQc.declaredQuantity - savedQc.acceptedQuantity) * (targetItem?.pricePerUnit || 0);
@@ -162,37 +156,63 @@ const createQualityCheck = async (req, res, next) => {
         orderDoc.paymentStatus = 'farmer_payout_released';
         orderDoc.farmerPayoutReleasedAt = new Date();
       }
-
-      // Instantly auto-assign Last-Mile Delivery Transporter upon QC Approval
-      try {
-        const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-        orderDoc = await autoAssignHybridTransporter(orderDoc);
-
-        // Notify assigned driver of ready last-mile shipment
-        if (orderDoc.lastMileDeliveryAgent?.agentId) {
-          const Notification = require('../models/common/Notification');
-          await Notification.create({
-            recipientId: orderDoc.lastMileDeliveryAgent.agentId,
-            title: '🚛 Last-Mile Buyer Delivery Active!',
-            message: `Order ${orderDoc.orderId} passed Mandi Hub QC! Cargo is loaded & ready for doorstep buyer delivery.`,
-            type: 'shipment_assigned',
-            orderId: orderDoc._id,
-            orderCode: orderDoc.orderId,
-            read: false,
-          }).catch(() => null);
-        }
-      } catch (assignErr) {
-        console.warn('⚠️ Auto-assign last mile transporter on QC approval notice:', assignErr.message);
-      }
     } else {
       // Rejection handling: Restore listing stock & recalculate buyer financials / refund
       const { restoreItemStock } = require('../utils/stockRestorer');
-      
       if (targetItem) {
         await restoreItemStock(targetItem);
       }
       orderDoc.paymentStatus = 'partially_refunded';
-      orderDoc.orderStatus = 'quality_rejected';
+    }
+
+    // Evaluate whether ALL items in multi-farmer order have completed Hub QC inspection
+    const activeItems = (orderDoc.items || []).filter(i => i.itemStatus !== 'declined_by_seller');
+    const qcDoneStatuses = ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile', 'quality_rejected'];
+    const allItemsQcCompleted = activeItems.length > 0 && activeItems.every(i => qcDoneStatuses.includes(i.itemStatus));
+    const anyItemApproved = activeItems.some(i => ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
+
+    if (allItemsQcCompleted) {
+      if (anyItemApproved) {
+        orderDoc.orderStatus = 'ready_for_last_mile';
+        orderDoc.driverHubDeliveryOtpVerified = false;
+        orderDoc.markModified('driverHubDeliveryOtpVerified');
+
+        if (!orderDoc.deliveryOtp) {
+          orderDoc.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+          orderDoc.markModified('deliveryOtp');
+        }
+        if (!orderDoc.lastMilePickupOtp) {
+          orderDoc.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
+          orderDoc.markModified('lastMilePickupOtp');
+        }
+
+        // Auto-assign single Last-Mile Delivery Transporter ONLY when ALL items in the shipment complete QC
+        try {
+          const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+          orderDoc = await autoAssignHybridTransporter(orderDoc);
+
+          // Notify assigned driver of ready last-mile shipment
+          if (orderDoc.lastMileDeliveryAgent?.agentId) {
+            const Notification = require('../models/common/Notification');
+            await Notification.create({
+              recipientId: orderDoc.lastMileDeliveryAgent.agentId,
+              title: '🚛 Last-Mile Buyer Delivery Active!',
+              message: `Order ${orderDoc.orderId} passed Mandi Hub QC! Cargo is loaded & ready for doorstep buyer delivery.`,
+              type: 'shipment_assigned',
+              orderId: orderDoc._id,
+              orderCode: orderDoc.orderId,
+              read: false,
+            }).catch(() => null);
+          }
+        } catch (assignErr) {
+          console.warn('⚠️ Auto-assign last mile transporter on QC approval notice:', assignErr.message);
+        }
+      } else {
+        orderDoc.orderStatus = 'quality_rejected';
+      }
+    } else {
+      // Defer last-mile driver assignment until remaining items in multi-farmer batch complete Hub QC
+      orderDoc.orderStatus = 'consolidating_at_dest_hub';
     }
 
     const { deriveConsolidationStatus } = require('../utils/orderStatusDeriver');

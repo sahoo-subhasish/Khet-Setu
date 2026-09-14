@@ -41,6 +41,30 @@ const deriveMasterOrderStatus = (items = []) => {
     return 'cancelled';
   }
 
+  const allDelivered = activeItems.every(i => i.itemStatus === 'delivered' || i.itemStatus === 'completed');
+  if (allDelivered) return 'delivered';
+
+  const allOutForDelivery = activeItems.every(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+  if (allOutForDelivery) return 'out_for_delivery';
+
+  const allReadyForLastMile = activeItems.every(i => ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus));
+  if (allReadyForLastMile) return 'ready_for_last_mile';
+
+  const qcDoneStatuses = ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile', 'quality_rejected'];
+  const allCompletedQc = activeItems.every(i => qcDoneStatuses.includes(i.itemStatus));
+  const anyApproved = activeItems.some(i => ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
+
+  if (allCompletedQc) {
+    return anyApproved ? 'ready_for_last_mile' : 'quality_rejected';
+  }
+
+  const hubAdvancedStatuses = ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'];
+  const anyAtHub = activeItems.some(i => hubAdvancedStatuses.includes(i.itemStatus));
+
+  if (anyAtHub) {
+    return 'consolidating_at_dest_hub';
+  }
+
   // Find the minimum progress weight among active items
   const minWeight = Math.min(
     ...activeItems.map(i => ITEM_PROGRESSION_WEIGHTS[i.itemStatus] ?? 0)
