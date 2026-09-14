@@ -27,9 +27,11 @@ export default function TransporterDashboard() {
   const [isClaiming, setIsClaiming] = useState(false);
   const [newJobNotification, setNewJobNotification] = useState(null);
 
-  // Modal state
+  // Modal state & Multi-Farmer Pickup tracking
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [modalActionType, setModalActionType] = useState('verify_pickup'); // 'verify_pickup' | 'verify_delivery'
+  const [selectedFarmerForModal, setSelectedFarmerForModal] = useState(null);
+  const [completedFarmerIds, setCompletedFarmerIds] = useState([]);
 
   const fetchTransporterData = () => {
     // Sync active trip from backend
@@ -127,26 +129,53 @@ export default function TransporterDashboard() {
     }
   };
 
-  // Update trip status progression
-  const handleMilestoneUpdate = (newStatus) => {
-    if (newStatus === 'completed' || newStatus === 'arrived_at_destination') {
+  const isPickupJob = activeTrip?.jobMode === 'pickup';
+  const manifest = activeTrip?.manifest || {};
+
+  // Build batch farmer pickups list
+  const rawFarmerPickups = activeTrip?.farmerPickups || (manifest.items || []).map((it, idx) => ({
+    id: it.farmerId || `farmer_${idx + 1}`,
+    farmerName: it.farmerName || it.sellerName || `Farmer #${idx + 1}`,
+    farmerPhone: it.farmerPhone || activeTrip?.origin?.phone || '9876543210',
+    address: it.farmerAddress || activeTrip?.origin?.title || `Farm Location #${idx + 1}`,
+    cropName: it.cropName || 'Fresh Produce',
+    quantityKg: it.quantityKg || it.quantity || 100,
+    pickupOtp: it.pickupOtp || activeTrip?.farmPickupOtp || '4182',
+  }));
+
+  // Filter pending farmer pickups (vanishes when verified)
+  const pendingFarmerPickups = rawFarmerPickups.filter(f => !completedFarmerIds.includes(f.id));
+  const areAllPickupsCompleted = isPickupJob ? pendingFarmerPickups.length === 0 : true;
+
+  // Update trip status progression & handle verified farmer removal
+  const handleMilestoneUpdate = (newStatus, verifiedFarmer = null) => {
+    let effectiveStatus = newStatus;
+
+    if (verifiedFarmer && verifiedFarmer.id) {
+      setCompletedFarmerIds(prev => [...prev, verifiedFarmer.id]);
+      const remainingCount = pendingFarmerPickups.filter(f => f.id !== verifiedFarmer.id).length;
+      if (remainingCount === 0) {
+        effectiveStatus = 'picked_up'; // Unlock Hub Drop leg!
+      }
+    }
+
+    if (effectiveStatus === 'completed' || effectiveStatus === 'arrived_at_destination') {
       setActiveTrip(null);
+      setCompletedFarmerIds([]);
       setTimeout(fetchTransporterData, 500);
     } else {
       setActiveTrip((prev) => ({
         ...prev,
-        legStatus: newStatus,
+        legStatus: effectiveStatus,
       }));
     }
+
     apiFetch(`/api/transporter/trip/${activeTrip?.legId || 'leg_694829104'}/milestone`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: newStatus }),
+      body: JSON.stringify({ status: effectiveStatus }),
     }).catch(e => console.warn(e));
   };
-
-  const isPickupJob = activeTrip?.jobMode === 'pickup';
-  const manifest = activeTrip?.manifest || {};
 
   // Milestone stages
   const statusSteps = [
@@ -159,9 +188,12 @@ export default function TransporterDashboard() {
 
   const currentStatusIdx = statusSteps.findIndex((s) => s.key === activeTrip?.legStatus);
 
-  // Next target based on current status
-  const nextTarget = activeTrip?.legStatus === 'assigned' ? activeTrip?.origin : activeTrip?.destination;
-  const isNextTargetOrigin = activeTrip?.legStatus === 'assigned';
+  // Next target based on whether all farmer pickups are complete
+  const nextTarget = (isPickupJob && !areAllPickupsCompleted)
+    ? (pendingFarmerPickups[0] ? { title: pendingFarmerPickups[0].address, phone: pendingFarmerPickups[0].farmerPhone, contactPerson: pendingFarmerPickups[0].farmerName, type: 'farm' } : activeTrip?.origin)
+    : activeTrip?.destination;
+
+  const isNextTargetOrigin = isPickupJob && !areAllPickupsCompleted;
 
   const nextAddress = nextTarget?.address || {};
   const fullAddressString = typeof nextAddress === 'string' && nextAddress
@@ -293,7 +325,99 @@ export default function TransporterDashboard() {
             onMilestoneUpdate={handleMilestoneUpdate}
           />
 
-          {/* Quick Action Bar Under Map */}
+          {/* MULTI-FARMER BATCH PICKUPS SELECTOR PANEL */}
+          {isPickupJob && !areAllPickupsCompleted && (
+            <div className="p-5 rounded-3xl bg-amber-50/60 border border-amber-200/80 shadow-2xs space-y-3 animate-in fade-in duration-200">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-amber-950">
+                    {lang === 'hi'
+                      ? `🌾 हब क्लस्टर किसान पिकअप सूची (${pendingFarmerPickups.length} शेष)`
+                      : `🌾 Hub Cluster Farmer Pickups (${pendingFarmerPickups.length} Remaining)`}
+                  </h4>
+                </div>
+                <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full border border-amber-200">
+                  {lang === 'hi' ? 'किसी भी किसान का चयन करें' : 'Select Any Farmer to Pick Up'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {pendingFarmerPickups.map((farmer) => (
+                  <div 
+                    key={farmer.id}
+                    className="p-4 rounded-2xl bg-white border border-amber-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-slate-900 text-xs flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{farmer.farmerName}</span>
+                        </span>
+                        <span className="text-[10px] font-mono font-black bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200">
+                          {farmer.quantityKg} kg
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-medium text-slate-600 truncate">{farmer.address}</p>
+                      <p className="text-[10px] font-semibold text-slate-400">Crop: {farmer.cropName}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                      <a
+                        href={`tel:${farmer.farmerPhone}`}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Phone className="w-3 h-3 text-slate-500" />
+                        <span>{lang === 'hi' ? 'कॉल' : 'Call'}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFarmerForModal(farmer);
+                          setModalActionType('verify_pickup');
+                          setIsActionModalOpen(true);
+                        }}
+                        className="flex-1 py-1.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black transition-all shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <Package className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'OTP दर्ज करें' : 'Enter OTP'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ALL PICKUPS COMPLETED CONGRATULATIONS BANNER */}
+          {isPickupJob && areAllPickupsCompleted && (
+            <div className="p-4 rounded-2xl bg-emerald-800 text-white shadow-sm flex items-center justify-between gap-3 animate-in fade-in duration-200">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-6 h-6 text-emerald-300 shrink-0" />
+                <div>
+                  <h5 className="text-xs font-black uppercase tracking-wider text-emerald-200">
+                    {lang === 'hi' ? '🎉 सभी किसानों के पिकअप पूर्ण हुए!' : '🎉 All Farmer Pickups Verified & Loaded!'}
+                  </h5>
+                  <p className="text-[11px] text-emerald-100 font-medium">
+                    {lang === 'hi' ? 'अब गंतव्य हब में प्रेषण खाली करने हेतु आगे बढ़ें।' : 'Proceed to Destination Hub Unloading Gate.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedFarmerForModal(null);
+                  setModalActionType('verify_delivery');
+                  setIsActionModalOpen(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-white text-emerald-950 text-xs font-black hover:bg-emerald-50 transition-all cursor-pointer shadow-xs"
+              >
+                {lang === 'hi' ? 'हब डिलीवरी OTP' : 'Hub Delivery OTP'}
+              </button>
+            </div>
+          )}
+
+          {/* Handover OTP Action Buttons */}
           <div className="p-4 rounded-2xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
             <div className="flex items-center gap-2 text-xs text-slate-600 font-medium">
               <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -304,12 +428,12 @@ export default function TransporterDashboard() {
               </span>
             </div>
 
-            {/* Handover OTP Action Buttons */}
             <div className="flex items-center gap-2">
-              {activeTrip.legStatus === 'assigned' && (
+              {activeTrip.legStatus === 'assigned' && !isPickupJob && (
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedFarmerForModal(null);
                     setModalActionType('verify_pickup');
                     setIsActionModalOpen(true);
                   }}
@@ -317,17 +441,16 @@ export default function TransporterDashboard() {
                 >
                   <Package className="w-4 h-4" />
                   <span>
-                    {isPickupJob 
-                      ? (lang === 'hi' ? '1. पिकअप OTP दर्ज करें (किसान से)' : '1. Enter Pickup OTP (From Farmer)')
-                      : (lang === 'hi' ? '1. हब पिकअप OTP दर्ज करें (हब मैनेजर से)' : '1. Enter Hub Pickup OTP (From Hub Manager)')}
+                    {lang === 'hi' ? '1. हब पिकअप OTP दर्ज करें' : '1. Enter Hub Pickup OTP'}
                   </span>
                 </button>
               )}
 
-              {['picked_up', 'in_transit', 'arrived_at_destination'].includes(activeTrip.legStatus) && (
+              {(areAllPickupsCompleted || ['picked_up', 'in_transit', 'arrived_at_destination'].includes(activeTrip.legStatus)) && (
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedFarmerForModal(null);
                     setModalActionType('verify_delivery');
                     setIsActionModalOpen(true);
                   }}
@@ -336,8 +459,8 @@ export default function TransporterDashboard() {
                   <ShieldCheck className="w-4 h-4" />
                   <span>
                     {isPickupJob
-                      ? (lang === 'hi' ? '2. डिलीवरी OTP दर्ज करें (गंतव्य हब से)' : '2. Enter Destination Delivery OTP (From Hub)')
-                      : (lang === 'hi' ? '2. ग्राहक डिलीवरी OTP दर्ज करें (खरीदार से)' : '2. Enter Buyer Delivery OTP (From Buyer at Gate)')}
+                      ? (lang === 'hi' ? '2. गंतव्य हब डिलीवरी OTP' : '2. Enter Destination Hub Delivery OTP')
+                      : (lang === 'hi' ? '2. ग्राहक डिलीवरी OTP' : '2. Enter Buyer Delivery OTP')}
                   </span>
                 </button>
               )}
@@ -559,6 +682,7 @@ export default function TransporterDashboard() {
         isOpen={isActionModalOpen}
         onClose={() => setIsActionModalOpen(false)}
         trip={activeTrip}
+        selectedFarmer={selectedFarmerForModal}
         actionType={modalActionType}
         onConfirmSuccess={handleMilestoneUpdate}
         lang={lang}

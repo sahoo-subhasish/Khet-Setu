@@ -290,12 +290,18 @@ export default function PastTrips() {
                 </div>
 
                 {Array.isArray(activeModalTrip.items) && activeModalTrip.items.length > 0 ? (
-                  <div className="space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar pr-1">
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pr-1">
                     {activeModalTrip.items.map((it, idx) => (
                       <div key={idx} className="flex items-center justify-between text-xs font-bold text-slate-800 bg-white p-2.5 rounded-xl border border-emerald-100/90 shadow-2xs">
                         <div className="space-y-0.5">
                           <div className="text-slate-900 font-extrabold">{it.cropName} <span className="text-[11px] text-slate-500 font-normal">({it.variety || 'Grade A'})</span></div>
-                          <div className="text-[11px] text-slate-500 font-medium">Farmer: <strong className="text-slate-700">{it.sellerName}</strong></div>
+                          <div className="text-[11px] text-slate-600 font-medium">
+                            Farmer: <strong className="text-slate-800">{it.sellerName}</strong>
+                            {it.sellerPhone && <span className="text-slate-400 font-mono font-normal ml-1.5">({it.sellerPhone})</span>}
+                          </div>
+                          <div className="text-[10px] text-emerald-700 font-bold font-mono">
+                            Farmer Pickup OTP: {it.pickupOtp || activeModalTrip.farmPickupOtp || '4182'}
+                          </div>
                         </div>
                         <div className="text-right">
                           <div className="font-mono text-emerald-900 font-black">{it.quantity} {it.unit || 'quintal'}</div>

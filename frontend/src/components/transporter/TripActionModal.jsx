@@ -17,6 +17,7 @@ export default function TripActionModal({
   isOpen,
   onClose,
   trip,
+  selectedFarmer = null,
   actionType = 'verify_pickup', // 'verify_pickup' | 'verify_delivery'
   onConfirmSuccess,
   lang = 'en',
@@ -27,10 +28,13 @@ export default function TripActionModal({
   const isPickup = actionType === 'verify_pickup';
   const isDeliveryJobMode = trip.jobMode === 'delivery' || trip.legType === 'last_mile';
 
-  // Expected OTP from backend schema
-  const expectedOtp = isPickup 
-    ? (isDeliveryJobMode ? (trip.destHubDropOtp || trip.pickupOtp || '620194') : (trip.farmPickupOtp || trip.pickupOtp || trip.transferOtp || '4182')) 
-    : (trip.deliveryOtp || manifest.gatePassOtp || trip.hubDeliveryOtp || trip.originHubDropOtp || '8890');
+  // Expected OTP from backend schema or selected farmer item
+  const farmerSpecificOtp = selectedFarmer?.pickupOtp || selectedFarmer?.farmPickupOtp;
+  const expectedOtp = farmerSpecificOtp 
+    ? farmerSpecificOtp
+    : (isPickup 
+        ? (isDeliveryJobMode ? (trip.destHubDropOtp || trip.pickupOtp || '620194') : (trip.farmPickupOtp || trip.pickupOtp || trip.transferOtp || '4182')) 
+        : (trip.deliveryOtp || manifest.gatePassOtp || trip.hubDeliveryOtp || trip.originHubDropOtp || '8890'));
 
   const [enteredOtp, setEnteredOtp] = useState('');
   const [isSealChecked, setIsSealChecked] = useState(true);
@@ -59,7 +63,12 @@ export default function TripActionModal({
       const res = await apiFetch(`/api/transporter/trip/${legIdToUse}/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp: cleanEntered, type: isPickup ? 'pickup' : 'delivery' }),
+        body: JSON.stringify({ 
+          otp: cleanEntered, 
+          type: isPickup ? 'pickup' : 'delivery',
+          farmerId: selectedFarmer?.id || selectedFarmer?.farmerId,
+          itemId: selectedFarmer?.itemId
+        }),
       });
       const resData = await res.json().catch(() => ({}));
       if (res.ok && resData.success !== false) {
@@ -86,7 +95,7 @@ export default function TripActionModal({
 
     setIsSuccess(true);
     setTimeout(() => {
-      onConfirmSuccess(isPickup ? 'picked_up' : 'completed');
+      onConfirmSuccess(isPickup ? 'picked_up' : 'completed', selectedFarmer);
       onClose();
       setIsSuccess(false);
       setEnteredOtp('');
