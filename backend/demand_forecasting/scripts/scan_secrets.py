@@ -18,12 +18,26 @@ tracked = [
 ]
 
 patterns = [
-    re.compile(r"api\s*key\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,}['\"]", re.I),
-    re.compile(r"DATA_GOV_API_KEY\s*=\s*['\"](?!<YOUR|test-api-key)[A-Za-z0-9]"),
-    # UUID-looking literals are only suspicious when they sit in a credential
-    # context (e.g. assigned to a secret). The UUIDs in config.py are the
-    # PUBLIC data.gov.in resource ids, so bare UUIDs are NOT flagged.
-    re.compile(r"(?i)('|\")([a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\1"),
+    re.compile(
+        r"api\s*key\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,}['\"]",
+        re.I,
+    ),
+
+    re.compile(
+        r"[A-Z][A-Z0-9_]*API_KEY\s*=\s*['\"]"
+        r"(?!<YOUR|test-api-key)"
+        r"[A-Za-z0-9]",
+        re.I,
+    ),
+
+    re.compile(
+        r"(?i)('|\")"
+        r"([a-f0-9]{32}|"
+        r"[a-f0-9]{8}-[a-f0-9]{4}-"
+        r"[a-f0-9]{4}-[a-f0-9]{4}-"
+        r"[a-f0-9]{12})"
+        r"\1"
+    ),
 ]
 
 problems = []
@@ -39,8 +53,6 @@ for p in py_files:
         for m in rx.finditer(text):
             line_start = text.rfind("\n", 0, m.start()) + 1
             line = text[line_start: text.find("\n", m.start())]
-            # Public data.gov.in RESOURCE ids (UUID literals) are not
-            # credentials even though they match the UUID pattern.
             if "resource" in line.lower():
                 continue
             lineno = text.count("\n", 0, m.start()) + 1

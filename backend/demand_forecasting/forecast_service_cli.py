@@ -1,28 +1,15 @@
-"""Thin JSON CLI adapter over ``forecasting.service.ForecastService``.
+"""
+Thin JSON CLI adapter over forecasting.service.ForecastService.
 
-This is the ONLY Python entry point the Khet-Setu Express backend calls. It
-keeps all forecasting/ML logic inside ``backend/demand_forecasting`` and lets
-Node stay a thin HTTP layer.
+Two operations are supported:
 
-Protocol
----------
-* Request : a single JSON object on **stdin**, e.g.:
-    {"commodity":"Onion","state":"Maharashtra","district":"Pune",
-     "market":"Pune Pimpri","horizons":[1,7]}
-* Response: a single JSON object on **stdout**:
-    {"success":true,"series":{...},"demand_pressure":{...},
-     "arrival_forecast":{...}|null,"summary":str|null,
-     "data_quality":{...},"freshness":{...},"warnings":[...]}
-  NOTE: price_forecasts was intentionally REMOVED from the current API
-  contract (2026-09). Price forecasting is a FUTURE feature that will be
-  reintroduced only after the legacy price model is refreshed and
-  re-validated. The legacy price-model code remains in the repository.
-* Every DPI object carries the explicit proxy disclaimer (never a measured
-  demand claim). Stale/current metadata is always preserved.
-* On failure we print {"success":false,"error":{"code":...,"message":...}}
-  and exit non-zero. Nothing but JSON is written to stdout (logs go to stderr).
+    {"mode": "forecast", ...}
+        Runs the forecasting pipeline only. NEVER calls Gemini.
 
-Run:  python forecast_service_cli.py < request.json
+    {"mode": "summary", "summary_input": {...}, "lang": "english"}
+        Runs the optional Gemini summarizer only.
+
+This separation is intentional: /api/forecast must never wait for the LLM.
 """
 
 from __future__ import annotations
@@ -31,19 +18,15 @@ import json
 import logging
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
-# Make the forecasting package importable regardless of the caller's CWD.
 _DIR = os.path.dirname(os.path.abspath(__file__))
 if _DIR not in sys.path:
     sys.path.insert(0, _DIR)
 
-from summarizer import summarize_market_pressure  # noqa: E402
-
 from forecasting.arrival_outlook import build_arrival_outlook  # noqa: E402
 from forecasting.dataset import GapConfig  # noqa: E402
 from forecasting.service import (  # noqa: E402
-    DemandPressureOutlook,
     ForecastService,
     ModelNotAvailableError,
     SeriesIdentifier,
@@ -52,136 +35,327 @@ from forecasting.service import (  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = os.path.join(_DIR, "data", "mandi_data.duckdb")
-PRICE_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_h{h}.joblib")
-DPI_MODEL_FMT = os.path.join(_DIR, "data", "_gbt_dpi_h{h}.joblib")
-PRESSURE_MODEL_FMT = os.path.join(
-    _DIR, "data", "_gbt_pressure_h{h}.joblib"
+DB_PATH = os.path.join(
+    _DIR,
+    "data",
+    "mandi_data.duckdb",
 )
-INTERVAL_CALIBRATION_PATH = os.path.join(
-    _DIR, "data", "price_interval_calibration.json")
+
+PRESSURE_DATA_DIR = os.path.join(
+    _DIR,
+    "data",
+)
+
 DEFAULT_HORIZONS = [1, 3, 7]
-# Hard ceiling on the farmer-summarizer LLM call. The summarizer enforces a
-# thread-based timeout; if it is exceeded, the forecast still returns with
-# summary=null (never blocks the /api/forecast request indefinitely).
-SUMMARIZER_TIMEOUT_SECONDS = 90.0
+
+# Gemini is intentionally used only by the separate summary operation.
+SUMMARIZER_TIMEOUT_SECONDS = 20.0
 
 
-def _respond(obj: dict, code: int = 0) -> int:
-    json.dump(obj, sys.stdout, default=str)
+def _respond(
+    obj: dict,
+    code: int = 0,
+) -> int:
+    json.dump(
+        obj,
+        sys.stdout,
+        default=str,
+    )
     sys.stdout.write("\n")
     sys.stdout.flush()
     return code
 
 
-def _failure(code: str, message: str) -> int:
-    return _respond({
-        "success": False,
-        "error": {"code": code, "message": message},
-    }, code=1)
+def _failure(
+    code: str,
+    message: str,
+) -> int:
+    return _respond(
+        {
+            "success": False,
+            "error": {
+                "code": code,
+                "message": message,
+            },
+        },
+        code=1,
+    )
 
 
 def _build_service() -> ForecastService:
-    # Absolute paths so the service works regardless of the process CWD.
-    svc = ForecastService(
+    return ForecastService(
         db_path=DB_PATH,
-        price_model_fmt=PRICE_MODEL_FMT,
-        dpi_model_fmt=DPI_MODEL_FMT,
-        pressure_model_fmt=PRESSURE_MODEL_FMT,
+        pressure_data_dir=PRESSURE_DATA_DIR,
         gap_cfg=GapConfig(),
-        interval_calibration_path=INTERVAL_CALIBRATION_PATH,
     )
-    return svc
 
 
-def _parse_request(raw: str) -> tuple:
+def _parse_request(raw: str) -> dict:
     try:
         data = json.loads(raw)
     except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"Invalid JSON request: {exc}") from exc
+        raise ValueError(
+            f"Invalid JSON request: {exc}"
+        ) from exc
+
     if not isinstance(data, dict):
-        raise ValueError("Request must be a JSON object.")
-    for field in ("commodity", "state", "district", "market"):
+        raise ValueError(
+            "Request must be a JSON object."
+        )
+
+    return data
+
+
+def _parse_forecast_request(
+    data: dict,
+) -> tuple[dict, list[int]]:
+    for field in (
+        "commodity",
+        "state",
+        "district",
+        "market",
+    ):
         if not data.get(field):
-            raise ValueError(f"Missing required field: {field!r}")
-    raw_horizons = data.get("horizons", DEFAULT_HORIZONS)
-    if isinstance(raw_horizons, int) or isinstance(raw_horizons, str):
-        raise ValueError("horizons must be a list of integers")
-    if not isinstance(raw_horizons, (list, tuple)):
-        raise ValueError("horizons must be a list of integers")
-    horizons = [int(h) for h in raw_horizons]
-    if not horizons or any(h < 1 for h in horizons):
-        raise ValueError("horizons must be non-empty positive integers")
+            raise ValueError(
+                f"Missing required field: {field!r}"
+            )
+
+    raw_horizons = data.get(
+        "horizons",
+        DEFAULT_HORIZONS,
+    )
+
+    if isinstance(
+        raw_horizons,
+        (int, str),
+    ):
+        raise ValueError(
+            "horizons must be a list of integers"
+        )
+
+    if not isinstance(
+        raw_horizons,
+        (list, tuple),
+    ):
+        raise ValueError(
+            "horizons must be a list of integers"
+        )
+
+    try:
+        horizons = [
+            int(h)
+            for h in raw_horizons
+        ]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "horizons must contain integers"
+        ) from exc
+
+    if (
+        not horizons
+        or any(h < 1 for h in horizons)
+    ):
+        raise ValueError(
+            "horizons must be non-empty positive integers"
+        )
+
     return data, horizons
 
 
-def _build_summary_input(dp: DemandPressureOutlook, data: dict,
-                         horizons: list, arrival_outlook: Optional[dict]) -> dict:
-    """Build the flat structure the farmer-facing summarizer prompt expects.
-
-    Deliberately contains NO numeric DPI/pressure values and no percentage
-    change: the summary must not expose index numbers. Arrival quantities
-    (observed and expected) MAY be included per the API contract.
+def _build_summary_input(
+    payload: dict,
+    data: dict,
+    horizons: list[int],
+) -> dict:
     """
-    tomorrow = None
-    latest_arrival = None
-    arrival_direction = None
-    if arrival_outlook:
-        latest_arrival = arrival_outlook.get("latest_observed")
-        fc = arrival_outlook.get("forecast") or []
-        if fc:
-            tomorrow = fc[0]
-        arrival_direction = arrival_outlook.get("direction")
+    Build the exact compact context supplied to Gemini.
 
-    # Current pressure comes from the explicit current-pressure fields; the
-    # forecast category stays separate. No numeric DPI values are exposed.
+    Numeric DPI/pressure values are deliberately excluded.
+    """
+    dp = payload.get(
+        "demand_pressure"
+    ) or {}
+
+    arrival = payload.get(
+        "arrival_forecast"
+    ) or {}
+
+    forecast_rows = (
+        arrival.get("forecast")
+        if isinstance(arrival, dict)
+        else None
+    )
+
+    forecast_rows = (
+        forecast_rows
+        if isinstance(forecast_rows, list)
+        else []
+    )
+
+    expected_tomorrow = (
+        forecast_rows[0]
+        if forecast_rows
+        else None
+    )
+
+    latest_observed = (
+        arrival.get("latest_observed")
+        if isinstance(arrival, dict)
+        else None
+    )
+
+    direction = (
+        arrival.get("direction")
+        if isinstance(arrival, dict)
+        else None
+    )
+
     return {
-        "commodity": data.get("commodity"),
-        "market": data.get("market"),
-        "forecast_horizon_days": max(horizons),
+        "commodity": data.get(
+            "commodity"
+        ),
+        "market": data.get(
+            "market"
+        ),
+        "forecast_horizon_days": max(
+            horizons
+        ),
         "current_conditions": {
-            "pressure_category": dp.current_pressure_category,
-            "interpretation": dp.current_pressure_interpretation,
-            "as_of_date": dp.as_of_date,
+            "pressure_category": dp.get(
+                "current_pressure_category"
+            ),
+            "interpretation": dp.get(
+                "current_pressure_interpretation"
+            ) or dp.get(
+                "interpretation"
+            ),
+            "as_of_date": dp.get(
+                "as_of_date"
+            ),
         },
         "forecast": {
-            "pressure_category": dp.pressure_category,
-            "target_date": dp.predicted_target_date,
+            "pressure_category": dp.get(
+                "pressure_category"
+            ),
+            "target_date": dp.get(
+                "predicted_target_date"
+            ),
         },
         "arrivals": {
-            "latest_observed": latest_arrival,
-            "expected_tomorrow": tomorrow,
-            "direction": arrival_direction,
+            "latest_observed": latest_observed,
+            "expected_tomorrow": expected_tomorrow,
+            "direction": direction,
         },
         "data_freshness": {
-            "latest_arrival_date": dp.latest_arrival_date,
-            "staleness_days": dp.dpi_staleness_days,
-            "is_current": dp.dpi_is_current,
+            "latest_arrival_date": dp.get(
+                "latest_arrival_date"
+            ),
+            "staleness_days": dp.get(
+                "dpi_staleness_days"
+            ),
+            "is_current": dp.get(
+                "dpi_is_current"
+            ),
         },
     }
 
 
-def _attach_summary(payload: dict, data: dict, horizons: list,
-                    arrival_outlook: Optional[dict]) -> None:
-    """Attach a farmer-friendly summary string to the payload in place.
-
-    The forecasting backend remains the source of truth for all numerical
-    values. The summarizer only converts them to natural language. If the
-    summarizer fails for any reason (missing key, network error, etc.) we
-    set summary to None so the forecast still returns successfully.
+def _fallback_summary(
+    payload: dict,
+) -> str:
     """
-    dp_dict = payload.get("demand_pressure")
-    if not dp_dict:
-        payload["summary"] = None
-        return
+    Deterministic fallback.
 
-    dp = DemandPressureOutlook(**{
-        k: v for k, v in dp_dict.items()
-        if k in DemandPressureOutlook.__dataclass_fields__
-    })
-    summary_input = _build_summary_input(dp, data, horizons, arrival_outlook)
+    This exists as a backend utility as well, although the frontend also has
+    its own localized fallback.
+    """
+    dp = payload.get(
+        "demand_pressure"
+    ) or {}
 
-    lang = data.get("lang") or data.get("language") or "english"
+    current = dp.get(
+        "current_pressure_category"
+    )
+
+    future = dp.get(
+        "pressure_category"
+    )
+
+    arrival = payload.get(
+        "arrival_forecast"
+    ) or {}
+
+    direction = (
+        arrival.get("direction")
+        if isinstance(arrival, dict)
+        else None
+    )
+
+    current_text = {
+        "HIGH": "Current market pressure is high.",
+        "LOW": "Current market pressure is low.",
+        "NORMAL": "Current market pressure is normal.",
+    }.get(
+        current,
+        "Current market pressure is unavailable.",
+    )
+
+    future_text = {
+        "HIGH": "The pressure forecast indicates higher pressure ahead.",
+        "LOW": "The pressure forecast indicates lower pressure ahead.",
+        "NORMAL": "The pressure forecast indicates pressure staying around normal levels.",
+    }.get(
+        future,
+        "The pressure forecast is unavailable.",
+    )
+
+    arrival_text = {
+        "increasing": "Market arrivals are expected to increase.",
+        "decreasing": "Market arrivals are expected to decrease.",
+        "stable": "Market arrivals are expected to remain broadly stable.",
+    }.get(
+        direction,
+        "The arrival outlook is unavailable.",
+    )
+
+    return (
+        f"{current_text} "
+        f"{future_text} "
+        f"{arrival_text}"
+    )
+
+
+def _run_summary(
+    data: dict,
+) -> int:
+    """
+    Execute ONLY the Gemini summarizer.
+
+    No DuckDB access and no forecasting computation happen here.
+    """
+    summary_input = data.get(
+        "summary_input"
+    )
+
+    if not isinstance(
+        summary_input,
+        dict,
+    ):
+        raise ValueError(
+            "summary_input must be a JSON object."
+        )
+
+    lang = (
+        data.get("lang")
+        or data.get("language")
+        or "english"
+    )
+
+    # Lazy import is intentional:
+    # forecast mode never even imports the Gemini stack.
+    from summarizer import (
+        summarize_market_pressure,
+    )
 
     try:
         summary = summarize_market_pressure(
@@ -189,59 +363,142 @@ def _attach_summary(payload: dict, data: dict, horizons: list,
             lang=lang,
             timeout_seconds=SUMMARIZER_TIMEOUT_SECONDS,
         )
-    except Exception as exc:  # noqa: BLE001 - never fail the forecast on summary
-        logger.warning("summarizer failed: %s", exc)
-        payload["summary"] = None
-        return
+    except TimeoutError:
+        return _respond(
+            {
+                "success": False,
+                "error": {
+                    "code": "SUMMARY_TIMEOUT",
+                    "message": "AI summary timed out.",
+                },
+            },
+            code=1,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Gemini summarizer failed: %s",
+            exc,
+        )
+        return _respond(
+            {
+                "success": False,
+                "error": {
+                    "code": "SUMMARY_UNAVAILABLE",
+                    "message": "AI summary unavailable.",
+                },
+            },
+            code=1,
+        )
 
-    payload["summary"] = summary
+    if (
+        not isinstance(
+            summary,
+            str,
+        )
+        or not summary.strip()
+    ):
+        return _respond(
+            {
+                "success": False,
+                "error": {
+                    "code": "SUMMARY_UNAVAILABLE",
+                    "message": "AI summary returned no usable text.",
+                },
+            },
+            code=1,
+        )
+
+    return _respond(
+        {
+            "success": True,
+            "summary": summary.strip(),
+        }
+    )
 
 
-def main() -> int:
-    try:
-        raw = sys.stdin.read()
-        data, horizons = _parse_request(raw)
-    except ValueError as exc:
-        return _failure("INVALID_REQUEST", str(exc))
+def _run_forecast(
+    data: dict,
+) -> int:
+    data, horizons = _parse_forecast_request(
+        data
+    )
 
     ident = SeriesIdentifier(
         commodity=data["commodity"],
         state=data["state"],
         district=data["district"],
         market=data["market"],
-        variety=data.get("variety", "All"),
-        grade=data.get("grade", "All"),
+        variety=data.get(
+            "variety",
+            "All",
+        ),
+        grade=data.get(
+            "grade",
+            "All",
+        ),
     )
 
     try:
-        svc = _build_service()
-    except Exception as exc:  # noqa: BLE001 - env/import failure
-        return _failure("SERVICE_UNAVAILABLE",
-                        f"Forecasting service could not be initialised: {exc}")
+        service = _build_service()
+    except Exception as exc:  # noqa: BLE001
+        return _failure(
+            "SERVICE_UNAVAILABLE",
+            (
+                "Forecasting service could not "
+                f"be initialised: {exc}"
+            ),
+        )
 
     try:
-        result = svc.full_outlook(ident, horizons=horizons)
+        result = service.full_outlook(
+            ident,
+            horizons=horizons,
+        )
+
         payload = result.to_dict()
+
     except SeriesMismatchError as exc:
-        return _failure("SERIES_MISMATCH", str(exc))
+        return _failure(
+            "SERIES_MISMATCH",
+            str(exc),
+        )
+
     except ModelNotAvailableError as exc:
-        return _failure("MODEL_NOT_AVAILABLE", str(exc))
+        return _failure(
+            "MODEL_NOT_AVAILABLE",
+            str(exc),
+        )
+
     except ValueError as exc:
-        return _failure("NO_DATA", str(exc))
+        return _failure(
+            "NO_DATA",
+            str(exc),
+        )
+
     except FileNotFoundError as exc:
-        return _failure("MODEL_NOT_AVAILABLE", str(exc))
-    except Exception as exc:  # noqa: BLE001 - unexpected service error
-        return _failure("SERVICE_ERROR", f"Unexpected forecasting error: {exc}")
+        return _failure(
+            "MODEL_NOT_AVAILABLE",
+            str(exc),
+        )
 
-    # Price forecasting is intentionally removed from the current API
-    # contract (deferred until the legacy price model is refreshed and
-    # re-validated). Drop the legacy block here rather than deleting the
-    # underlying price-model code, which may be reused later.
-    payload.pop("price_forecasts", None)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception(
+            "Unexpected forecasting error"
+        )
 
-    # Daily expected-arrival outlook (deterministic level+trend+optional
-    # weekday heuristic; rigorous accuracy validation deferred).
-    # None => unavailable, never zero.
+        return _failure(
+            "SERVICE_ERROR",
+            (
+                "Unexpected forecasting error: "
+                f"{exc}"
+            ),
+        )
+
+    # This endpoint is deliberately summary-free.
+    payload["summary"] = None
+
+    # Deterministic arrival outlook is part of the
+    # forecast response and does not involve Gemini.
     try:
         arrival_outlook = build_arrival_outlook(
             DB_PATH,
@@ -251,18 +508,55 @@ def main() -> int:
             market=ident.market,
             horizon_days=max(horizons),
         )
-    except Exception as exc:  # noqa: BLE001 - never fail forecast on arrivals
-        logger.warning("arrival outlook failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "arrival outlook failed: %s",
+            exc,
+        )
         arrival_outlook = None
-    payload["arrival_forecast"] = arrival_outlook
 
-    # Attach farmer-friendly summary AFTER the forecast succeeds.
-    # A summarizer failure never fails the forecast endpoint.
-    _attach_summary(payload, data, horizons, arrival_outlook)
+    payload["arrival_forecast"] = (
+        arrival_outlook
+    )
 
-    payload["success"] = True
-    return _respond(payload)
+    return _respond(
+        payload
+    )
+
+
+def main() -> int:
+    try:
+        raw = sys.stdin.read()
+        data = _parse_request(raw)
+    except ValueError as exc:
+        return _failure(
+            "INVALID_REQUEST",
+            str(exc),
+        )
+
+    mode = str(
+        data.get(
+            "mode",
+            "forecast",
+        )
+    ).strip().lower()
+
+    if mode == "summary":
+        return _run_summary(data)
+
+    if mode == "forecast":
+        return _run_forecast(data)
+
+    return _failure(
+        "INVALID_REQUEST",
+        (
+            "Unsupported mode. "
+            "Expected 'forecast' or 'summary'."
+        ),
+    )
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(
+        main()
+    )

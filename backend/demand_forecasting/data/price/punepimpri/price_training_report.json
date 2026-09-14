@@ -1,0 +1,712 @@
+{
+  "series_label": "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All",
+  "target": "modal_price",
+  "target_unit": "Rs/Quintal",
+  "source": "agmarknet-direct",
+  "horizons": [
+    1,
+    3,
+    7
+  ],
+  "seed": 42,
+  "dataset": {
+    "grid_rows": 6087,
+    "status_counts": {
+      "observed": 3080,
+      "missing": 1871,
+      "imputed": 1136
+    },
+    "first_date": "2010-01-10",
+    "last_date": "2026-09-09",
+    "gap_handling": "existing GapConfig defaults: short gaps <= 7 days ffilled and flagged 'imputed'; long gaps preserved as 'missing' (never filled)",
+    "include_arrivals_features": true,
+    "arrivals_note": "arrival_quantity is observed SUPPLY used only as causal lag/rolling features at forecast origin t; never interpreted as demand"
+  },
+  "artifacts": {
+    "1": {
+      "path": "data\\price\\punepimpri\\_gbt_price_h1.joblib",
+      "series_label": "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All",
+      "horizon": 1,
+      "target": "modal_price",
+      "feature_names": [
+        "lag_1",
+        "lag_3",
+        "lag_7",
+        "lag_14",
+        "lag_30",
+        "rolling_mean_7",
+        "rolling_mean_14",
+        "rolling_mean_30",
+        "rolling_std_7",
+        "rolling_std_30",
+        "change_1",
+        "change_7",
+        "change_30",
+        "pct_change_7",
+        "pct_change_30",
+        "month",
+        "day_of_week",
+        "day_of_year",
+        "month_sin",
+        "month_cos",
+        "dow_sin",
+        "dow_cos",
+        "arrival_lag_1",
+        "arrival_lag_7",
+        "arrival_mean_7",
+        "arrival_mean_30",
+        "arrival_change_7",
+        "arrival_vs_mean_30",
+        "target_is_imputed"
+      ],
+      "model_params": {
+        "objective": "regression",
+        "n_estimators": 205,
+        "learning_rate": 0.05,
+        "num_leaves": 7,
+        "min_child_samples": 50,
+        "subsample": 1.0,
+        "colsample_bytree": 0.9,
+        "reg_lambda": 10.0,
+        "random_state": 42,
+        "deterministic": true,
+        "force_row_wise": true,
+        "n_jobs": 1,
+        "verbosity": -1
+      },
+      "seed": 42,
+      "split_sizes": {
+        "train": 4260,
+        "validation": 913,
+        "test": 914
+      },
+      "imputation": {
+        "train_rows": 4260,
+        "validation_rows": 913,
+        "test_rows": 914,
+        "train_imputed": 871,
+        "validation_imputed": 212,
+        "test_imputed": 53,
+        "test_strict_observed": 860
+      },
+      "feature_importance_top10": {
+        "change_1": 235.0,
+        "lag_1": 194.0,
+        "day_of_year": 91.0,
+        "lag_30": 83.0,
+        "rolling_mean_7": 81.0,
+        "rolling_std_7": 59.0,
+        "lag_14": 58.0,
+        "change_30": 57.0,
+        "lag_3": 54.0,
+        "rolling_mean_14": 53.0
+      },
+      "train_time_sec": 0.0
+    },
+    "3": {
+      "path": "data\\price\\punepimpri\\_gbt_price_h3.joblib",
+      "series_label": "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All",
+      "horizon": 3,
+      "target": "modal_price",
+      "feature_names": [
+        "lag_1",
+        "lag_3",
+        "lag_7",
+        "lag_14",
+        "lag_30",
+        "rolling_mean_7",
+        "rolling_mean_14",
+        "rolling_mean_30",
+        "rolling_std_7",
+        "rolling_std_30",
+        "change_1",
+        "change_7",
+        "change_30",
+        "pct_change_7",
+        "pct_change_30",
+        "month",
+        "day_of_week",
+        "day_of_year",
+        "month_sin",
+        "month_cos",
+        "dow_sin",
+        "dow_cos",
+        "arrival_lag_1",
+        "arrival_lag_7",
+        "arrival_mean_7",
+        "arrival_mean_30",
+        "arrival_change_7",
+        "arrival_vs_mean_30",
+        "target_is_imputed"
+      ],
+      "model_params": {
+        "objective": "regression",
+        "n_estimators": 38,
+        "learning_rate": 0.05,
+        "num_leaves": 7,
+        "min_child_samples": 50,
+        "subsample": 1.0,
+        "colsample_bytree": 0.9,
+        "reg_lambda": 10.0,
+        "random_state": 42,
+        "deterministic": true,
+        "force_row_wise": true,
+        "n_jobs": 1,
+        "verbosity": -1
+      },
+      "seed": 42,
+      "split_sizes": {
+        "train": 4260,
+        "validation": 913,
+        "test": 914
+      },
+      "imputation": {
+        "train_rows": 4260,
+        "validation_rows": 913,
+        "test_rows": 914,
+        "train_imputed": 871,
+        "validation_imputed": 212,
+        "test_imputed": 53,
+        "test_strict_observed": 858
+      },
+      "feature_importance_top10": {
+        "lag_1": 88.0,
+        "rolling_mean_7": 47.0,
+        "day_of_year": 22.0,
+        "lag_14": 13.0,
+        "lag_3": 12.0,
+        "month_sin": 11.0,
+        "lag_7": 6.0,
+        "lag_30": 6.0,
+        "change_1": 6.0,
+        "month": 4.0
+      },
+      "train_time_sec": 0.0
+    },
+    "7": {
+      "path": "data\\price\\punepimpri\\_gbt_price_h7.joblib",
+      "series_label": "Onion | Maharashtra | Pune | Pune(Pimpri) | All | All",
+      "horizon": 7,
+      "target": "modal_price",
+      "feature_names": [
+        "lag_1",
+        "lag_3",
+        "lag_7",
+        "lag_14",
+        "lag_30",
+        "rolling_mean_7",
+        "rolling_mean_14",
+        "rolling_mean_30",
+        "rolling_std_7",
+        "rolling_std_30",
+        "change_1",
+        "change_7",
+        "change_30",
+        "pct_change_7",
+        "pct_change_30",
+        "month",
+        "day_of_week",
+        "day_of_year",
+        "month_sin",
+        "month_cos",
+        "dow_sin",
+        "dow_cos",
+        "arrival_lag_1",
+        "arrival_lag_7",
+        "arrival_mean_7",
+        "arrival_mean_30",
+        "arrival_change_7",
+        "arrival_vs_mean_30",
+        "target_is_imputed"
+      ],
+      "model_params": {
+        "objective": "regression",
+        "n_estimators": 38,
+        "learning_rate": 0.03,
+        "num_leaves": 31,
+        "min_child_samples": 20,
+        "subsample": 1.0,
+        "colsample_bytree": 0.9,
+        "reg_lambda": 10.0,
+        "random_state": 42,
+        "deterministic": true,
+        "force_row_wise": true,
+        "n_jobs": 1,
+        "verbosity": -1
+      },
+      "seed": 42,
+      "split_sizes": {
+        "train": 4260,
+        "validation": 913,
+        "test": 914
+      },
+      "imputation": {
+        "train_rows": 4260,
+        "validation_rows": 913,
+        "test_rows": 914,
+        "train_imputed": 871,
+        "validation_imputed": 212,
+        "test_imputed": 53,
+        "test_strict_observed": 854
+      },
+      "feature_importance_top10": {
+        "rolling_mean_7": 140.0,
+        "lag_1": 135.0,
+        "day_of_year": 135.0,
+        "rolling_mean_14": 87.0,
+        "lag_30": 81.0,
+        "arrival_mean_30": 80.0,
+        "rolling_std_30": 71.0,
+        "rolling_std_7": 47.0,
+        "rolling_mean_30": 45.0,
+        "lag_7": 44.0
+      },
+      "train_time_sec": 0.0
+    }
+  },
+  "test_metrics": {
+    "1": {
+      "n_eval": 913,
+      "n_strict_observed": 860,
+      "horizon": 1,
+      "models": {
+        "gbt_ml": {
+          "mae": 232.25058025427208,
+          "rmse": 342.7659249068066,
+          "smape": 11.755518704901307,
+          "mape": 12.03108330860793
+        },
+        "last_value": {
+          "mae": 253.20372398685652,
+          "rmse": 376.5147210386562,
+          "smape": 13.05669929466984,
+          "mape": 13.272060664066537
+        },
+        "moving_average": {
+          "mae": 235.13456423094976,
+          "rmse": 336.00945403005693,
+          "smape": 11.815939879192712,
+          "mape": 12.137511306905656
+        },
+        "seasonal_naive": {
+          "mae": 325.93099671412926,
+          "rmse": 471.7270650252405,
+          "smape": 16.342438797863853,
+          "mape": 16.706443495302988
+        }
+      },
+      "models_strict_observed": {
+        "gbt_ml": {
+          "mae": 239.19516633148322,
+          "rmse": 351.1149546504103,
+          "smape": 12.123229419763785,
+          "mape": 12.413338014591059
+        },
+        "last_value": {
+          "mae": 268.8081395348837,
+          "rmse": 387.9431824258517,
+          "smape": 13.861356344225076,
+          "mape": 14.089989984061333
+        },
+        "moving_average": {
+          "mae": 236.81312292358803,
+          "rmse": 338.2692037771325,
+          "smape": 11.915790887235012,
+          "mape": 12.269041814966457
+        },
+        "seasonal_naive": {
+          "mae": 326.1337209302326,
+          "rmse": 472.23691457611835,
+          "smape": 16.33169369432635,
+          "mape": 16.764067862288645
+        }
+      },
+      "validation_mae": 167.15694519741027,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 205,
+      "trials": [
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 52,
+          "validation_mae": 177.91766329735916
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 64,
+          "validation_mae": 173.78676688974116
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 1.0,
+          "best_iteration": 56,
+          "validation_mae": 177.98480851418148
+        },
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.03,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 164,
+          "validation_mae": 180.7198941321676
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.03,
+          "min_child_samples": 20,
+          "reg_lambda": 10.0,
+          "best_iteration": 100,
+          "validation_mae": 180.31001646398076
+        },
+        {
+          "num_leaves": 7,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 205,
+          "validation_mae": 167.15694519741027
+        }
+      ]
+    },
+    "3": {
+      "n_eval": 911,
+      "n_strict_observed": 858,
+      "horizon": 3,
+      "models": {
+        "gbt_ml": {
+          "mae": 288.86239353424764,
+          "rmse": 435.606618324699,
+          "smape": 13.852883931478932,
+          "mape": 13.660836541449209
+        },
+        "last_value": {
+          "mae": 289.92864983534577,
+          "rmse": 420.5302504550056,
+          "smape": 14.72158108944237,
+          "mape": 14.963910328191513
+        },
+        "moving_average": {
+          "mae": 258.5173278971303,
+          "rmse": 373.74892452760554,
+          "smape": 12.897281271483626,
+          "mape": 13.288763259194369
+        },
+        "seasonal_naive": {
+          "mae": 326.4270032930845,
+          "rmse": 472.2213487289511,
+          "smape": 16.364153014976118,
+          "mape": 16.72894209060918
+        }
+      },
+      "models_strict_observed": {
+        "gbt_ml": {
+          "mae": 284.5153515176639,
+          "rmse": 428.7318113841267,
+          "smape": 13.74688611390801,
+          "mape": 13.622427322617165
+        },
+        "last_value": {
+          "mae": 290.8799533799534,
+          "rmse": 421.44429905124736,
+          "smape": 14.819756810595683,
+          "mape": 15.042428273918427
+        },
+        "moving_average": {
+          "mae": 258.47735597735596,
+          "rmse": 373.89389142967786,
+          "smape": 12.923135552807643,
+          "mape": 13.352007344914584
+        },
+        "seasonal_naive": {
+          "mae": 326.66083916083915,
+          "rmse": 472.76233452097784,
+          "smape": 16.354724185680894,
+          "mape": 16.788090553498332
+        }
+      },
+      "validation_mae": 230.56610983490597,
+      "best_combo": {
+        "num_leaves": 7,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 38,
+      "trials": [
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 32,
+          "validation_mae": 252.16810111926588
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 32,
+          "validation_mae": 251.43189309914348
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 1.0,
+          "best_iteration": 30,
+          "validation_mae": 241.90980938893335
+        },
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.03,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 67,
+          "validation_mae": 236.4340088460784
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.03,
+          "min_child_samples": 20,
+          "reg_lambda": 10.0,
+          "best_iteration": 63,
+          "validation_mae": 239.39024315302203
+        },
+        {
+          "num_leaves": 7,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 38,
+          "validation_mae": 230.56610983490597
+        }
+      ]
+    },
+    "7": {
+      "n_eval": 907,
+      "n_strict_observed": 854,
+      "horizon": 7,
+      "models": {
+        "gbt_ml": {
+          "mae": 365.38540456947436,
+          "rmse": 566.4354683156761,
+          "smape": 17.067281948098564,
+          "mape": 16.367006190880044
+        },
+        "last_value": {
+          "mae": 327.5909592061742,
+          "rmse": 473.2352757776546,
+          "smape": 16.418243030373496,
+          "mape": 16.784580630255498
+        },
+        "moving_average": {
+          "mae": 298.00047251535676,
+          "rmse": 434.30380821601085,
+          "smape": 14.694663873525785,
+          "mape": 15.183845148754482
+        },
+        "seasonal_naive": {
+          "mae": 327.5909592061742,
+          "rmse": 473.2352757776546,
+          "smape": 16.418243030373496,
+          "mape": 16.784580630255498
+        }
+      },
+      "models_strict_observed": {
+        "gbt_ml": {
+          "mae": 358.4957152626254,
+          "rmse": 556.1157829184641,
+          "smape": 16.865016156749714,
+          "mape": 16.265014173044342
+        },
+        "last_value": {
+          "mae": 327.89812646370024,
+          "rmse": 473.8404125166593,
+          "smape": 16.412126912435276,
+          "mape": 16.84745911241024
+        },
+        "moving_average": {
+          "mae": 297.5836400133824,
+          "rmse": 435.58749574385865,
+          "smape": 14.738654867562872,
+          "mape": 15.268587361736538
+        },
+        "seasonal_naive": {
+          "mae": 327.89812646370024,
+          "rmse": 473.8404125166593,
+          "smape": 16.412126912435276,
+          "mape": 16.84745911241024
+        }
+      },
+      "validation_mae": 283.0362297593542,
+      "best_combo": {
+        "num_leaves": 31,
+        "learning_rate": 0.03,
+        "min_child_samples": 20,
+        "reg_lambda": 10.0
+      },
+      "best_iteration": 38,
+      "trials": [
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 21,
+          "validation_mae": 294.10102035377327
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 20,
+          "reg_lambda": 1.0,
+          "best_iteration": 20,
+          "validation_mae": 301.45358686287165
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 1.0,
+          "best_iteration": 21,
+          "validation_mae": 293.6081201422574
+        },
+        {
+          "num_leaves": 15,
+          "learning_rate": 0.03,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 38,
+          "validation_mae": 291.2665236134127
+        },
+        {
+          "num_leaves": 31,
+          "learning_rate": 0.03,
+          "min_child_samples": 20,
+          "reg_lambda": 10.0,
+          "best_iteration": 38,
+          "validation_mae": 283.0362297593542
+        },
+        {
+          "num_leaves": 7,
+          "learning_rate": 0.05,
+          "min_child_samples": 50,
+          "reg_lambda": 10.0,
+          "best_iteration": 27,
+          "validation_mae": 289.37709613236007
+        }
+      ]
+    }
+  },
+  "walk_forward_oos": {
+    "1": {
+      "n_residuals": 3726,
+      "walk_forward_mae": 242.2579329013773,
+      "walk_forward_rmse": 428.20050681437505
+    },
+    "3": {
+      "n_residuals": 3660,
+      "walk_forward_mae": 291.2467879811742,
+      "walk_forward_rmse": 500.34394786658
+    },
+    "7": {
+      "n_residuals": 3565,
+      "walk_forward_mae": 414.1777356619016,
+      "walk_forward_rmse": 696.9348367930265
+    }
+  },
+  "interval_calibration": {
+    "path": "data\\price\\punepimpri\\price_interval_calibration.json",
+    "method": "empirical_oos_residual",
+    "horizons": {
+      "1": {
+        "horizon_days": 1,
+        "interval_method": "empirical_oos_residual",
+        "interval_quantiles": [
+          0.1,
+          0.9
+        ],
+        "interval_residual_lo_percentile": -303.4379807644963,
+        "interval_residual_hi_percentile": 363.01817691482165,
+        "calibration_sample_size": 3726,
+        "interval_is_empirical": true
+      },
+      "3": {
+        "horizon_days": 3,
+        "interval_method": "empirical_oos_residual",
+        "interval_quantiles": [
+          0.1,
+          0.9
+        ],
+        "interval_residual_lo_percentile": -343.84509039181177,
+        "interval_residual_hi_percentile": 486.66871742463525,
+        "calibration_sample_size": 3660,
+        "interval_is_empirical": true
+      },
+      "7": {
+        "horizon_days": 7,
+        "interval_method": "empirical_oos_residual",
+        "interval_quantiles": [
+          0.1,
+          0.9
+        ],
+        "interval_residual_lo_percentile": -367.14494188220124,
+        "interval_residual_hi_percentile": 890.0335574915491,
+        "calibration_sample_size": 3565,
+        "interval_is_empirical": true
+      }
+    }
+  },
+  "interval_oos_coverage": {
+    "1": {
+      "horizon": 1,
+      "n_calibration": 2298,
+      "n_eval": 1428,
+      "coverage_rate": 0.7983,
+      "mean_width": 708.5764,
+      "median_width": 708.5764,
+      "nominal_quantiles": [
+        0.1,
+        0.9
+      ]
+    },
+    "3": {
+      "horizon": 3,
+      "n_calibration": 2246,
+      "n_eval": 1414,
+      "coverage_rate": 0.826,
+      "mean_width": 871.7392,
+      "median_width": 871.7392,
+      "nominal_quantiles": [
+        0.1,
+        0.9
+      ]
+    },
+    "7": {
+      "horizon": 7,
+      "n_calibration": 2172,
+      "n_eval": 1393,
+      "coverage_rate": 0.8744,
+      "mean_width": 1324.06,
+      "median_width": 1324.06,
+      "nominal_quantiles": [
+        0.1,
+        0.9
+      ]
+    }
+  },
+  "total_train_time_sec": 67.4
+}

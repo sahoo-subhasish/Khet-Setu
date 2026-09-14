@@ -1,8 +1,6 @@
 """Focused tests: AGMARKNET CSV -> existing storage layer integration.
 
-Verifies insert/read-back, source provenance, idempotent re-import, and
-that pre-existing CEDA rows remain untouched. Mocked HTTP not needed: no
-API calls (local CSV only).
+Verifies insert/read-back, source provenance, idempotent re-import.
 """
 
 import os
@@ -50,14 +48,6 @@ class TestAgmarknetIngest(unittest.TestCase):
             DATA_DIR=Path(self.temp.name),
         )
         self.storage = StorageEngine(self.config)
-        # pre-existing CEDA row that must survive the import untouched
-        ceda = MandiRecord(
-            arrival_date="2026-01-01", state="Maharashtra", district="Pune",
-            market="Pune(Pimpri)", commodity="Onion", variety="Local",
-            grade="FAQ", min_price=1500.0, modal_price=2800.0,
-            max_price=4100.0, arrival_quantity=2.6,
-            source="Agmarknet-CEDA", modal_price_type="reported")
-        self.storage.save_records([ceda], export_parquet=False)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -82,17 +72,6 @@ class TestAgmarknetIngest(unittest.TestCase):
         rows = self.storage.query_prices(source=SOURCE)
         self.assertEqual(len(rows), 2)  # no duplicates on re-import
 
-    def test_ceda_data_remains_intact(self):
-        self.storage.save_records(records_from_canonical(_canonical_df()),
-                                  export_parquet=False)
-        ceda = self.storage.query_prices(source="Agmarknet-CEDA")
-        self.assertEqual(len(ceda), 1)
-        row = ceda.iloc[0]
-        self.assertEqual(row["modal_price"], 2800.0)
-        self.assertEqual(row["arrival_quantity"], 2.6)
-        # same date/market coexists under two distinct sources
-        both = self.storage.query_prices(commodity="Onion")
-        self.assertEqual(len(both), 3)
 
     def test_import_agmarknet_csv_end_to_end(self):
         # tiny synthetic raw CSV in the real raw format

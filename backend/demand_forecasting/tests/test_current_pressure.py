@@ -19,15 +19,38 @@ for p in (_PACKAGE, _ROOT):
         sys.path.insert(0, p)
 
 from backend.demand_forecasting.forecasting.service import (  # noqa: E402
+    DemandPressureOutlook,
     _current_pressure_category,
     _current_pressure_interpretation,
 )
-from backend.demand_forecasting.forecast_service_cli import (  # noqa: E402
-    _build_summary_input,
-)
 
-# Reuse the shared DemandPressureOutlook fixture from test_cli_summary.
-from backend.demand_forecasting.tests.test_cli_summary import _make_dp  # noqa: E402
+
+def _make_dp(**overrides):
+    """Build a minimal DemandPressureOutlook for testing."""
+    base = dict(
+        as_of_date="2026-09-05",
+        latest_dpi=1.996,
+        interpretation=(
+            "High market pressure: prices are relatively high "
+            "compared with recent market arrivals."
+        ),
+        current_pressure_category="HIGH",
+        current_pressure_interpretation=(
+            "High market pressure: prices are relatively high "
+            "compared with recent market arrivals."
+        ),
+        horizon_days=7,
+        predicted_dpi=1.269,
+        predicted_target_date="2026-09-12",
+        dpi_defined_days=2554,
+        latest_arrival_date="2026-09-05",
+        dpi_staleness_days=0,
+        dpi_is_current=True,
+        pressure_score=1.269,
+        pressure_category="NORMAL",
+    )
+    base.update(overrides)
+    return DemandPressureOutlook(**base)
 
 
 class TestCurrentPressureCategory(unittest.TestCase):
@@ -93,39 +116,6 @@ class TestCurrentVsForecastSeparation(unittest.TestCase):
         self.assertEqual(dp.pressure_category, "NORMAL")
         self.assertNotEqual(dp.current_pressure_category,
                             dp.pressure_category)
-
-    def test_summary_input_keeps_current_and_forecast_separate(self):
-        dp = _make_dp(latest_dpi=1.996, predicted_dpi=1.269,
-                      pressure_score=1.269, pressure_category="NORMAL")
-        out = _build_summary_input(dp, {"commodity": "Onion",
-                                        "market": "Pune(Pimpri)"}, [7], None)
-        self.assertEqual(out["current_conditions"]["pressure_category"],
-                         "HIGH")
-        self.assertEqual(out["forecast"]["pressure_category"], "NORMAL")
-        self.assertIn("High market pressure",
-                      out["current_conditions"]["interpretation"])
-
-    def test_summary_input_unavailable_current(self):
-        dp = _make_dp(latest_dpi=None, current_pressure_category=None,
-                      current_pressure_interpretation=(
-                          "Market pressure is unavailable because recent "
-                          "arrival data is insufficient."),
-                      interpretation=(
-                          "Market pressure is unavailable because recent "
-                          "arrival data is insufficient."))
-        out = _build_summary_input(dp, {"commodity": "Onion",
-                                        "market": "Pune(Pimpri)"}, [7], None)
-        self.assertIsNone(out["current_conditions"]["pressure_category"])
-        self.assertIn("unavailable",
-                      out["current_conditions"]["interpretation"].lower())
-
-    def test_summary_input_has_no_numeric_pressure_values(self):
-        dp = _make_dp(latest_dpi=1.996, predicted_dpi=1.269)
-        out = _build_summary_input(dp, {"commodity": "Onion",
-                                        "market": "Pune(Pimpri)"}, [7], None)
-        flat = str(out).lower()
-        for banned in ("1.996", "1.269", "dpi", "pressure_score"):
-            self.assertNotIn(banned, flat)
 
 
 if __name__ == "__main__":

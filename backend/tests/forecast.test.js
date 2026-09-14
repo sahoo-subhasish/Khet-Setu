@@ -35,9 +35,22 @@ function mockForecast(handler) {
 const STALE_OK = {
   success: true,
   series: { commodity: 'Onion' },
-  // NOTE: price_forecasts was intentionally removed from the current
-  // /api/forecast contract (deferred until the legacy price model is
-  // refreshed and re-validated). Tests assert it stays absent.
+  price_forecasts: [
+  {
+    horizon_days: 1,
+    target: 'modal_price',
+    as_of_date: '2026-09-05',
+    target_date: '2026-09-06',
+    predicted_value: 3300.0,
+    model_path: 'deterministic:MA3',
+    lower_bound: null,
+    upper_bound: null,
+    interval_method: null,
+    interval_quantiles: null,
+    calibration_sample_size: null,
+    interval_is_empirical: false,
+  },
+],
   demand_pressure: { dpi_is_current: false, disclaimer: 'PROXY' },
   arrival_forecast: {
     latest_observed: { quantity: 1234.0, date: '2026-09-05' },
@@ -235,7 +248,8 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
         assert.equal(typeof body.summary, 'string');
         assert.ok(body.summary.length > 0);
         // Simplified contract: no price forecasts, arrival outlook present.
-        assert.equal('price_forecasts' in body, false);
+        assert.equal('price_forecasts' in body, true);
+        assert.equal(body.price_forecasts[0].model_path, 'deterministic:MA3');
         assert.ok(body.arrival_forecast);
         assert.equal(typeof body.arrival_forecast.latest_observed.quantity, 'number');
         assert.ok(Array.isArray(body.arrival_forecast.forecast));

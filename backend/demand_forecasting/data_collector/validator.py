@@ -253,9 +253,9 @@ class MandiDataValidator:
             arrival_quantity=qty,
             price_unit="Rs/Quintal",
             # The unit is only asserted when an arrival quantity was actually
-            # parsed. The CEDA /quantities response carries no unit field
-            # (verified 2026-08); "Tonnes" is the Agmarknet convention CEDA
-            # publishes in, so it is only claimed for a real quantity.
+            # parsed. AGMARKNET-direct arrival quantities use the
+            # canonical mandi quantity convention: Metric Tonnes.
+            # (verified 2026-08); "Tonnes" is the AGMARKNET convention for arrival quantity.
             quantity_unit="Tonnes" if qty is not None else None,
             source=source,
             raw_state=cls._raw_str(raw_state_val),

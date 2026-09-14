@@ -1,27 +1,21 @@
-"""Series identity and canonical-series loading (read-only access).
+"""Series identity and canonical AGMARKNET-direct series loading."""
 
-SERIES IDENTITY
----------------
-A forecasting series is explicitly identified by:
-
-    (commodity, state, district, market, variety, grade)
-
-`source` is deliberately NOT part of the series identity -- the same market
-may be reported by data.gov.in (current era) and Agmarknet-CEDA (historical
-era). Rows from multiple sources on the same day are NOT silently averaged: the
-dataset builder refuses multi-source overlap unless a single source is
-selected via `source` (or multi-source aggregation is requested explicitly).
-Different commodities, markets, varieties and grades are NEVER combined.
-"""
+from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Optional, List
+from typing import List, Optional
+
+import duckdb
 import pandas as pd
+
+from data_collector.market_normalization import normalize_market_name
+
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "data/mandi_data.duckdb"
+AGMARKNET_SOURCE = "agmarknet-direct"
 
 
 @dataclass(frozen=True)
@@ -47,86 +41,205 @@ class SeriesKey:
 
     def label(self) -> str:
         return (
-            f"{self.commodity} | {self.state} | {self.district} | "
-            f"{self.market} | {self.variety} | {self.grade}"
+            f"{self.commodity} | "
+            f"{self.state} | "
+            f"{self.district} | "
+            f"{self.market} | "
+            f"{self.variety} | "
+            f"{self.grade}"
         )
 
 
 @dataclass
 class SeriesConfig:
-    """Selection parameters for building a forecasting dataset."""
+    """Selection parameters for one AGMARKNET-direct series."""
 
     key: SeriesKey
-    start_date: Optional[str] = None  # inclusive, YYYY-MM-DD
-    end_date: Optional[str] = None    # inclusive
-    target: str = "modal_price"       # configurable; e.g. "traded_quantity" later
-    horizons: List[int] = field(default_factory=lambda: [1, 3, 7])
-    source: Optional[str] = None      # optional source filter ("datagov"/"ceda"/None)
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    target: str = "modal_price"
+    horizons: List[int] = field(
+        default_factory=lambda: [1, 3, 7]
+    )
+    source: str = AGMARKNET_SOURCE
 
     def validate(self) -> None:
+        if self.source not in {
+            "",
+            "agmarknet",
+            AGMARKNET_SOURCE,
+        }:
+            raise ValueError(
+                "Only source='agmarknet-direct' is supported."
+            )
+
         if self.target == "traded_quantity":
             raise ValueError(
-                "Target 'traded_quantity' is NOT yet available: no real "
-                "traded-quantity column exists in the canonical data. It is "
-                "deliberately not mapped to arrival_quantity, which is SUPPLY, "
-                "not traded quantity/demand. Use 'modal_price' or, explicitly, "
-                "'arrival_quantity' (supply)."
+                "Target 'traded_quantity' is not available: "
+                "no real traded-quantity/offtake observation "
+                "exists in the canonical data. Arrival quantity "
+                "is supply, not demand."
             )
-        if self.target not in ("modal_price", "arrival_quantity"):
-            raise ValueError(f"Unsupported target: {self.target!r}")
-        if not self.horizons or any(h < 1 for h in self.horizons):
-            raise ValueError("horizons must be positive integers")
+
+        if self.target not in {
+            "modal_price",
+            "arrival_quantity",
+        }:
+            raise ValueError(
+                f"Unsupported target: {self.target!r}"
+            )
+
+        if (
+            not self.horizons
+            or any(
+                int(h) < 1
+                for h in self.horizons
+            )
+        ):
+            raise ValueError(
+                "horizons must be positive integers"
+            )
+
         if self.target == "arrival_quantity":
             logger.warning(
-                "Target is arrival_quantity: this is SUPPLY, not demand. "
-                "Do not interpret these forecasts as demand."
+                "Target is arrival_quantity: this is SUPPLY, "
+                "not demand."
             )
+
+
+def _resolve_stored_market(
+    con: duckdb.DuckDBPyConnection,
+    key: SeriesKey,
+) -> Optional[str]:
+    """Resolve a requested market spelling to its stored spelling.
+
+    Example:
+        requested: Pune Pimpri
+        stored:    Pune(Pimpri)
+
+    Resolution is performed only within the requested
+    commodity/state/district and AGMARKNET-direct source.
+    """
+    requested = normalize_market_name(
+        key.market
+    )
+
+    rows = con.execute(
+        """
+        SELECT DISTINCT market
+        FROM daily_mandi_prices
+        WHERE LOWER(commodity) = LOWER(?)
+          AND LOWER(state) = LOWER(?)
+          AND LOWER(district) = LOWER(?)
+          AND LOWER(source) = LOWER(?)
+        ORDER BY market
+        """,
+        [
+            key.commodity,
+            key.state,
+            key.district,
+            AGMARKNET_SOURCE,
+        ],
+    ).fetchall()
+
+    for (stored_market,) in rows:
+        if normalize_market_name(
+            str(stored_market)
+        ) == requested:
+            return str(stored_market)
+
+    return None
 
 
 def load_series(
     config: SeriesConfig,
     db_path: str = DEFAULT_DB_PATH,
-    con=None,
+    con: Optional[
+        duckdb.DuckDBPyConnection
+    ] = None,
 ) -> pd.DataFrame:
-    """Load one series' canonical observations (read-only).
-
-    Returns a DataFrame with columns:
-        arrival_date (date), modal_price, min_price, max_price,
-        arrival_quantity, modal_price_type, source
-    sorted by date. One row per (date, source); caller aggregates.
-    """
+    """Load one AGMARKNET-direct forecasting series."""
     config.validate()
-    k = config.key
-    sql = """
-        SELECT arrival_date, min_price, modal_price, max_price,
-               arrival_quantity, price_unit, quantity_unit,
-               modal_price_type, source
-        FROM daily_mandi_prices
-        WHERE commodity = ? AND state = ? AND district = ? AND market = ?
-    """
-    params: list = [k.commodity, k.state, k.district, k.market]
-    # Variety/grade: wildcard 'All' matches everything; explicit value matches exactly.
-    for col, val in (("variety", k.variety), ("grade", k.grade)):
-        if val and val != "All":
-            sql += f" AND {col} = ?"
-            params.append(val)
-    if config.source:
-        sql += " AND LOWER(source) LIKE ?"
-        params.append(f"%{config.source}%")
-    if config.start_date:
-        sql += " AND arrival_date >= ?"
-        params.append(config.start_date)
-    if config.end_date:
-        sql += " AND arrival_date <= ?"
-        params.append(config.end_date)
-    sql += " ORDER BY arrival_date"
 
-    if con is None:
-        import duckdb
+    key = config.key
 
-        con = duckdb.connect(db_path, read_only=True)
-        try:
-            return con.execute(sql, params).df()
-        finally:
+    owns_connection = con is None
+
+    if owns_connection:
+        con = duckdb.connect(
+            db_path,
+            read_only=True,
+        )
+
+    try:
+        stored_market = _resolve_stored_market(
+            con,
+            key,
+        )
+
+        if stored_market is None:
+            return pd.DataFrame()
+
+        sql = """
+            SELECT
+                arrival_date,
+                min_price,
+                modal_price,
+                max_price,
+                arrival_quantity,
+                price_unit,
+                quantity_unit,
+                modal_price_type,
+                source
+            FROM daily_mandi_prices
+            WHERE LOWER(commodity) = LOWER(?)
+              AND LOWER(state) = LOWER(?)
+              AND LOWER(district) = LOWER(?)
+              AND market = ?
+              AND LOWER(source) = LOWER(?)
+        """
+
+        params = [
+            key.commodity,
+            key.state,
+            key.district,
+            stored_market,
+            AGMARKNET_SOURCE,
+        ]
+
+        if key.variety and key.variety != "All":
+            sql += " AND variety = ?"
+            params.append(
+                key.variety
+            )
+
+        if key.grade and key.grade != "All":
+            sql += " AND grade = ?"
+            params.append(
+                key.grade
+            )
+
+        if config.start_date:
+            sql += " AND arrival_date >= ?"
+            params.append(
+                config.start_date
+            )
+
+        if config.end_date:
+            sql += " AND arrival_date <= ?"
+            params.append(
+                config.end_date
+            )
+
+        sql += """
+            ORDER BY arrival_date
+        """
+
+        return con.execute(
+            sql,
+            params,
+        ).df()
+
+    finally:
+        if owns_connection:
             con.close()
-    return con.execute(sql, params).df()

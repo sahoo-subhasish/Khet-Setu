@@ -1,18 +1,14 @@
-"""Merged-series dataset builder for the demand-pressure model (PROXY target).
+"""AGMARKNET-direct modeling base for Market Demand Pressure.
 
-Builds the modeling base frame from the AUDITED source merge:
-  - AGMARKNET-direct preferred on every date it exists
-  - CEDA only fills dates AGMARKNET lacks (2 dates; provenance kept)
-  - no averaging, no interpolation, no forward-fill of long gaps
+Builds the pressure-model input from the canonical AGMARKNET-direct
+series only.
 
-Short gaps (<= 7 days) are forward-filled via the EXISTING GapConfig
-convention and flagged 'imputed' -- identical to the price pipeline -- while
-arrivals are NEVER filled (their NaN simply leaves the DPI undefined, as
-documented in demand_pressure.py).
+Short price gaps may be handled by the existing GapConfig convention,
+but arrival quantities are never filled. A missing arrival quantity
+leaves DPI undefined for that day.
 
-DISCLAIMER: Market demand pressure is an estimated proxy derived from market
-price and arrival quantity. It is NOT measured buyer demand or total market
-demand.
+DISCLAIMER: Market Demand Pressure is an estimated proxy derived from
+market price and arrival quantity. It is not measured buyer demand.
 """
 
 from __future__ import annotations
@@ -30,7 +26,6 @@ from .dataset import (
     handle_gaps,
 )
 from .series import SeriesConfig, SeriesKey
-from .source_audit import merged_series
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +72,21 @@ def build_pressure_base(
     state: str = "Maharashtra",
     district: str = "Pune",
     market: str = "Pune(Pimpri)",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> pd.DataFrame:
-    """Build pressure base from AGMARKNET-direct data."""
-    
+    """Build pressure base from AGMARKNET-direct data.
+
+    Optional start_date/end_date restrict the source history before
+    gap handling and pressure construction. Runtime inference normally
+    leaves them unset so the service can use the full current history.
+    """
+
     resolved_market = _resolve_agmarknet_market(
-    db_path or "data/mandi_data.duckdb",
-    market,
-)
+        db_path or "data/mandi_data.duckdb",
+        market,
+    )
+
     cfg = SeriesConfig(
         key=SeriesKey(
             commodity=commodity,
@@ -93,6 +96,8 @@ def build_pressure_base(
             variety="All",
             grade="All",
         ),
+        start_date=start_date,
+        end_date=end_date,
         target="modal_price",
         horizons=[1, 3, 7],
         source="agmarknet-direct",
@@ -105,38 +110,6 @@ def build_pressure_base(
     )
 
 
-def build_merged_base(db_path: Optional[str] = None,
-                      gap_cfg: Optional[GapConfig] = None,
-                      commodity: str = "Onion", state: str = "Maharashtra",
-                      district: str = "Pune", market: str = "Pune(Pimpri)",
-                      ) -> pd.DataFrame:
-    """Merged daily grid: date, target (modal price), arrival_quantity,
-    value_status, source. Existing dataset.py conventions reused."""
-    kw = dict(commodity=commodity, state=state, district=district,
-              market=market)
-    if db_path:
-        kw["db_path"] = db_path
-    merged = merged_series(**kw)
-    agg = pd.DataFrame({
-        "arrival_date": pd.to_datetime(merged["arrival_date"]),
-        "modal_price": merged["modal_price"].astype("float64"),
-        "min_price": merged["min_price"].astype("float64"),
-        "max_price": merged["max_price"].astype("float64"),
-        "arrival_quantity": merged["arrival_quantity"].astype("float64"),
-        "source": merged["source"],
-    })
-    grid = build_date_grid(agg, target="modal_price")
-    # carry source through the grid before gap handling marks rows
-    grid = grid.merge(agg[["arrival_date", "source"]], how="left",
-                      left_on="date", right_on="arrival_date").drop(columns=["arrival_date"])
-    out = handle_gaps(grid, gap_cfg or GapConfig())
-    # provenance is tracked via audit/metadata; never feed string source
-    # columns into the feature pipeline (not numeric causal features).
-    out = out[[c for c in out.columns if not c.startswith("source")]]
-    n_before = out["target"].notna().sum()
-    logger.info("merged base grid: %d days, %d price-observed, %d imputed",
-                len(out), n_before, int(out["value_status"].eq("imputed").sum()))
-    return out
 
 
 def pressure_categories(scores: pd.Series,

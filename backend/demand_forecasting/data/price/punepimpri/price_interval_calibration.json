@@ -1,0 +1,42 @@
+{
+  "method": "empirical_oos_residual",
+  "interval_is_empirical": true,
+  "horizons": {
+    "1": {
+      "horizon_days": 1,
+      "interval_method": "empirical_oos_residual",
+      "interval_quantiles": [
+        0.1,
+        0.9
+      ],
+      "interval_residual_lo_percentile": -303.4379807644963,
+      "interval_residual_hi_percentile": 363.01817691482165,
+      "calibration_sample_size": 3726,
+      "interval_is_empirical": true
+    },
+    "3": {
+      "horizon_days": 3,
+      "interval_method": "empirical_oos_residual",
+      "interval_quantiles": [
+        0.1,
+        0.9
+      ],
+      "interval_residual_lo_percentile": -343.84509039181177,
+      "interval_residual_hi_percentile": 486.66871742463525,
+      "calibration_sample_size": 3660,
+      "interval_is_empirical": true
+    },
+    "7": {
+      "horizon_days": 7,
+      "interval_method": "empirical_oos_residual",
+      "interval_quantiles": [
+        0.1,
+        0.9
+      ],
+      "interval_residual_lo_percentile": -367.14494188220124,
+      "interval_residual_hi_percentile": 890.0335574915491,
+      "calibration_sample_size": 3565,
+      "interval_is_empirical": true
+    }
+  }
+}

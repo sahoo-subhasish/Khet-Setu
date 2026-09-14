@@ -8,6 +8,7 @@ from typing import Dict
 import numpy as np
 import pandas as pd
 from dataclasses import dataclass
+from typing import Dict
 
 from .baselines import (
     baseline_last_value, baseline_moving_average, baseline_seasonal_naive,

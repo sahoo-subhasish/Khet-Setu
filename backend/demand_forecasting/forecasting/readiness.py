@@ -134,7 +134,7 @@ def rank_benchmark_series(
     df = df[df["n_obs"] >= min_obs].copy()
     df["density"] = df["obs_days"] / df["span_days"]
     df["era_days"] = (
-        (df["sources"].str.contains("CEDA", na=False)).map({True: 1, False: 0})
+        (df["sources"]).map({True: 1, False: 0})
     )
     df = df.sort_values(
         ["n_obs", "obs_days", "density"], ascending=[False, False, False]

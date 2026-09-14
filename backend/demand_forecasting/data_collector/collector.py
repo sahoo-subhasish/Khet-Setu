@@ -1,46 +1,80 @@
 """
-Unified Agricultural Mandi Data Collector Orchestrator.
+Canonical Agricultural Mandi Data Collector.
 
-Coordinates data retrieval from verified sources (CEDA Agmarknet, Data.gov.in)
-and persists to DuckDB (canonical) and Parquet (derived export).
+AGMARKNET-direct is the sole production data source.
 
-Ingestion pipeline (each stage implemented as follows):
+Pipeline:
 
-    RAW SOURCE   -> raw dicts returned by the source clients
-    PARSE        -> MandiDataValidator.validate_and_clean_record (dates,
-                    prices, quantities)
-    NORMALIZE/   -> canonical state/district/market/commodity/variety names
-    CANONICALIZE    (original spellings preserved on the record's raw_* fields)
-    VALIDATE     -> price consistency (min <= modal <= max), anomaly flags,
-                    missing modal prices stay None (modal_price_type="missing")
-    DEDUPLICATE  -> StorageEngine.save_records collapses records sharing the
-                    canonical identity, keeping the most recent retrieval
-    STORE        -> DuckDB (canonical, authoritative) + Parquet (derived
-                    analytical export, rebuildable from DuckDB)
+    AGMARKNET API
+        ↓
+    catalog resolution
+        ↓
+    monthly/direct collection
+        ↓
+    validation / normalization
+        ↓
+    StorageEngine
+        ↓
+    DuckDB (canonical)
+        ↓
+    Parquet (derived)
+    
+AGMARKNET-direct is the sole production ingestion source.
+
 """
 
-import time
+from __future__ import annotations
+
 import logging
+import time
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional
 
 from .config import Config, default_config
-from .models import MandiRecord, CollectionFilter, CollectionResult
-from .client_datagov import DataGovClient
-from .client_ceda import CedaAgmarknetClient
+from .direct_collector import DirectMandiDataCollector
+from .models import (
+    CollectionFilter,
+    CollectionResult,
+)
 from .storage import StorageEngine
+
 
 logger = logging.getLogger(__name__)
 
 
-class MandiDataCollector:
-    """High-level collector coordinating multi-source data ingestion."""
+SUPPORTED_SOURCE = "agmarknet-direct"
 
-    def __init__(self, config: Optional[Config] = None):
+
+class MandiDataCollector:
+    """Public collector facade for AGMARKNET-direct ingestion."""
+
+    def __init__(
+        self,
+        config: Optional[Config] = None,
+    ):
         self.config = config or default_config
-        self.datagov_client = DataGovClient(self.config)
-        self.ceda_client = CedaAgmarknetClient(self.config)
-        self.storage = StorageEngine(self.config)
+
+        self.direct_collector = DirectMandiDataCollector(
+            config=self.config,
+        )
+
+        self.storage = StorageEngine(
+            self.config
+        )
+
+    @staticmethod
+    def normalize_collection_source(
+        source: Optional[str],
+    ) -> str:
+        """Normalize the only supported collection source."""
+        value = str(
+            source or SUPPORTED_SOURCE
+        ).strip().lower()
+
+        if value == "agmarknet":
+            value = SUPPORTED_SOURCE
+
+        return value
 
     def collect(
         self,
@@ -48,126 +82,75 @@ class MandiDataCollector:
         save_db: bool = True,
         export_parquet: bool = True,
     ) -> CollectionResult:
-        """
-        Executes a collection run based on specified filter criteria.
-        Routes to Data.gov.in, CEDA, or both depending on source selection.
-        """
-        filters = filters or CollectionFilter()
-        start_time = time.time()
-        result = CollectionResult(
-            start_time=datetime.now(timezone.utc).isoformat(),
-            sources_used=[],
+        """Collect data exclusively from AGMARKNET-direct."""
+        filters = (
+            filters
+            or CollectionFilter(
+                source=SUPPORTED_SOURCE
+            )
         )
 
-        all_records: List[MandiRecord] = []
-        total_anomalies = 0
-
-        # Source routing
-        use_datagov = filters.source in ["datagov", "all", "auto"]
-        use_ceda = filters.source in ["ceda", "all", "auto"]
-
-        # 1. Fetch from Data.gov.in
-        if use_datagov:
-            try:
-                logger.info("Collecting from Data.gov.in OGD platform...")
-                dg_records, dg_anomalies = self.datagov_client.fetch_records(
-                    filters, max_records=filters.limit
-                )
-                all_records.extend(dg_records)
-                total_anomalies += dg_anomalies
-                if dg_records:
-                    result.sources_used.append("data.gov.in")
-            except Exception as e:
-                logger.error(f"Data.gov.in collection error: {e}")
-                if not use_ceda:
-                    result.status = "PARTIAL_ERROR"
-                    result.error_message = str(e)
-
-        # 2. Fetch from CEDA Agmarknet
-        if use_ceda:
-            try:
-                logger.info("Collecting from Ashoka CEDA Agmarknet Archive...")
-                ceda_records, ceda_anomalies = self.ceda_client.fetch_records(filters)
-                all_records.extend(ceda_records)
-                total_anomalies += ceda_anomalies
-                if ceda_records:
-                    result.sources_used.append("Agmarknet-CEDA")
-            except Exception as e:
-                logger.error(f"CEDA collection error: {e}")
-                if not result.error_message:
-                    result.error_message = str(e)
-
-        # Record metrics
-        end_time = time.time()
-        result.end_time = datetime.now(timezone.utc).isoformat()
-        result.duration_seconds = round(end_time - start_time, 2)
-        result.total_fetched = len(all_records)
-        result.valid_records = len(all_records)
-        result.anomalous_records = total_anomalies
-        result.records = all_records
-
-        # Save to Storage
-        if save_db and all_records:
-            self.storage.save_records(all_records, export_parquet=export_parquet)
-
-        # Log job in audit trail
-        self.storage.log_job(
-            result,
-            commodity=filters.commodity,
-            state=filters.state,
-            start_date=filters.start_date,
-            end_date=filters.end_date,
+        source = self.normalize_collection_source(
+            filters.source
         )
 
-        logger.info(
-            f"Collection finished in {result.duration_seconds}s. Total valid records: {result.valid_records}"
-        )
-        return result
+        if source != SUPPORTED_SOURCE:
+            raise ValueError(
+                "Only AGMARKNET-direct is supported. "
+                f"Received source={filters.source!r}"
+            )
 
-    def collect_latest(
+        return self.direct_collector.collect(
+            filters,
+            save_db=save_db,
+            export_parquet=export_parquet,
+        )
+
+    def collect_direct(
         self,
-        commodity: Optional[str] = None,
-        state: Optional[str] = None,
-        limit: int = 1000,
-        days_back: int = 3,
+        commodity: str,
+        state: str,
+        district: str,
+        market: str,
+        start_date: str,
+        end_date: str,
+        limit: Optional[int] = None,
+        save_db: bool = True,
+        export_parquet: bool = True,
     ) -> CollectionResult:
-        """
-        Retrieves the most recent mandi prices across India.
-        Uses the historical 81.4M resource (full all-India APMC coverage) going back
-        `days_back` days to ensure we always have data regardless of the 1-day publishing lag.
-        """
-        from datetime import date, timedelta
-        today = datetime.now().date()
-        start = (today - timedelta(days=days_back - 1)).strftime("%Y-%m-%d")
-        end = today.strftime("%Y-%m-%d")
-
+        """Collect one explicit AGMARKNET series."""
         filters = CollectionFilter(
             commodity=commodity,
             state=state,
-            source="datagov",
+            district=district,
+            market=market,
+            start_date=start_date,
+            end_date=end_date,
+            source=SUPPORTED_SOURCE,
             limit=limit,
-            start_date=start,
-            end_date=end,
         )
-        return self.collect(filters)
+
+        return self.direct_collector.collect(
+            filters,
+            save_db=save_db,
+            export_parquet=export_parquet,
+        )
 
     def collect_historical(
         self,
         commodity: str,
-        state: Optional[str] = None,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-        source: str = "ceda",
+        state: str,
+        district: str,
+        market: str,
+        start_date: str,
+        end_date: str,
     ) -> CollectionResult:
-        """
-        Retrieves historical daily prices and arrivals over a specified date range.
-        """
-        filters = CollectionFilter(
+        """Historical collection through AGMARKNET-direct."""
+        return self.collect_direct(
             commodity=commodity,
             state=state,
+            district=district,
+            market=market,
             start_date=start_date,
             end_date=end_date,
-            source=source,
         )
-        return self.collect(filters)
-
