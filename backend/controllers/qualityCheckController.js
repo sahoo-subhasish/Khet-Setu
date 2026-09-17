@@ -178,7 +178,6 @@ const createQualityCheck = async (req, res, next) => {
 
     // Evaluate Hub QC Completion per Origin Hub and Destination Hub
     const activeItems = (orderDoc.items || []).filter(i => i.itemStatus !== 'declined_by_seller');
-    const inspectingHubId = savedQc.hubId ? savedQc.hubId.toString() : null;
     const destIdStr = orderDoc.destinationHubId?._id ? orderDoc.destinationHubId._id.toString() : (orderDoc.destinationHubId ? orderDoc.destinationHubId.toString() : null);
 
     const targetItemOrigHubId = targetItem?.originHubId?._id 
