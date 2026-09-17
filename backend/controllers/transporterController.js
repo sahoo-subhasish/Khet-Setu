@@ -387,12 +387,11 @@ const getActiveTrip = async (req, res, next) => {
 
     const firstLeg = activeOrder.logisticsLegs && activeOrder.logisticsLegs.length > 0 ? activeOrder.logisticsLegs[0] : {};
 
-    const isLastMileLeg = ['ready_for_last_mile', 'out_for_delivery'].includes(activeOrder.orderStatus)
-      && Boolean(activeOrder.lastMileDeliveryAgent && (
-        (activeOrder.lastMileDeliveryAgent.agentId && activeOrder.lastMileDeliveryAgent.agentId.toString() === req.user._id.toString()) ||
-        (userPhone && activeOrder.lastMileDeliveryAgent.agentPhone === userPhone) ||
-        (userRealName && activeOrder.lastMileDeliveryAgent.agentName === userRealName)
-      ));
+    const isLastMileLeg = Boolean(activeOrder.lastMileDeliveryAgent && (
+      (activeOrder.lastMileDeliveryAgent.agentId && activeOrder.lastMileDeliveryAgent.agentId.toString() === req.user._id.toString()) ||
+      (userPhone && activeOrder.lastMileDeliveryAgent.agentPhone === userPhone) ||
+      (userRealName && activeOrder.lastMileDeliveryAgent.agentName === userRealName)
+    ));
 
     // Resolve milestone legStatus (advance to picked_up once farmer dispatches or OTP is verified)
     let computedLegStatus = firstLeg.legStatus || 'assigned';

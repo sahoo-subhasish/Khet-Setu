@@ -198,27 +198,21 @@ export default function HubOrders() {
                 isDispatched = ['out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
                   || sellerItems.every(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isQcPassed = ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                  || sellerItems.every(i => ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                  || isDispatched;
+                isQcPassed = sellerItems.every(i => ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isRec = ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                  || sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                isRec = sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
                   || isQcPassed;
               } else {
                 isDispatched = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
                   || sellerItems.every(i => ['dispatched', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isQcPassed = ['quality_approved', 'ready_for_dispatch', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                  || sellerItems.every(i => ['quality_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                  || isDispatched;
+                isQcPassed = sellerItems.every(i => ['quality_approved', 'dest_qc_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isRec = ['origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
-                  || sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
-                  || isDispatched;
+                isRec = sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
+                  || isQcPassed;
               }
 
-              const qcDataObj = ord.qcData || (isQcPassed ? {
+              const qcDataObj = (isQcPassed && ord.qcData) ? ord.qcData : (isQcPassed ? {
                 productReceived: 'yes',
                 qualityGrade: 'Grade A',
                 quantityMatched: 'yes',
