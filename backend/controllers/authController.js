@@ -323,7 +323,7 @@ const verifyOtp = async (req, res, next) => {
         user = await User.findOne({ phone: cleanPhone });
         if (!user) {
           user = await User.create({
-            name: name || `Transporter ${cleanPhone.slice(-4)}`,
+            name: name || `User ${cleanPhone.slice(-4)}`,
             phone: cleanPhone,
             role: requestedRole || 'farmer',
             isVerified: true,

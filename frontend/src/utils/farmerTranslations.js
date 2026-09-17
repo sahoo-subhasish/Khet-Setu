@@ -334,7 +334,7 @@ export const farmerTranslations = {
       asOfDate: 'दिनांक तक',
       targetDate: 'लक्षित तिथि',
       freshnessLive: 'सत्यापित लाइव',
-      disclaimerText: 'DPI एगमार्कनेट मॉडल मूल्य और आवक मात्रा पर आधारित अनुमानित बाजार मांग का संकेतक है, प्रत्यक्ष खरीदार मांग का माप नहीं।',
+      disclaimerText: 'DPI Agmarknet मॉडल मूल्य और आवक मात्रा पर आधारित अनुमानित बाजार मांग का संकेतक है, प्रत्यक्ष खरीदार मांग का माप नहीं।',
 
       /* Farmer-friendly forecast labels */
       currentCondition: 'वर्तमान बाज़ार स्थिति',

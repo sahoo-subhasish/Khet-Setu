@@ -1,0 +1,6 @@
+# Runtime dependencies for Khet-Setu Pickup & Delivery Route Optimization
+# Real Road Distance Matrix & GeoJSON Geometry (OSRM via requests) + VRP Constraint Solver (Google OR-Tools)
+# Install with: pip install -r requirements.txt
+
+ortools>=9.8.0
+requests>=2.31.0

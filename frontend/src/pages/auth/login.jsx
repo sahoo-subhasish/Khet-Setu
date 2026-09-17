@@ -22,64 +22,12 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [toast, setToast] = useState(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [selectedRole, setSelectedRole] = useState('farmer'); // 'farmer' | 'transporter' | 'hub' | 'dealer'
 
   const otpInputsRef = useRef([]);
 
   // Active translation dictionary
   const t = translations[currentLang] || translations.hi;
   const authT = t.auth;
-
-  // Auto-detect existing active user role from DB/session on mount
-  useEffect(() => {
-    const detectExistingActiveRole = async () => {
-      try {
-        const rawProfile = localStorage.getItem('khetsetu_user_profile');
-        if (rawProfile) {
-          const parsed = JSON.parse(rawProfile);
-          const existingRole = parsed.role || parsed.frontendRole;
-          if (existingRole) {
-            const mappedRole = existingRole === 'delivery_agent' || existingRole === 'transporter'
-              ? 'transporter'
-              : (existingRole === 'industrial_buyer' || existingRole === 'individual_buyer' || existingRole === 'dealer')
-                ? 'dealer'
-                : (existingRole === 'hub')
-                  ? 'hub'
-                  : existingRole;
-
-            if (['farmer', 'fpo', 'transporter', 'hub', 'dealer'].includes(mappedRole)) {
-              setSelectedRole(mappedRole);
-            }
-          }
-        }
-
-        const token = getAuthToken();
-        if (token) {
-          const res = await apiFetch('/api/profile/me');
-          if (res.ok) {
-            const profileJson = await res.json();
-            if (profileJson && profileJson.user && profileJson.user.role) {
-              const dbRole = profileJson.user.role;
-              const mappedRole = (dbRole === 'delivery_agent' || dbRole === 'transporter')
-                ? 'transporter'
-                : (dbRole === 'industrial_buyer' || dbRole === 'individual_buyer' || dbRole === 'dealer')
-                  ? 'dealer'
-                  : (dbRole === 'hub')
-                    ? 'hub'
-                    : dbRole;
-
-              if (['farmer', 'fpo', 'transporter', 'hub', 'dealer'].includes(mappedRole)) {
-                setSelectedRole(mappedRole);
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.warn('Role auto-detect notice:', e);
-      }
-    };
-    detectExistingActiveRole();
-  }, []);
 
   // Countdown timer for Resend OTP
   useEffect(() => {
@@ -124,20 +72,6 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.message || `Server responded with status ${res.status}`);
-      }
-
-      // Auto-select DB active role if user already exists in database
-      if (data.frontendRole || data.role) {
-        const dbActiveFeRole = data.frontendRole || (data.role === 'delivery_agent' ? 'transporter' : (['industrial_buyer', 'individual_buyer'].includes(data.role) ? 'dealer' : data.role));
-        if (['farmer', 'fpo', 'transporter', 'hub', 'dealer'].includes(dbActiveFeRole)) {
-          setSelectedRole(dbActiveFeRole);
-          showToast(
-            currentLang === 'hi'
-              ? `स्मार्ट लॉगिन: डेटाबेस से आपकी पंजीकृत भूमिका (${dbActiveFeRole}) स्वतः चुनी गई!`
-              : `Smart Login: Auto-selected your registered active role (${dbActiveFeRole}) from DB!`,
-            'success'
-          );
-        }
       }
 
       setStep('otp');
@@ -246,7 +180,6 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         body: JSON.stringify({
           phone: phoneNumber,
           otp: fullOtp,
-          role: selectedRole === 'transporter' ? 'delivery_agent' : selectedRole
         }),
       });
 
@@ -264,8 +197,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         }
       }
 
-      // Determine user role directly from verify-otp payload
-      const userRole = data.role || data.user?.role || 'farmer';
+      const userRole = data.role || data.user?.role;
       const feRole =
         userRole === 'industrial_buyer' || userRole === 'individual_buyer'
           ? 'dealer'
@@ -275,83 +207,40 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
               ? 'hub'
               : userRole;
 
-      const isCoreRole = [
-        'farmer',
-        'fpo',
-        'dealer',
-        'industrial_buyer',
-        'individual_buyer',
-        'hub',
-        'delivery_agent',
-        'transporter'
-      ].includes(userRole) || [
-        'farmer',
-        'fpo',
-        'dealer',
-        'hub',
-        'transporter'
-      ].includes(feRole);
+      let targetRedirect = '/profile-completion';
 
-      let targetRedirect = isCoreRole
-        ? getRoleRedirectPath(userRole)
-        : '/profile-completion';
-
-      // Always populate local storage profile session for seamless UI fallback
-      try {
-        localStorage.setItem('khetsetu_user_profile', JSON.stringify({
-          phone: phoneNumber,
-          frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
-          role: userRole,
-          profileCompleted: true,
-          profileData: { fullName: data.name || (feRole === 'farmer' ? 'Kisan Mitra' : 'User') },
-        }));
-      } catch (storageErr) {
-        console.warn('Storage warning:', storageErr);
-      }
-
-      // Non-blocking background profile enrichment from /api/profile/me if available
-      apiFetch('/api/profile/me')
-        .then((res) => (res.ok ? res.json() : null))
-        .then((profileJson) => {
-          if (profileJson) {
+      // 1. If backend explicitly flags profile complete, auto-proceed to role dashboard
+      if (data.isProfileComplete && userRole) {
+        targetRedirect = getRoleRedirectPath(userRole);
+      } else {
+        // 2. Query /api/profile/me to check if an existing profile exists in DB
+        try {
+          const profileRes = await apiFetch('/api/profile/me');
+          if (profileRes.ok) {
+            const profileJson = await profileRes.json();
             const roleProfile = profileJson.roleProfile || {};
-            const rawUserName = profileJson.user?.name || '';
-            const hasCustomName = Boolean(rawUserName && !/^User\s*\d*$/i.test(rawUserName) && rawUserName !== 'KhetSetu User');
-
+            const dbRole = profileJson.user?.role || userRole;
             const hasProfileBuilt = Boolean(
               roleProfile && (
                 roleProfile._id ||
-                hasCustomName ||
                 roleProfile.fullName ||
                 roleProfile.farmName ||
                 roleProfile.fpoName ||
                 roleProfile.companyName ||
                 roleProfile.hubName ||
                 roleProfile.drivingLicenseNumber ||
-                roleProfile.address?.addressLine ||
-                roleProfile.address?.village ||
                 roleProfile.address?.district ||
                 roleProfile.address?.state
               )
             );
 
-            const isKnownRole = [
-              'farmer',
-              'fpo',
-              'dealer',
-              'industrial_buyer',
-              'individual_buyer',
-              'hub',
-              'delivery_agent',
-              'transporter'
-            ].includes(userRole);
-
-            if (hasProfileBuilt && isKnownRole) {
+            if (hasProfileBuilt && dbRole) {
+              targetRedirect = getRoleRedirectPath(dbRole);
               try {
                 localStorage.setItem('khetsetu_user_profile', JSON.stringify({
                   phone: phoneNumber,
-                  frontendRole: feRole === 'fpo' ? 'fpo' : (feRole === 'farmer' ? 'farmer' : feRole),
-                  role: userRole,
+                  frontendRole: feRole || dbRole,
+                  role: dbRole,
                   profileCompleted: true,
                   profileData: roleProfile,
                   user: profileJson.user
@@ -361,8 +250,23 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
               }
             }
           }
-        })
-        .catch(() => {});
+        } catch (checkErr) {
+          console.warn('Profile existence check note:', checkErr);
+        }
+
+        // 3. Fallback check: local storage session for existing completed user
+        if (targetRedirect === '/profile-completion') {
+          try {
+            const localProf = localStorage.getItem('khetsetu_user_profile');
+            if (localProf) {
+              const parsed = JSON.parse(localProf);
+              if (parsed && parsed.profileCompleted && parsed.phone === phoneNumber && (parsed.frontendRole || parsed.role)) {
+                targetRedirect = getRoleRedirectPath(parsed.frontendRole || parsed.role);
+              }
+            }
+          } catch (storageErr) {}
+        }
+      }
 
       showToast(authT.toasts.loginSuccess, 'success');
       if (onLoginSuccess) {
@@ -557,35 +461,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
                   </div>
                 </div>
 
-                <form onSubmit={handleVerifyOtp} className="space-y-5">
-                  {/* Role Selector Chips */}
-                  <div className="space-y-1.5 text-center">
-                    <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
-                      {currentLang === 'hi' ? 'अपनी भूमिका चुनें (Select Account Role):' : 'Select Account Login Role:'}
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {[
-                        { id: 'farmer', label: currentLang === 'hi' ? '🧑‍🌾 किसान' : '🧑‍🌾 Farmer / FPO' },
-                        { id: 'transporter', label: currentLang === 'hi' ? '🚛 ट्रांसपोर्टर' : '🚛 Transporter' },
-                        { id: 'hub', label: currentLang === 'hi' ? '🏢 मंडी हब' : '🏢 Mandi Hub' },
-                        { id: 'dealer', label: currentLang === 'hi' ? '🛒 व्यापारी' : '🛒 Buyer / Dealer' },
-                      ].map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => setSelectedRole(r.id)}
-                          className={`py-2 px-2 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
-                            selectedRole === r.id
-                              ? 'bg-emerald-700 text-white border-emerald-800 shadow-sm scale-[1.02]'
-                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                          }`}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
+                <form onSubmit={handleVerifyOtp} className="space-y-6">
                   {/* 6 OTP Input Boxes matching backend standard */}
                   <div className="flex items-center justify-center gap-2 sm:gap-3">
                     {otp.map((digit, index) => (

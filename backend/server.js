@@ -42,6 +42,7 @@ app.use('/api/forecast', require('./routes/forecastRoutes').router);
 app.use('/api/quality-check', require('./routes/qualityCheckRoutes'));
 app.use('/api/inventory', require('./routes/inventoryRoutes'));
 app.use('/api/transporter', require('./routes/transporterRoutes'));
+app.use('/api/routing', require('./routes/routingRoutes'));
 
 // Catch-all for non-API GET requests on backend port (helps direct users to React port 5173)
 app.get('*', (req, res, next) => {
