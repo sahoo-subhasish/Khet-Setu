@@ -76,11 +76,11 @@ const STALE_OK = {
 //__SPLIT1__
 
 
-describe('forecastController (mock runForecast)', () => {
+describe('forecastController (mock run)', () => {
   test('400 when a required field is missing; service not called', async () => {
     let called = 0;
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { called += 1; return STALE_OK; }),
+      run: mockForecast(() => { called += 1; return STALE_OK; }),
     });
     const res = makeRes();
     const next = makeNext();
@@ -94,7 +94,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('400 when horizons is malformed', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => STALE_OK),
+      run: mockForecast(() => STALE_OK),
     });
     const res = makeRes();
     const body = { commodity: 'Onion', state: 'Maharashtra', district: 'Pune', market: 'Pune Pimpri', horizons: ['x', 0] };
@@ -106,7 +106,7 @@ describe('forecastController (mock runForecast)', () => {
   test('200 success passes forecast + disclaimer + stale metadata through', async () => {
     let request;
     const { getForecast } = createForecastController({
-      runForecast: mockForecast((req) => { request = req; return STALE_OK; }),
+      run: mockForecast((req) => { request = req; return STALE_OK; }),
     });
     const res = makeRes();
     const body = { commodity: 'Onion', state: 'Maharashtra', district: 'Pune', market: 'Pune Pimpri', horizons: [7] };
@@ -125,7 +125,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('maps NO_DATA -> 404', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { const e = new Error('no rows'); e.code = 'NO_DATA'; e.statusCode = 404; throw e; }),
+      run: mockForecast(() => { const e = new Error('no rows'); e.code = 'NO_DATA'; e.statusCode = 404; throw e; }),
     });
     const res = makeRes();
     await getForecast({ body: { commodity: 'Onion', state: 'X', district: 'Y', market: 'Z' } }, res, makeNext());
@@ -135,7 +135,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('maps MODEL_NOT_AVAILABLE -> 404', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { const e = new Error('no artifact'); e.code = 'MODEL_NOT_AVAILABLE'; e.statusCode = 404; throw e; }),
+      run: mockForecast(() => { const e = new Error('no artifact'); e.code = 'MODEL_NOT_AVAILABLE'; e.statusCode = 404; throw e; }),
     });
     const res = makeRes();
     await getForecast({ body: { commodity: 'Onion', state: 'X', district: 'Y', market: 'Z' } }, res, makeNext());
@@ -145,7 +145,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('maps SERIES_MISMATCH -> 409', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { const e = new Error('mismatch'); e.code = 'SERIES_MISMATCH'; e.statusCode = 409; throw e; }),
+      run: mockForecast(() => { const e = new Error('mismatch'); e.code = 'SERIES_MISMATCH'; e.statusCode = 409; throw e; }),
     });
     const res = makeRes();
     await getForecast({ body: { commodity: 'Onion', state: 'X', district: 'Y', market: 'Z' } }, res, makeNext());
@@ -155,7 +155,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('maps PYTHON failure -> 503', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { const e = new Error('python missing'); e.code = 'PYTHON_UNAVAILABLE'; e.statusCode = 503; throw e; }),
+      run: mockForecast(() => { const e = new Error('python missing'); e.code = 'PYTHON_UNAVAILABLE'; e.statusCode = 503; throw e; }),
     });
     const res = makeRes();
     await getForecast({ body: { commodity: 'Onion', state: 'X', district: 'Y', market: 'Z' } }, res, makeNext());
@@ -165,7 +165,7 @@ describe('forecastController (mock runForecast)', () => {
 
   test('unknown errors are passed to next() for the global error handler', async () => {
     const { getForecast } = createForecastController({
-      runForecast: mockForecast(() => { throw new Error('unexpected'); }),
+      run: mockForecast(() => { throw new Error('unexpected'); }),
     });
     const res = makeRes();
     const next = makeNext();
@@ -230,6 +230,11 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
     try {
       const controller = {
         getForecast: async (req, res) => res.status(200).json(STALE_OK),
+        getForecastSummary: async (req, res) =>
+          res.status(200).json({
+            success: true,
+            summary: 'mock summary',
+          }),
       };
       await withServer(controller, async (port) => {
         const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
@@ -272,6 +277,11 @@ describe('forecastRoutes wiring (real Express app, mock controller)', () => {
       const NO_SUMMARY = { ...STALE_OK, summary: null };
       const controller = {
         getForecast: async (req, res) => res.status(200).json(NO_SUMMARY),
+        getForecastSummary: async (req, res) =>
+          res.status(200).json({
+            success: true,
+            summary: 'mock summary',
+          }),
       };
       await withServer(controller, async (port) => {
         const resp = await fetch(`http://127.0.0.1:${port}/api/forecast`, {
