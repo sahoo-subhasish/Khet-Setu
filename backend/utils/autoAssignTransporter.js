@@ -130,9 +130,9 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
       ? order.items.filter(i => i.itemStatus === 'placed' || !i.itemStatus).length
       : 0;
 
-    // Guard: Only skip driver assignment if ALL items in order are pending farmer confirmation
-    if (totalItemsCount > 0 && pendingItemsCount === totalItemsCount) {
-      console.log(`⏳ [Hybrid Auto-Assign] All ${pendingItemsCount} item(s) in Order ${order.orderId} are pending seller confirmation. Skipping driver assignment.`);
+    // Guard: Wait until ALL farmers of the hub cluster accept or decline before assigning a transporter
+    if (totalItemsCount > 0 && pendingItemsCount > 0) {
+      console.log(`⏳ [Hybrid Auto-Assign] Waiting for all farmers of Order ${order.orderId} to confirm/decline (${pendingItemsCount} of ${totalItemsCount} still pending). Skipping driver assignment until all farmers respond.`);
       return order;
     }
 
@@ -329,10 +329,12 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
         order.farmPickupOtp = Math.floor(1000 + Math.random() * 9000).toString();
         order.markModified('farmPickupOtp');
       }
-      // Regenerate last mile pickup OTP if in last mile stage
+      // Regenerate last mile pickup OTP if in last mile stage and not already set
       if (['ready_for_last_mile', 'out_for_delivery'].includes(order.orderStatus)) {
-        order.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
-        order.markModified('lastMilePickupOtp');
+        if (!order.lastMilePickupOtp) {
+          order.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
+          order.markModified('lastMilePickupOtp');
+        }
       }
     }
 
@@ -366,10 +368,6 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
 
     const isItemDestQcDone = (i) => {
       if (['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
-      if (i.itemStatus === 'quality_approved') {
-        const origIdStr = i.originHubId?._id ? i.originHubId._id.toString() : (i.originHubId ? i.originHubId.toString() : null);
-        return Boolean(origIdStr && destIdStr && origIdStr === destIdStr);
-      }
       return false;
     };
 
@@ -398,8 +396,23 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
     if (Array.isArray(order.items)) {
       // Group items by origin hub ID to assign per-hub pickup drivers
       const hubItemGroups = new Map();
+      const defaultHubIdStr = (order.destinationHubId?._id || order.destinationHubId || targetHubId || 'DEFAULT_HUB').toString();
+
       order.items.forEach(it => {
-        const hubIdStr = it.originHubId?._id ? it.originHubId._id.toString() : (it.originHubId ? it.originHubId.toString() : (targetHubId ? targetHubId.toString() : 'DEFAULT_HUB'));
+        let hubIdStr = it.originHubId?._id
+          ? it.originHubId._id.toString()
+          : (it.originHubId
+            ? (typeof it.originHubId === 'object' ? it.originHubId.toString() : it.originHubId)
+            : (it.cropListingId?.assignedHub?._id
+              ? it.cropListingId.assignedHub._id.toString()
+              : (it.cropListingId?.assignedHub
+                ? it.cropListingId.assignedHub.toString()
+                : defaultHubIdStr)));
+
+        if (!hubIdStr || hubIdStr === '[object Object]') {
+          hubIdStr = defaultHubIdStr;
+        }
+
         if (!hubItemGroups.has(hubIdStr)) hubItemGroups.set(hubIdStr, []);
         hubItemGroups.get(hubIdStr).push(it);
       });
@@ -408,10 +421,11 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
         const filterHubId = options.targetHubId ? options.targetHubId.toString() : null;
         if (filterHubId && hubIdStr !== filterHubId) continue;
 
-        // Check if all items in this hub group have completed farmer response (accepted/declined)
+        // Check if ALL items in this origin hub group have completed farmer response (accepted or declined)
         const pendingInHub = itemsInHub.filter(i => i.itemStatus === 'placed' || !i.itemStatus);
         const acceptedInHub = itemsInHub.filter(i => i.itemStatus !== 'declined_by_seller' && i.itemStatus !== 'placed' && i.itemStatus);
 
+        // STRICT GUARANTEE: Wait until 100% of farmers in this origin hub group respond (pendingInHub.length === 0)
         if (pendingInHub.length === 0 && acceptedInHub.length > 0) {
           // Check if ANY item in this origin hub group already has an assigned driver
           const existingDriverItem = itemsInHub.find(i => i.assignedDriver && i.assignedDriver.agentName && i.assignedDriver.agentId);
@@ -439,7 +453,7 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
                   it.pickupOtp = sharedOtp;
                 }
               }
-              if (isAllItemsQcApproved && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
                 it.itemStatus = 'ready_for_last_mile';
               }
             });
@@ -478,7 +492,7 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
                   it.pickupOtp = sharedOtp;
                 }
               }
-              if (isAllItemsQcApproved && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
                 it.itemStatus = 'ready_for_last_mile';
               }
             });

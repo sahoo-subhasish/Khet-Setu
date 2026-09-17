@@ -6,6 +6,7 @@ const DeliveryAgent = require('../models/roles/DeliveryAgent');
 const Hub = require('../models/roles/Hub');
 const User = require('../models/roles/User');
 const CropListing = require('../models/marketplace/CropListing');
+const { assignNearestHub } = require('../utils/hubAssigner');
 
 // Helper to sanitize Address GeoJSON location
 const sanitizeAddress = (addr) => {
@@ -51,61 +52,13 @@ const sanitizeObjectId = (id) => {
   return id;
 };
 
-// Helper to auto-find nearest active Hub within 500km radius of an address
+// Helper to auto-find nearest active Hub (real Hub within 500km, or demo Hub if no real Hub within 500km)
 const autoAssignNearestHub = async (address) => {
   if (!address) return undefined;
 
   try {
-    let nearestHub = null;
-
-    // 1. Try 2dsphere GeoJSON spatial query if location coordinates are valid
-    if (
-      address.location &&
-      Array.isArray(address.location.coordinates) &&
-      address.location.coordinates.length === 2 &&
-      typeof address.location.coordinates[0] === 'number' &&
-      typeof address.location.coordinates[1] === 'number' &&
-      !isNaN(address.location.coordinates[0]) &&
-      !isNaN(address.location.coordinates[1])
-    ) {
-      const [lng, lat] = address.location.coordinates;
-      nearestHub = await Hub.findOne({
-        status: 'active',
-        'address.location': {
-          $near: {
-            $geometry: {
-              type: 'Point',
-              coordinates: [lng, lat],
-            },
-            $maxDistance: 500 * 1000, // 500 km radius limit
-          },
-        },
-      });
-    }
-
-    // 2. Fallback: match by servedPincodes, district, or state if geo-coordinates are missing
-    if (!nearestHub && address.pincode) {
-      nearestHub = await Hub.findOne({
-        status: 'active',
-        servedPincodes: address.pincode,
-      });
-    }
-
-    if (!nearestHub && address.district) {
-      nearestHub = await Hub.findOne({
-        status: 'active',
-        'address.district': new RegExp(`^${address.district.trim()}$`, 'i'),
-      });
-    }
-
-    if (!nearestHub && address.state) {
-      nearestHub = await Hub.findOne({
-        status: 'active',
-        'address.state': new RegExp(`^${address.state.trim()}$`, 'i'),
-      });
-    }
-
-    return nearestHub ? nearestHub._id : undefined;
+    const hub = await assignNearestHub(address.location, address);
+    return hub ? hub._id : undefined;
   } catch (error) {
     console.warn('⚠️ Auto-assign nearest hub query warning:', error.message);
     return undefined;
@@ -523,8 +476,7 @@ const getMyFullProfile = async (req, res, next) => {
     const user = await User.findById(req.user._id);
     let roleProfile = null;
 
-    // Fetch all existing role documents for this user
-    const [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
+    let [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
       Farmer.findOne({ userId: user._id }).populate('assignedHub'),
       Fpo.findOne({ userId: user._id }).populate('assignedHub'),
       IndustrialBuyer.findOne({ userId: user._id }),
@@ -532,6 +484,29 @@ const getMyFullProfile = async (req, res, next) => {
       DeliveryAgent.findOne({ userId: user._id }).populate('assignedHub'),
       Hub.findOne({ $or: [{ managerId: user._id }, { userId: user._id }] }),
     ]);
+
+    // Auto-assign nearest active hub if profile address exists but assignedHub is missing
+    if (user.role === 'farmer' && farmer && farmer.address && (!farmer.assignedHub || !farmer.assignedHub._id)) {
+      const assignedHubDoc = await assignNearestHub(farmer.address.location, farmer.address);
+      if (assignedHubDoc) {
+        farmer.assignedHub = assignedHubDoc._id;
+        await farmer.save();
+        farmer = await Farmer.findOne({ userId: user._id }).populate('assignedHub');
+        try {
+          await CropListing.updateMany({ sellerId: user._id }, { $set: { assignedHub: assignedHubDoc._id, location: farmer.address } });
+        } catch (e) {}
+      }
+    } else if (user.role === 'fpo' && fpo && fpo.address && (!fpo.assignedHub || !fpo.assignedHub._id)) {
+      const assignedHubDoc = await assignNearestHub(fpo.address.location, fpo.address);
+      if (assignedHubDoc) {
+        fpo.assignedHub = assignedHubDoc._id;
+        await fpo.save();
+        fpo = await Fpo.findOne({ userId: user._id }).populate('assignedHub');
+        try {
+          await CropListing.updateMany({ sellerId: user._id }, { $set: { assignedHub: assignedHubDoc._id, location: fpo.address } });
+        } catch (e) {}
+      }
+    }
 
     if (user.role === 'farmer') roleProfile = farmer;
     else if (user.role === 'fpo') roleProfile = fpo;

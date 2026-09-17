@@ -649,7 +649,7 @@ export default function MyCrops() {
     liveProfile?.profileData?.fpoName ||
     liveProfile?.profileData?.fullName ||
     liveProfile?.user?.name ||
-    'Green Pastures Farm';
+    (lang === 'hi' ? 'मेरी फ़सलें' : 'My Agriculture Farm');
 
   // Live Crops State with LocalStorage Persistence & API Hydration
   const [crops, setCrops] = useState(() => {

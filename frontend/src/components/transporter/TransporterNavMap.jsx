@@ -108,36 +108,89 @@ function MapController({ vehiclePos, shouldRecenter, onRecenterComplete, bounds 
   return null;
 }
 
+const PINCODE_GEO_MAP = {
+  '751030': { lat: 20.2568, lng: 85.7825 }, // Khandagiri / Baramunda (Pranati Jena)
+  '754005': { lat: 20.3955, lng: 85.8267 }, // Nandankanan / Raghunathpur (Gurpreet Singh)
+  '751024': { lat: 20.3520, lng: 85.8167 }, // Patia / KIIT, Bhubaneswar, Odisha
+  '751003': { lat: 20.2780, lng: 85.7890 }, // Ghatikia / CRPF, Khordha, Odisha
+  '751001': { lat: 20.2961, lng: 85.8246 }, // Master Canteen / Station, Bhubaneswar
+  '751002': { lat: 20.2500, lng: 85.8333 }, // Bapuji Nagar / Old Town, Odisha
+  '751007': { lat: 20.2850, lng: 85.8450 }, // Saheed Nagar
+  '751010': { lat: 20.3010, lng: 85.8290 }, // Jaydev Vihar / Nayapalli
+  '752054': { lat: 20.1700, lng: 85.7000 }, // Jatni / Khordha Road
+  '752055': { lat: 20.1800, lng: 85.6200 }, // Pitapalli / Khordha
+  '752001': { lat: 19.8135, lng: 85.8312 }, // Puri, Odisha
+  '753001': { lat: 20.4625, lng: 85.8828 }, // Cuttack, Odisha
+  '759001': { lat: 20.6593, lng: 85.5978 }, // Dhenkanal, Odisha
+  '768001': { lat: 21.4669, lng: 83.9812 }, // Sambalpur, Odisha
+};
+
+const resolveGeoCoordinates = (targetObj, fallbackLng = 85.8246, fallbackLat = 20.2961) => {
+  if (!targetObj) return { lat: fallbackLat, lng: fallbackLng };
+
+  // 1. Explicit non-zero GPS coordinates FIRST (excluding old dummy fallback [73.9854, 20.1741])
+  const loc = targetObj?.address?.location?.coordinates || targetObj?.location?.coordinates || targetObj?.coordinates || targetObj?.location;
+  if (Array.isArray(loc) && loc.length === 2) {
+    const lng = Number(loc[0]);
+    const lat = Number(loc[1]);
+    if (!isNaN(lng) && !isNaN(lat) && (lng !== 0 || lat !== 0) && (Math.abs(lng - 73.9854) > 0.05 || Math.abs(lat - 20.1741) > 0.05)) {
+      return { lat, lng };
+    }
+  }
+
+  const fullText = JSON.stringify(targetObj).toLowerCase();
+
+  // 2. If long/lat is NOT given (or invalid/fallback), check 6-digit Pincode SECOND
+  const pincodeMatch = fullText.match(/\b(7[0-9]{5})\b/);
+  if (pincodeMatch && PINCODE_GEO_MAP[pincodeMatch[1]]) {
+    return PINCODE_GEO_MAP[pincodeMatch[1]];
+  }
+
+  // 3. District & Landmark keyword matching THIRD
+  if (fullText.includes('khandagiri') || fullText.includes('baramunda') || fullText.includes('751030')) {
+    return { lat: 20.2568, lng: 85.7825 };
+  }
+  if (fullText.includes('nandankanan') || fullText.includes('raghunathpur') || fullText.includes('754005')) {
+    return { lat: 20.3955, lng: 85.8267 };
+  }
+  if (fullText.includes('patia') || fullText.includes('kiit') || fullText.includes('751024')) {
+    return { lat: 20.3520, lng: 85.8167 };
+  }
+  if (fullText.includes('ghatikia') || fullText.includes('751003')) {
+    return { lat: 20.2780, lng: 85.7890 };
+  }
+  if (fullText.includes('khordha') || fullText.includes('bhubaneswar') || fullText.includes('odisha')) {
+    return { lat: 20.2961, lng: 85.8246 };
+  }
+  if (fullText.includes('cuttack')) return { lat: 20.4625, lng: 85.8828 };
+  if (fullText.includes('puri')) return { lat: 19.8135, lng: 85.8312 };
+  if (fullText.includes('dhenkanal')) return { lat: 20.6593, lng: 85.5978 };
+
+  // 4. Mandi Hub Default Fallback
+  return { lat: fallbackLat, lng: fallbackLng };
+};
+
 export default function TransporterNavMap({
   activeTrip,
+  completedFarmerIds = [],
   lang = 'en',
   onMilestoneUpdate,
 }) {
   const rawWaypoints = activeTrip?.waypoints || [];
-  const rawOriginCoords = activeTrip?.origin?.address?.location?.coordinates || activeTrip?.origin?.address?.location || [73.9854, 20.1741];
-  const rawDestCoords = activeTrip?.destination?.address?.location?.coordinates || activeTrip?.destination?.address?.location || [73.8390, 20.0610];
 
-  const extractLat = (loc, fallback) => {
-    if (!loc) return fallback;
-    if (Array.isArray(loc)) return Number(loc[1]) || fallback;
-    if (Array.isArray(loc.coordinates)) return Number(loc.coordinates[1]) || fallback;
-    if (loc.lat) return Number(loc.lat) || fallback;
-    return fallback;
-  };
+  const originResolved = resolveGeoCoordinates(activeTrip?.origin, 85.8246, 20.2961);
+  const destResolved = resolveGeoCoordinates(activeTrip?.destination, 85.8500, 20.3100);
+  const transporterResolved = resolveGeoCoordinates(activeTrip?.transporterLocation || activeTrip?.driverLocation, null, null);
 
-  const extractLng = (loc, fallback) => {
-    if (!loc) return fallback;
-    if (Array.isArray(loc)) return Number(loc[0]) || fallback;
-    if (Array.isArray(loc.coordinates)) return Number(loc.coordinates[0]) || fallback;
-    if (loc.lng) return Number(loc.lng) || fallback;
-    return fallback;
-  };
+  // Route ALWAYS originates from the Transporter's Garage / Base Address if available, otherwise from origin
+  const startLat = (transporterResolved && transporterResolved.lat) ? transporterResolved.lat : originResolved.lat;
+  const startLng = (transporterResolved && transporterResolved.lng) ? transporterResolved.lng : originResolved.lng;
 
-  const originLat = extractLat(rawOriginCoords, 20.1741);
-  const originLng = extractLng(rawOriginCoords, 73.9854);
+  const originLat = originResolved.lat;
+  const originLng = originResolved.lng;
 
-  let destLat = extractLat(rawDestCoords, 20.0610);
-  let destLng = extractLng(rawDestCoords, 73.8390);
+  let destLat = destResolved.lat;
+  let destLng = destResolved.lng;
 
   // Safeguard: If origin and destination are identical or too close, offset destination slightly for distinct map pin placement
   if (Math.abs(originLat - destLat) < 0.0002 && Math.abs(originLng - destLng) < 0.0002) {
@@ -154,47 +207,179 @@ export default function TransporterNavMap({
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   const isDeliveryJobMode = activeTrip?.jobMode === 'delivery' || activeTrip?.legType === 'last_mile';
+  const optRoute = activeTrip?.optimizedRoute;
+  const optGeoCoords = optRoute?.mapGeometry?.coordinates;
+  const rawOptStops = optRoute?.stops || [];
 
-  // Generate realistic 5-point waypoints if backend route waypoints are empty
-  const waypoints = (rawWaypoints && rawWaypoints.length >= 2) ? rawWaypoints : [
-    { 
-      lat: originLat, 
-      lng: originLng, 
-      maneuver: 'Depart Pickup', 
-      instruction: isDeliveryJobMode ? 'Depart Mandi Hub Gate for Buyer Delivery' : 'Start pickup at Farm Site', 
-      street: activeTrip?.origin?.title || activeTrip?.origin?.address?.village || (isDeliveryJobMode ? 'Regional Mandi Hub' : 'Farm Loading Site') 
-    },
-    { 
-      lat: originLat + (destLat - originLat) * 0.25, 
-      lng: originLng + (destLng - originLng) * 0.25, 
-      maneuver: 'Continue Straight', 
-      instruction: isDeliveryJobMode ? 'Proceed onto City Commercial Arterial' : 'Proceed onto Rural Feeder Highway', 
-      street: isDeliveryJobMode ? 'City Commercial Road' : 'Feeder Road 14' 
-    },
-    { 
-      lat: originLat + (destLat - originLat) * 0.50, 
-      lng: originLng + (destLng - originLng) * 0.50, 
-      maneuver: 'Turn Right', 
-      instruction: isDeliveryJobMode ? 'Merge onto Urban Express Bypass' : 'Merge onto State Agri Freight Corridor', 
-      street: isDeliveryJobMode ? 'Urban Bypass Ring Road' : 'State Highway 16' 
-    },
-    { 
-      lat: originLat + (destLat - originLat) * 0.75, 
-      lng: originLng + (destLng - originLng) * 0.75, 
-      maneuver: 'Turn Left', 
-      instruction: isDeliveryJobMode ? 'Approach Buyer Delivery Gate / Warehouse' : 'Approach Mandi Hub Freight Entry Gate', 
-      street: isDeliveryJobMode ? 'Buyer Commercial Access Road' : 'Mandi Access Road' 
-    },
-    { 
-      lat: destLat, 
-      lng: destLng, 
-      maneuver: 'Arrive at Destination', 
-      instruction: isDeliveryJobMode ? 'Arrive at Buyer Gate for Open-Box Inspection' : 'Arrive at Destination Unloading Gate', 
-      street: activeTrip?.destination?.title || (isDeliveryJobMode ? 'Buyer Commercial Address' : 'Destination Terminal Mandi Hub') 
-    }
-  ];
+  // Filter out farmer pickup locations whose OTP PIN has already been verified
+  const optStops = rawOptStops.filter(st => st.type === 'hub' || (!completedFarmerIds.includes(st.id) && !completedFarmerIds.includes(st.itemId)));
+  const farmerOptStops = optStops.filter(st => st.type !== 'depot' && st.id !== 'TRANSPORTER_START');
 
-  const activeWaypoint = waypoints[currentStepIdx] || waypoints[0] || {
+  const hasPendingFarmerPickups = !isDeliveryJobMode && (
+    farmerOptStops.some(st => st.type !== 'hub') ||
+    (activeTrip?.farmerPickups || []).some(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId))
+  );
+
+  const isHubPickupPendingForLastMile = isDeliveryJobMode && (activeTrip?.legStatus === 'assigned' || !['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip?.legStatus));
+
+  // Generate realistic fallback waypoints (originating from Transporter Base Address)
+  const waypoints = isDeliveryJobMode
+    ? (isHubPickupPendingForLastMile ? [
+        { 
+          lat: startLat, 
+          lng: startLng, 
+          maneuver: 'Depart Transporter Base', 
+          instruction: 'Stage 1: Depart Transporter Location — Proceed to Mandi Hub Gate', 
+          street: activeTrip?.transporterLocation?.title || 'Transporter Base Operations Garage' 
+        },
+        { 
+          lat: originLat, 
+          lng: originLng, 
+          maneuver: 'Arrive at Hub Gate', 
+          instruction: 'Arrive at Mandi Hub Outbound Gate for Cargo Pickup', 
+          street: activeTrip?.origin?.title || 'Destination Regional Mandi Hub Gate' 
+        }
+      ] : [
+        { 
+          lat: originLat, 
+          lng: originLng, 
+          maneuver: 'Depart Mandi Hub', 
+          instruction: 'Stage 2: Out for Delivery — Proceed to Buyer Doorstep', 
+          street: activeTrip?.origin?.title || 'Mandi Hub Outbound Gate' 
+        },
+        { 
+          lat: destLat, 
+          lng: destLng, 
+          maneuver: 'Arrive at Buyer Doorstep', 
+          instruction: 'Arrive at Buyer Commercial Address for Open-Box Inspection & OTP', 
+          street: activeTrip?.destination?.title || 'Buyer Doorstep Commercial Location' 
+        }
+      ])
+    : (hasPendingFarmerPickups && farmerOptStops && farmerOptStops.length >= 1)
+      ? [
+          {
+            lat: startLat,
+            lng: startLng,
+            maneuver: 'Depart Transporter Base',
+            instruction: 'Depart Transporter Location towards First Farmer Pickup Stop',
+            street: activeTrip?.transporterLocation?.title || 'Transporter Base Operations Garage'
+          },
+          ...farmerOptStops.map((st, i) => ({
+            lat: Number(st.lat) || (originLat + (destLat - originLat) * ((i + 1) / (farmerOptStops.length || 1))),
+            lng: Number(st.lon) || (originLng + (destLng - originLng) * ((i + 1) / (farmerOptStops.length || 1))),
+            maneuver: st.type === 'hub' ? 'Mandi Hub' : `Stop #${i + 1}: Pickup`,
+            instruction: st.type === 'hub' ? `Arrive at Destination ${st.name}` : `Collect ${st.demand || 100} kg at ${st.name}`,
+            street: st.name
+          }))
+        ]
+      : (!hasPendingFarmerPickups && !isDeliveryJobMode ? [
+          { 
+            lat: startLat, 
+            lng: startLng, 
+            maneuver: 'Depart Location', 
+            instruction: 'All Farmer Pickups Verified — Proceed Directly to Mandi Hub', 
+            street: 'State Freight Highway Corridor' 
+          },
+          { 
+            lat: destLat, 
+            lng: destLng, 
+            maneuver: 'Arrive at Mandi Hub', 
+            instruction: 'Arrive at Destination Mandi Hub Unloading Gate', 
+            street: activeTrip?.destination?.title || 'Destination Terminal Mandi Hub' 
+          }
+        ] : ((rawWaypoints && rawWaypoints.length >= 2) ? rawWaypoints : [
+          { 
+            lat: startLat, 
+            lng: startLng, 
+            maneuver: 'Depart Transporter Base', 
+            instruction: 'Start pickup at Farm Site', 
+            street: activeTrip?.transporterLocation?.title || 'Transporter Base Depot' 
+          },
+          { 
+            lat: destLat, 
+            lng: destLng, 
+            maneuver: 'Arrive at Destination', 
+            instruction: 'Arrive at Destination Unloading Gate', 
+            street: activeTrip?.destination?.title || 'Destination Terminal Mandi Hub' 
+          }
+        ]));
+
+  // Dynamic driveable road routing state (OpenStreetMap OSRM API engine)
+  const [driveableRoadPolyline, setDriveableRoadPolyline] = useState(null);
+  const [osrmDriveableWaypoints, setOsrmDriveableWaypoints] = useState(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchRealDriveableRoute = async () => {
+      try {
+        let stopCoords = [];
+        if (isDeliveryJobMode) {
+          if (isHubPickupPendingForLastMile) {
+            // Stage 1: Transporter Address -> Mandi Hub Outbound Gate
+            stopCoords = [`${startLng},${startLat}`, `${originLng},${originLat}`];
+          } else {
+            // Stage 2: Mandi Hub Gate / Transporter Address -> Buyer Doorstep Address
+            stopCoords = [`${originLng},${originLat}`, `${destLng},${destLat}`];
+          }
+        } else if (hasPendingFarmerPickups && farmerOptStops && farmerOptStops.length >= 1) {
+          // First-Mile: Transporter Address -> Farmer Stop 1 -> Farmer Stop 2 -> Hub
+          const farmerCoords = farmerOptStops.filter(st => st.type !== 'hub').map(st => `${Number(st.lon || originLng)},${Number(st.lat || originLat)}`);
+          stopCoords = [`${startLng},${startLat}`, ...farmerCoords, `${destLng},${destLat}`];
+        } else {
+          // Transporter Address -> Mandi Hub Gate
+          stopCoords = [`${startLng},${startLat}`, `${destLng},${destLat}`];
+        }
+
+        if (stopCoords.length < 2) return;
+
+        const url = `https://router.project-osrm.org/route/v1/driving/${stopCoords.join(';')}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url);
+        if (!res.ok) return;
+
+        const data = await res.json();
+        if (data && data.code === 'Ok' && Array.isArray(data.routes) && data.routes[0]) {
+          const routeData = data.routes[0];
+          const rawCoords = routeData.geometry?.coordinates || [];
+          const poly = rawCoords.map(c => [c[1], c[0]]);
+
+          const extractedSteps = [];
+          if (Array.isArray(routeData.legs)) {
+            routeData.legs.forEach((leg) => {
+              if (Array.isArray(leg.steps)) {
+                leg.steps.forEach((step) => {
+                  if (step.maneuver) {
+                    const mType = (step.maneuver.type || 'proceed').toUpperCase();
+                    const mMod = step.maneuver.modifier ? ` ${step.maneuver.modifier.toUpperCase()}` : '';
+                    extractedSteps.push({
+                      lat: step.maneuver.location ? step.maneuver.location[1] : originLat,
+                      lng: step.maneuver.location ? step.maneuver.location[0] : originLng,
+                      maneuver: `${mType}${mMod}`,
+                      instruction: step.maneuver.instruction || `Proceed along ${step.name || 'Agri Transit Highway'}`,
+                      street: step.name || 'Agri Transit Highway'
+                    });
+                  }
+                });
+              }
+            });
+          }
+
+          if (isMounted) {
+            if (poly.length > 0) setDriveableRoadPolyline(poly);
+            if (extractedSteps.length > 0) setOsrmDriveableWaypoints(extractedSteps);
+          }
+        }
+      } catch (err) {
+        console.warn('⚡ OSRM driveable routing notice:', err.message);
+      }
+    };
+
+    fetchRealDriveableRoute();
+    return () => { isMounted = false; };
+  }, [hasPendingFarmerPickups, optStops.length, originLat, originLng, destLat, destLng]);
+
+  const activeWaypointsList = (osrmDriveableWaypoints && osrmDriveableWaypoints.length >= 2) ? osrmDriveableWaypoints : waypoints;
+
+  const activeWaypoint = activeWaypointsList[currentStepIdx] || activeWaypointsList[0] || {
     lat: originLat,
     lng: originLng,
     maneuver: 'Start Navigation',
@@ -205,8 +390,8 @@ export default function TransporterNavMap({
   const vehiclePos = { lat: activeWaypoint.lat, lng: activeWaypoint.lng };
 
   // Calculate remaining distance & ETA dynamically
-  const progressRatio = waypoints.length > 1 ? currentStepIdx / (waypoints.length - 1) : 0;
-  const totalKm = activeTrip?.distanceKm || 22.4;
+  const progressRatio = activeWaypointsList.length > 1 ? currentStepIdx / (activeWaypointsList.length - 1) : 0;
+  const totalKm = optRoute?.summary?.totalDistanceKm || activeTrip?.distanceKm || 22.4;
   const remainingKm = Math.max(0, (totalKm * (1 - progressRatio)).toFixed(1));
   const remainingMins = Math.max(1, Math.round((activeTrip?.estimatedMinutes || 38) * (1 - progressRatio)));
 
@@ -217,7 +402,7 @@ export default function TransporterNavMap({
       const stepIntervalMs = Math.max(750, 2800 / simSpeed);
       interval = setInterval(() => {
         setCurrentStepIdx((prev) => {
-          if (prev >= waypoints.length - 1) {
+          if (prev >= activeWaypointsList.length - 1) {
             setIsNavigating(false);
             if (onMilestoneUpdate) {
               onMilestoneUpdate('arrived_at_destination');
@@ -230,7 +415,7 @@ export default function TransporterNavMap({
       }, stepIntervalMs);
     }
     return () => clearInterval(interval);
-  }, [isNavigating, simSpeed, waypoints.length, onMilestoneUpdate]);
+  }, [isNavigating, simSpeed, activeWaypointsList.length, onMilestoneUpdate]);
 
   // Turn maneuver icon selector
   const getManeuverIcon = (maneuver = '') => {
@@ -241,13 +426,20 @@ export default function TransporterNavMap({
     return <ArrowUp className="w-5 h-5 text-white" />;
   };
 
-  // Google Maps Universal Deep Link
-  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${originLat},${originLng}&destination=${destLat},${destLng}&travelmode=driving`;
+  // Google Maps Universal Deep Link (routing from transporter's current position to target stop/hub)
+  const currentNavLat = (activeWaypoint && activeWaypoint.lat) || originLat;
+  const currentNavLng = (activeWaypoint && activeWaypoint.lng) || originLng;
+  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${currentNavLat},${currentNavLng}&destination=${destLat},${destLng}&travelmode=driving`;
 
-  const routePolyline = waypoints.map((w) => [w.lat, w.lng]);
-  const completedPolyline = waypoints.slice(0, currentStepIdx + 1).map((w) => [w.lat, w.lng]);
+  const routePolyline = (driveableRoadPolyline && driveableRoadPolyline.length > 0)
+    ? driveableRoadPolyline
+    : ((hasPendingFarmerPickups && optGeoCoords && Array.isArray(optGeoCoords) && optGeoCoords.length > 0)
+        ? optGeoCoords.map(c => [Number(c[1]), Number(c[0])])
+        : waypoints.map((w) => [w.lat, w.lng]));
+
+  const completedPolyline = routePolyline.slice(0, Math.max(1, Math.floor((currentStepIdx / (activeWaypointsList.length - 1 || 1)) * routePolyline.length)));
   const bounds = [
-    [originLat, originLng],
+    [currentNavLat, currentNavLng],
     [destLat, destLng],
     ...routePolyline,
   ];
@@ -332,12 +524,22 @@ export default function TransporterNavMap({
             lineJoin="round"
           />
 
-          {/* Origin / Farm Pickup Pin */}
-          {/* Origin / Farm or Hub Pickup Pin */}
-          <Marker
-            position={[originLat, originLng]}
-            icon={createCustomIcon('pickup', activeTrip?.origin?.title?.slice(0, 20) || (isDeliveryJobMode ? 'Hub Pickup' : 'Farm Pickup'))}
-          />
+          {/* Mandi Hub Outbound Gate Pin for Last-Mile Stage 1 */}
+          {(isDeliveryJobMode && isHubPickupPendingForLastMile) && (
+            <Marker
+              position={[originLat, originLng]}
+              icon={createCustomIcon('pickup', 'Mandi Hub Outbound Gate')}
+            />
+          )}
+
+          {/* OR-Tools Multi-Stop Intermediate Pickup Markers (Strictly for First-Mile Farm Pickups Only) */}
+          {!isDeliveryJobMode && hasPendingFarmerPickups && optStops && Array.isArray(optStops) && optStops.length > 2 && optStops.slice(1, -1).map((st, idx) => (
+            <Marker
+              key={st.id || idx}
+              position={[Number(st.lat) || (originLat + (idx + 1) * 0.02), Number(st.lon) || (originLng + (idx + 1) * 0.02)]}
+              icon={createCustomIcon('pickup', `[Stop ${idx + 1}] ${st.name.replace(/\([^)]*\)/, '').trim().slice(0, 16)} (${st.demand || 100}kg)`)}
+            />
+          ))}
 
           {/* Destination Delivery Hub or Buyer Pin */}
           <Marker

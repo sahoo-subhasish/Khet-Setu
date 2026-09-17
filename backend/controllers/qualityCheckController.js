@@ -44,15 +44,20 @@ const createQualityCheck = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    // Determine target item robustly from orderItemId, targetItemId, or itemId
-    const requestedItemId = orderItemId || reqTargetItemId || req.body.itemId;
+    // Determine target item robustly from orderItemId, targetItemId, cropListingId, or itemId
+    const requestedItemId = orderItemId || reqTargetItemId || req.body.itemId || cropListingId;
     let targetItem = null;
     let targetItemId = null;
 
     if (Array.isArray(orderDoc.items) && orderDoc.items.length > 0) {
       if (requestedItemId) {
+        const reqStr = requestedItemId.toString();
         targetItem = orderDoc.items.find(
-          (i) => (i._id && i._id.toString() === requestedItemId.toString()) || (i.id && i.id.toString() === requestedItemId.toString())
+          (i) => (i._id && i._id.toString() === reqStr) ||
+                 (i.id && i.id.toString() === reqStr) ||
+                 (i.cropListingId && i.cropListingId.toString() === reqStr) ||
+                 (i.cropListingId?._id && i.cropListingId._id.toString() === reqStr) ||
+                 (i.cropName && i.cropName.toLowerCase() === reqStr.toLowerCase())
         );
       }
       if (!targetItem) {
@@ -131,8 +136,14 @@ const createQualityCheck = async (req, res, next) => {
     }
 
     if (Array.isArray(orderDoc.items)) {
+      const targetStr = targetItemId ? targetItemId.toString() : '';
       orderDoc.items = orderDoc.items.map((item) => {
-        const isMatch = targetItemId && ((item._id && item._id.toString() === targetItemId.toString()) || (item.id && item.id.toString() === targetItemId.toString()));
+        const isMatch = Boolean(targetStr && (
+          (item._id && item._id.toString() === targetStr) ||
+          (item.id && item.id.toString() === targetStr) ||
+          (item.cropListingId && item.cropListingId.toString() === targetStr) ||
+          (item.cropListingId?._id && item.cropListingId._id.toString() === targetStr)
+        ));
         if (isMatch) {
           const acceptedQty = Number(savedQc.acceptedQuantity);
           const declaredQty = Number(savedQc.declaredQuantity) || item.quantity;
@@ -221,15 +232,11 @@ const createQualityCheck = async (req, res, next) => {
     // 2. Evaluate Destination Hub QC completion for Last-Mile Driver assignment
     const isItemDestQcDone = (i) => {
       if (['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
-      if (i.itemStatus === 'quality_approved') {
-        const origIdStr = i.originHubId?._id ? i.originHubId._id.toString() : (i.originHubId ? i.originHubId.toString() : null);
-        return Boolean(!isTargetItemInterHub && origIdStr && destIdStr && origIdStr === destIdStr);
-      }
       return false;
     };
 
     const allItemsQcCompleted = activeItems.length > 0 && activeItems.every(isItemDestQcDone);
-    const anyItemApproved = activeItems.some(i => ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
+    const anyItemApproved = activeItems.some(i => ['dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
 
     if (allItemsQcCompleted) {
       if (anyItemApproved) {
@@ -238,7 +245,7 @@ const createQualityCheck = async (req, res, next) => {
         orderDoc.markModified('driverHubDeliveryOtpVerified');
 
         orderDoc.items = (orderDoc.items || []).map(it => {
-          if (['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+          if (['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
             return { ...it, itemStatus: 'ready_for_last_mile' };
           }
           return it;

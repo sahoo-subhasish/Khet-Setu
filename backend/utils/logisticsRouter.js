@@ -2,6 +2,10 @@ const Hub = require('../models/roles/Hub');
 const { assignNearestHub } = require('./hubAssigner');
 
 const DISTRICT_COORDS = {
+  ghatikia: { lat: 20.2780, lng: 85.7890 },
+  khandagiri: { lat: 20.2780, lng: 85.7890 },
+  '751003': { lat: 20.2780, lng: 85.7890 },
+  '751001': { lat: 20.2961, lng: 85.8246 },
   khordha: { lat: 20.1825, lng: 85.6171 },
   bhubaneswar: { lat: 20.2961, lng: 85.8246 },
   dhenkanal: { lat: 20.6593, lng: 85.5978 },

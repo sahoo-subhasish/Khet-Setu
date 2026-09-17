@@ -198,7 +198,7 @@ export default function HubOrders() {
                 isDispatched = ['out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
                   || sellerItems.every(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isQcPassed = sellerItems.every(i => ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+                isQcPassed = sellerItems.length > 0 && sellerItems.every(i => ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
                 isRec = sellerItems.some(i => ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
                   || isQcPassed;
@@ -206,7 +206,7 @@ export default function HubOrders() {
                 isDispatched = ['dispatched', 'in_transit', 'inter_hub_transit', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus)
                   || sellerItems.every(i => ['dispatched', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
-                isQcPassed = sellerItems.every(i => ['quality_approved', 'dest_qc_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
+                isQcPassed = sellerItems.length > 0 && sellerItems.every(i => ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
 
                 isRec = sellerItems.some(i => ['received_at_origin_hub', 'origin_hub_received', 'quality_approved', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus))
                   || isQcPassed;
@@ -1241,13 +1241,13 @@ export default function HubOrders() {
                           <span>🚚 Last-Mile Consignment Waitlist</span>
                         </span>
                         <span className="font-mono text-[10px] bg-purple-950 px-2 py-0.5 rounded text-amber-300 border border-purple-700">
-                          {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} / {(order.items || []).length} Ready
+                          {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} / {(order.items || []).length} Ready
                         </span>
                       </div>
 
                       <div className="text-[10px] text-purple-200/90 font-medium">
-                        {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length < (order.items || []).length
-                          ? `⏳ Waiting for ${(order.items || []).length - (order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} batch before final last-mile driver assignment.`
+                        {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length < (order.items || []).length
+                          ? `⏳ Waiting for ${(order.items || []).length - (order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} batch before final last-mile driver assignment.`
                           : `✅ All ${(order.items || []).length} batches received & QC passed! Ready for single delivery agent assignment.`}
                       </div>
                     </div>
@@ -1304,13 +1304,13 @@ export default function HubOrders() {
                   <div className="flex items-center gap-1 text-[11px] text-slate-500 pt-0.5">
                     <Truck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span className="font-semibold text-slate-700 truncate">
-                      {order.isLastMileHub && (order.isReceived || order.isQcPassed || ['qc_passed', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(order.status))
+                      {order.isLastMileHub && Boolean(order.lastMileDeliveryAgent) && (order.isQcPassed || ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(order.status))
                         ? (lang === 'hi' ? 'आउटबाउंड डिलीवरी ड्राइवर: ' : 'Outbound Delivery Driver: ')
                         : (lang === 'hi' ? 'इनबाउंड प्रेषण ड्राइवर: ' : 'Inbound Freight Driver: ')}
                       {order.driverName}
                     </span>
                   </div>
-                  {order.isLastMileHub && (order.isReceived || order.isQcPassed) && order.incomingDriverName && (
+                  {order.isLastMileHub && Boolean(order.lastMileDeliveryAgent) && order.incomingDriverName && (
                     <div className="text-[10px] text-slate-400 pl-4 font-medium italic">
                       {lang === 'hi' ? `गेट तक आवक प्रेषण: ${order.incomingDriverName}` : `Inbound gate delivered by: ${order.incomingDriverName}`}
                     </div>
@@ -1570,13 +1570,13 @@ export default function HubOrders() {
 
                 <div className="border border-slate-200 p-3 rounded-xl space-y-1">
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">
-                    {incomingModalOrder.isLastMileHub && (incomingModalOrder.isReceived || incomingModalOrder.isQcPassed || ['qc_passed', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(incomingModalOrder.status))
+                    {incomingModalOrder.isLastMileHub && Boolean(incomingModalOrder.lastMileDeliveryAgent) && (incomingModalOrder.isQcPassed || ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(incomingModalOrder.status))
                       ? (lang === 'hi' ? 'आउटबाउंड डिलीवरी ड्राइवर' : 'Outbound Delivery Driver')
                       : (lang === 'hi' ? 'इनबाउंड प्रेषण ड्राइवर' : 'Inbound Freight Driver')}
                   </span>
                   <div className="font-extrabold text-slate-800">{incomingModalOrder.truckNumber}</div>
                   <div className="text-[11px] text-slate-500">{incomingModalOrder.driverName}</div>
-                  {incomingModalOrder.isLastMileHub && (incomingModalOrder.isReceived || incomingModalOrder.isQcPassed) && incomingModalOrder.incomingDriverName && (
+                  {incomingModalOrder.isLastMileHub && Boolean(incomingModalOrder.lastMileDeliveryAgent) && incomingModalOrder.incomingDriverName && (
                     <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-100 italic">
                       {lang === 'hi' ? `गेट आवक: ${incomingModalOrder.incomingDriverName}` : `Inbound delivered by: ${incomingModalOrder.incomingDriverName}`}
                     </div>
@@ -1620,7 +1620,7 @@ export default function HubOrders() {
                           isDriverVerified ? 'bg-emerald-200/90 border-emerald-400 text-emerald-950' : 'bg-amber-200/90 border-amber-300 text-amber-950'
                         }`}>
                           {incomingModalOrder.isLastMileHub
-                            ? (incomingModalOrder.destHubDropOtp || incomingModalOrder.deliveryOtp || '6201')
+                            ? (incomingModalOrder.lastMilePickupOtp || incomingModalOrder.destHubDropOtp || incomingModalOrder.deliveryOtp || '620194')
                             : (incomingModalOrder.originHubDropOtp || incomingModalOrder.deliveryOtp || incomingModalOrder.farmPickupOtp || '8890')
                           }
                         </span>

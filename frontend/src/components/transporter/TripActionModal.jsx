@@ -120,11 +120,11 @@ export default function TripActionModal({
               <h3 className="font-extrabold text-slate-900 text-base">
                 {isPickup
                   ? (isDeliveryJobMode
-                      ? (lang === 'hi' ? 'मंडी हब कार्गो पिकअप सत्यापन' : 'Verify Mandi Hub Cargo Pickup')
-                      : (lang === 'hi' ? 'पिकअप हैंडओवर व लोड सत्यापन' : 'Verify Farm Pickup Handover'))
+                      ? (lang === 'hi' ? 'मंडी हब कार्गो पिकअप OTP सत्यापन (स्टेज 1)' : 'Verify Hub Cargo Pickup OTP (Stage 1: Mandi Hub)')
+                      : (lang === 'hi' ? 'खेत पिकअप हैंडओवर OTP सत्यापन' : 'Verify Farm Pickup OTP'))
                   : (isDeliveryJobMode
-                      ? (lang === 'hi' ? 'ग्राहक द्वार डिलीवरी सत्यापन' : 'Verify Buyer Doorstep Delivery Handover')
-                      : (lang === 'hi' ? 'गंतव्य हब गेट डिलीवरी सत्यापन' : 'Verify Hub Delivery Gate Pass'))}
+                      ? (lang === 'hi' ? 'ग्राहक डिलीवरी ड्रॉप OTP सत्यापन (स्टेज 2)' : 'Verify Buyer Doorstep Delivery Drop OTP (Stage 2: Buyer)')
+                      : (lang === 'hi' ? 'गंतव्य हब गेट डिलीवरी OTP सत्यापन' : 'Verify Hub Delivery Gate Pass OTP'))}
               </h3>
               <p className="text-xs text-slate-500 font-medium font-mono">
                 {manifest.manifestNumber || 'MNF-2026-9042'}
@@ -231,11 +231,11 @@ export default function TripActionModal({
                   <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
                     {isPickup
                       ? (isDeliveryJobMode
-                          ? (lang === 'hi' ? 'हब पिकअप OTP दर्ज करें (हब मैनेजर से)' : 'Enter Hub Pickup OTP (From Hub Manager)')
-                          : (lang === 'hi' ? 'ट्रांसफर सुरक्षा OTP दर्ज करें (किसान से)' : 'Enter Transfer OTP (From Farmer)'))
+                          ? (lang === 'hi' ? 'हब पिकअप OTP दर्ज करें (हब मैनेजर से)' : 'Enter Hub Pickup OTP (From Hub Manager at Gate)')
+                          : (lang === 'hi' ? 'फार्म पिकअप OTP दर्ज करें (किसान से)' : 'Enter Farm Pickup OTP (From Farmer)'))
                       : (isDeliveryJobMode
-                          ? (lang === 'hi' ? 'ग्राहक डिलीवरी OTP दर्ज करें (खरीदार से)' : 'Enter Buyer Delivery OTP (From Buyer at Gate)')
-                          : (lang === 'hi' ? 'गेट पास OTP दर्ज करें (गंतव्य हब से)' : 'Enter Gate Pass OTP (From Hub)'))} *
+                          ? (lang === 'hi' ? 'ग्राहक डिलीवरी ड्रॉप OTP दर्ज करें (खरीदार से)' : 'Enter Buyer Drop OTP (From Buyer at Doorstep)')
+                          : (lang === 'hi' ? 'हब गेट पास OTP दर्ज करें (गंतव्य हब से)' : 'Enter Hub Gate Pass OTP (From Hub Manager)'))} *
                   </label>
                   <span className="text-[10px] text-slate-400 font-mono">
                     (Demo PIN: <strong className="text-emerald-700">{expectedOtp}</strong>)
@@ -274,8 +274,12 @@ export default function TripActionModal({
                 <CheckCircle2 className="w-4 h-4" />
                 <span>
                   {isPickup
-                    ? (lang === 'hi' ? 'सत्यापित करें व रवानगी की पुष्टि करें' : 'Verify & Confirm Departure')
-                    : (lang === 'hi' ? 'गेट पास सत्यापित कर ट्रिप पूर्ण करें' : 'Verify Gate Pass & Complete Trip')}
+                    ? (isDeliveryJobMode
+                        ? (lang === 'hi' ? 'हब पिकअप सत्यापित करें और रवानगी दर्ज करें' : 'Verify Hub Pickup OTP & Proceed to Buyer')
+                        : (lang === 'hi' ? 'फार्म पिकअप सत्यापित करें' : 'Verify Farm Pickup OTP'))
+                    : (isDeliveryJobMode
+                        ? (lang === 'hi' ? 'ग्राहक ड्रॉप OTP सत्यापित कर ट्रिप पूर्ण करें' : 'Verify Buyer Drop OTP & Complete Trip')
+                        : (lang === 'hi' ? 'हब गेट पास सत्यापित कर ट्रिप पूर्ण करें' : 'Verify Hub Gate Pass OTP & Complete Trip'))}
                 </span>
               </button>
             </form>

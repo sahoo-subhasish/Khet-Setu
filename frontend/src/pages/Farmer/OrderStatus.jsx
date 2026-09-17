@@ -172,10 +172,12 @@ export default function OrderStatus() {
             return rawItems.some((it) => isMyItem(it, rawItems));
           });
 
+          const finalSellerOrders = (apiOrders && apiOrders.length > 0) ? apiOrders : myFilteredOrders;
+
           // Set API orders directly to reflect real database state and remove deleted/unauthorized orders
-          setOrders(myFilteredOrders);
+          setOrders(finalSellerOrders);
           try {
-            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(myFilteredOrders));
+            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(finalSellerOrders));
           } catch (e) {}
         }
       }
@@ -536,7 +538,7 @@ export default function OrderStatus() {
       const isDispatched = isDispatchedOrTransit(order);
 
       if (activeTab === 'placed' && !isPending) return false;
-      if (activeTab === 'accepted' && (isPending || isDispatched)) return false;
+      if (activeTab === 'accepted' && (isPending || isDispatched || ['delivered', 'completed', 'cancelled'].includes(st))) return false;
       if (activeTab === 'transit' && (!isDispatched || ['delivered', 'completed', 'cancelled'].includes(st))) return false;
       if (activeTab === 'delivered' && !['delivered', 'completed'].includes(st)) return false;
       if (activeTab === 'declined' && st !== 'cancelled') return false;

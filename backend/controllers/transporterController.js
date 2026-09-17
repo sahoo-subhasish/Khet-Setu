@@ -380,8 +380,10 @@ const getActiveTrip = async (req, res, next) => {
         cropName: it.cropName || 'Fresh Produce',
         quantityKg: (Number(it.quantity) || 1) * (it.unit === 'kg' ? 1 : 100),
         pickupOtp: it.pickupOtp || activeOrder.farmPickupOtp || '4182',
-        isCollected: Boolean(it.driverPickupOtpVerified || ['dispatched_by_farmer', 'collecting_at_farm', 'origin_hub_received'].includes(it.itemStatus)),
-        itemStatus: it.itemStatus
+        isCollected: Boolean(it.driverPickupOtpVerified || ['dispatched_by_farmer', 'origin_hub_received'].includes(it.itemStatus)),
+        driverPickupOtpVerified: Boolean(it.driverPickupOtpVerified),
+        itemStatus: it.itemStatus,
+        addressObj: itFarmerAddrObj,
       });
     }
 
@@ -393,9 +395,10 @@ const getActiveTrip = async (req, res, next) => {
       (userRealName && activeOrder.lastMileDeliveryAgent.agentName === userRealName)
     ));
 
-    // Resolve milestone legStatus (advance to picked_up once farmer dispatches or OTP is verified)
+    // Resolve milestone legStatus (advance to picked_up ONLY once ALL target farmer pickups are verified/collected)
+    const areAllTargetItemsCollected = targetItems.length > 0 && targetItems.every(i => i.driverPickupOtpVerified || ['dispatched_by_farmer', 'origin_hub_received'].includes(i.itemStatus));
     let computedLegStatus = firstLeg.legStatus || 'assigned';
-    if (activeOrder.driverPickupOtpVerified || ['dispatched_by_farmer', 'in_transit', 'arrived_at_dest_hub_gate', 'out_for_delivery'].includes(activeOrder.orderStatus) || firstLeg.legStatus === 'picked_up' || targetItems.some(i => i.itemStatus === 'dispatched_by_farmer')) {
+    if (areAllTargetItemsCollected || ['in_transit', 'arrived_at_dest_hub_gate', 'out_for_delivery'].includes(activeOrder.orderStatus) || (firstLeg.legStatus === 'picked_up' && areAllTargetItemsCollected)) {
       computedLegStatus = 'picked_up';
     }
 
@@ -425,7 +428,8 @@ const getActiveTrip = async (req, res, next) => {
         ? buyerProfileAddr.location.coordinates
         : (destHubAddrObj?.location?.coordinates || [85.8245, 20.2961]));
 
-    const isOutForDelivery = activeOrder.orderStatus === 'out_for_delivery';
+    const isLastMileOutForDelivery = activeOrder.orderStatus === 'out_for_delivery' || activeOrder.lastMilePickupOtpVerified === true || targetItems.some(i => i.itemStatus === 'out_for_delivery') || ['picked_up', 'in_transit', 'out_for_delivery'].includes(firstLeg.legStatus);
+    const isOutForDelivery = isLastMileLeg ? isLastMileOutForDelivery : (activeOrder.orderStatus === 'out_for_delivery' || activeOrder.driverPickupOtpVerified || targetItems.some(i => i.itemStatus === 'out_for_delivery') || ['picked_up', 'in_transit', 'out_for_delivery'].includes(firstLeg.legStatus));
 
     const activeTrip = isLastMileLeg ? {
       id: `TRIP-LM-${activeOrder.orderId ? activeOrder.orderId : activeOrder._id}`,
@@ -434,10 +438,11 @@ const getActiveTrip = async (req, res, next) => {
       legId: firstLeg._id ? firstLeg._id.toString() : activeOrder._id.toString(),
       legType: 'last_mile',
       jobMode: 'delivery',
-      legStatus: isOutForDelivery ? 'picked_up' : 'assigned',
+      legStatus: isOutForDelivery ? 'picked_up' : (firstLeg.legStatus || 'assigned'),
+      farmerPickups: [], // Strictly empty for Last-Mile (Destination Hub -> Buyer Doorstep only)
       farmPickupOtp: activeOrder.farmPickupOtp || '4182',
-      pickupOtp: activeOrder.destHubDropOtp || activeOrder.lastMilePickupOtp || '620194',
-      destHubDropOtp: activeOrder.destHubDropOtp || '620194',
+      pickupOtp: activeOrder.lastMilePickupOtp || activeOrder.destHubDropOtp || '620194',
+      destHubDropOtp: activeOrder.lastMilePickupOtp || activeOrder.destHubDropOtp || '620194',
       deliveryOtp: activeOrder.deliveryOtp || '8890',
       transferOtp: activeOrder.deliveryOtp || '8890',
       payoutAmount: resolveLastMilePayout(activeOrder),
@@ -555,6 +560,192 @@ const getActiveTrip = async (req, res, next) => {
         },
       },
     };
+
+    // Attach authentic Transporter current GPS location or profile address
+    try {
+      const transporterAgentDoc = await DeliveryAgent.findOne({ userId: req.user._id }).catch(() => null);
+      const transporterCoords = transporterAgentDoc?.currentLocation?.coordinates || transporterAgentDoc?.address?.location?.coordinates || req.user?.address?.location?.coordinates || [85.7890, 20.2780];
+      const transporterAddressFormatted = formatAddress(transporterAgentDoc?.address || req.user?.address, 'Transporter Operations Garage / Hub Base');
+
+      activeTrip.transporterLocation = {
+        title: transporterAgentDoc?.fullName || req.user?.companyName || req.user?.name || 'Transporter Hub Base',
+        phone: transporterAgentDoc?.phone || req.user?.phone || '+91 98765 43210',
+        address: transporterAddressFormatted,
+        location: { coordinates: transporterCoords }
+      };
+    } catch (tLocErr) {
+      activeTrip.transporterLocation = {
+        title: 'Transporter Depot Base',
+        location: { coordinates: [85.7890, 20.2780] }
+      };
+    }
+
+    // Non-destructively attach Google OR-Tools route optimization payload starting from Transporter Current Location
+    try {
+      const { runRoutingOptimizer } = require('./routingController');
+      const isLastMile = activeTrip.jobMode === 'delivery' || activeTrip.legType === 'last_mile';
+
+      const hubCoords = (isLastMile ? destHubObj?.address?.location?.coordinates : itemOriginHubObj?.address?.location?.coordinates) || [85.8246, 20.2961];
+      const hubLat = Number(hubCoords[1]) || 20.2961;
+      const hubLon = Number(hubCoords[0]) || 85.8246;
+
+      // Extract Transporter Current GPS Coordinates as VRP Depot Start (Index 0)
+      const tCoords = activeTrip.transporterLocation?.location?.coordinates || [85.7890, 20.2780];
+      let driverLat = Number(tCoords[1]) || 20.2780;
+      let driverLon = Number(tCoords[0]) || 85.7890;
+
+      if (req.query?.lat && req.query?.lng) {
+        const qLat = Number(req.query.lat);
+        const qLng = Number(req.query.lng);
+        if (!isNaN(qLat) && !isNaN(qLng) && qLat !== 0 && qLng !== 0) {
+          driverLat = qLat;
+          driverLon = qLng;
+        }
+      }
+
+      // Comprehensive Pincode Geo-Coordinates Table
+      const PINCODE_MAP = {
+        '751030': { lat: 20.2568, lng: 85.7825 }, // Khandagiri / Baramunda (Pranati Jena)
+        '754005': { lat: 20.3955, lng: 85.8267 }, // Nandankanan / Raghunathpur (Gurpreet Singh)
+        '751024': { lat: 20.3520, lng: 85.8167 }, // Patia / KIIT
+        '751003': { lat: 20.2780, lng: 85.7890 }, // CRPF Square
+        '751001': { lat: 20.2961, lng: 85.8246 }, // Master Canteen / Station
+        '751002': { lat: 20.2500, lng: 85.8333 }, // Bapuji Nagar
+        '751007': { lat: 20.2850, lng: 85.8450 }, // Saheed Nagar
+        '751010': { lat: 20.3010, lng: 85.8290 }, // Jaydev Vihar / Nayapalli
+        '751019': { lat: 20.2200, lng: 85.8000 }, // Pokhariput / Dumduma
+        '752054': { lat: 20.1700, lng: 85.7000 }, // Jatni / Khordha Road
+        '752055': { lat: 20.1800, lng: 85.6200 }, // Pitapalli / Khordha
+        '752001': { lat: 19.8135, lng: 85.8312 }, // Puri
+        '753001': { lat: 20.4625, lng: 85.8828 }, // Cuttack
+        '759001': { lat: 20.6593, lng: 85.5978 }, // Dhenkanal
+        '768001': { lat: 21.4669, lng: 83.9812 }, // Sambalpur
+      };
+
+      const KEYWORD_MAP = [
+        { keywords: ['khandagiri', 'baramunda', 'amri', 'khandagiri square'], lat: 20.2568, lng: 85.7825 },
+        { keywords: ['nandankanan', 'raghunathpur', 'patia', 'kiit'], lat: 20.3955, lng: 85.8267 },
+        { keywords: ['nayapalli', 'jaydev vihar', 'irc village'], lat: 20.3010, lng: 85.8290 },
+        { keywords: ['saheed nagar', 'satya nagar', 'vss nagar'], lat: 20.2850, lng: 85.8450 },
+        { keywords: ['pitapalli', 'khordha', 'jatni', 'janla'], lat: 20.1800, lng: 85.6200 },
+      ];
+
+      farmerPickups.forEach((fp, idx) => {
+        const addrObj = fp.addressObj || {};
+        const fullText = (JSON.stringify(addrObj) + ' ' + (fp.address || '')).toLowerCase();
+        
+        let fpLat = null;
+        let fpLon = null;
+
+        // 1. Explicit GPS long/lat coordinates FIRST (excluding dummy fallbacks [73.9854, 20.1741])
+        const locCoords = addrObj?.location?.coordinates || fp?.location?.coordinates;
+        if (Array.isArray(locCoords) && locCoords.length === 2) {
+          const lng = Number(locCoords[0]);
+          const lat = Number(locCoords[1]);
+          if (!isNaN(lng) && !isNaN(lat) && (lng !== 0 || lat !== 0) && (Math.abs(lng - 73.9854) > 0.05 || Math.abs(lat - 20.1741) > 0.05)) {
+            fpLat = lat;
+            fpLon = lng;
+          }
+        }
+
+        // 2. 6-digit Pincode matching SECOND
+        if (!fpLat || !fpLon) {
+          const pinMatch = fullText.match(/\b(7[0-9]{5})\b/);
+          if (pinMatch && PINCODE_MAP[pinMatch[1]]) {
+            fpLat = PINCODE_MAP[pinMatch[1]].lat;
+            fpLon = PINCODE_MAP[pinMatch[1]].lng;
+          }
+        }
+
+        // 3. Location Keyword matching THIRD
+        if (!fpLat || !fpLon) {
+          for (const km of KEYWORD_MAP) {
+            if (km.keywords.some(kw => fullText.includes(kw))) {
+              fpLat = km.lat;
+              fpLon = km.lng;
+              break;
+            }
+          }
+        }
+
+        // 4. Position relative to driver current location FOURTH
+        if (!fpLat || !fpLon) {
+          fpLat = driverLat + (idx % 2 === 0 ? 0.015 : -0.015) * (idx + 1);
+          fpLon = driverLon + (idx % 2 === 0 ? -0.018 : 0.018) * (idx + 1);
+        }
+
+        fp.lat = fpLat;
+        fp.lon = fpLon;
+
+        // Distance in km from driver's current position
+        const dLat = (fpLat - driverLat) * 111;
+        const dLon = (fpLon - driverLon) * 111 * Math.cos(driverLat * (Math.PI / 180));
+        fp.distanceFromDriverKm = Math.round(Math.sqrt(dLat * dLat + dLon * dLon) * 10) / 10;
+      });
+
+      // Sort farmerPickups by closest proximity to driver current position FIRST
+      farmerPickups.sort((a, b) => (a.distanceFromDriverKm || 0) - (b.distanceFromDriverKm || 0));
+
+      // Build stopsLocations AFTER sorting farmerPickups by proximity
+      const stopsLocations = farmerPickups.map((fp, idx) => {
+        return {
+          id: fp.itemId || fp.id || `STOP_${idx + 1}`,
+          name: `${fp.farmerName} (${fp.cropName})`,
+          type: isLastMile ? 'buyer' : 'farmer',
+          lat: fp.lat,
+          lon: fp.lon,
+          demand: Math.round(fp.quantityKg || 100)
+        };
+      });
+
+      // Build VRP Scenario with Transporter Current Location as Depot 0 (Start)
+      const locations = [
+        {
+          id: 'TRANSPORTER_START',
+          name: activeTrip.transporterLocation?.title || 'Transporter Current Location',
+          type: 'depot',
+          lat: driverLat,
+          lon: driverLon,
+          demand: 0
+        },
+        ...stopsLocations,
+        {
+          id: isLastMile ? (destHubObj?._id?.toString() || 'HUB_DEST') : (itemOriginHubObj?._id?.toString() || 'HUB_ORIGIN'),
+          name: isLastMile ? (destHubObj?.hubName || 'Destination Mandi Hub') : (itemOriginHubObj?.hubName || 'Origin Mandi Hub'),
+          type: 'hub',
+          lat: hubLat,
+          lon: hubLon,
+          demand: 0
+        }
+      ];
+
+      const scenario = {
+        num_vehicles: 1,
+        vehicle_ids: [req.user._id?.toString() || 'DRIVER_001'],
+        vehicle_capacities: [Number(req.user?.vehicleDetails?.payloadCapacityKg) || 1500],
+        depot: 0, // Starts at Transporter Current Location!
+        locations
+      };
+
+      const routeResult = await runRoutingOptimizer(isLastMile ? 'delivery' : 'pickup', scenario).catch(() => null);
+      if (routeResult && routeResult.stops) {
+        activeTrip.optimizedRoute = routeResult;
+        // If OR-Tools returned optimized stop order, re-sequence farmerPickups according to OR-Tools sequence
+        const optFarmerIds = routeResult.stops.filter(s => s.type !== 'depot' && s.type !== 'hub').map(s => String(s.id));
+        if (optFarmerIds.length > 0) {
+          farmerPickups.sort((a, b) => {
+            const idxA = optFarmerIds.indexOf(String(a.itemId || a.id));
+            const idxB = optFarmerIds.indexOf(String(b.itemId || b.id));
+            if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return 0;
+          });
+        }
+      }
+    } catch (routeErr) {
+      console.warn('⚠️ OR-Tools Route Optimizer background notice:', routeErr.message);
+    }
 
     res.status(200).json({
       success: true,
@@ -1134,8 +1325,8 @@ const acceptJob = async (req, res, next) => {
       jobMode: 'delivery',
       legStatus: 'assigned',
       farmPickupOtp: order.farmPickupOtp || '4182',
-      pickupOtp: order.destHubDropOtp || order.lastMilePickupOtp || '620194',
-      destHubDropOtp: order.destHubDropOtp || '620194',
+      pickupOtp: order.lastMilePickupOtp || order.destHubDropOtp || '620194',
+      destHubDropOtp: order.lastMilePickupOtp || order.destHubDropOtp || '620194',
       deliveryOtp: order.deliveryOtp || '8890',
       transferOtp: order.deliveryOtp || '8890',
       payoutAmount: resolveLastMilePayout(order),
@@ -1303,6 +1494,9 @@ const updateTripMilestone = async (req, res, next) => {
         if (['awaiting_driver_assignment', 'driver_en_route_to_farm', 'order_confirmed'].includes(order.orderStatus)) {
           order.orderStatus = 'dispatched_by_farmer';
         }
+        if (['ready_for_last_mile', 'arrived_at_dest_hub_gate'].includes(order.orderStatus) || order.lastMileDeliveryAgent?.agentName) {
+          order.orderStatus = 'out_for_delivery';
+        }
         (order.items || []).forEach(it => {
           const isDriverItemLeg = (item) => {
             if (order.items && order.items.length === 1) return true;
@@ -1317,10 +1511,15 @@ const updateTripMilestone = async (req, res, next) => {
           if (isDriverItemLeg(it) && ['accepted_by_seller', 'awaiting_driver_assignment', 'placed', 'order_confirmed', 'driver_en_route_to_farm'].includes(it.itemStatus)) {
             it.itemStatus = 'dispatched_by_farmer';
           }
+          if (['ready_for_last_mile', 'out_for_delivery'].includes(it.itemStatus) || order.orderStatus === 'out_for_delivery') {
+            it.itemStatus = 'out_for_delivery';
+          }
         });
       }
       if (Array.isArray(order.logisticsLegs) && order.logisticsLegs.length > 0) {
-        order.logisticsLegs[0].legStatus = status;
+        order.logisticsLegs.forEach(leg => {
+          leg.legStatus = status;
+        });
       }
       order.markModified('items');
       order.markModified('orderStatus');
@@ -1430,9 +1629,15 @@ const verifyTripOtp = async (req, res, next) => {
 
           order.orderStatus = 'out_for_delivery';
           order.driverPickupOtpVerified = true;
+          order.lastMilePickupOtpVerified = true;
           order.driverOtpVerifiedAt = now;
           if (!order.deliveryOtp) {
             order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+          }
+          if (Array.isArray(order.logisticsLegs)) {
+            order.logisticsLegs.forEach(leg => {
+              leg.legStatus = 'picked_up';
+            });
           }
           (order.items || []).forEach(it => {
             it.itemStatus = 'out_for_delivery';
@@ -1440,7 +1645,9 @@ const verifyTripOtp = async (req, res, next) => {
           });
           order.markModified('items');
           order.markModified('orderStatus');
+          order.markModified('logisticsLegs');
           order.markModified('driverPickupOtpVerified');
+          order.markModified('lastMilePickupOtpVerified');
           await order.save();
 
           return res.status(200).json({
@@ -1466,21 +1673,39 @@ const verifyTripOtp = async (req, res, next) => {
           });
         }
 
-        // 🌾 STAGE 1: Farm Site Pickup Verification (Scoped strictly to driver's shipment items)
-        order.driverPickupOtpVerified = true;
-        order.driverOtpVerifiedAt = now;
-        if (Array.isArray(order.logisticsLegs) && order.logisticsLegs.length > 0) {
-          order.logisticsLegs[0].legStatus = 'picked_up';
-        }
+        // 🌾 STAGE 1: Farm Site Pickup Verification (Scoped strictly to targeted farmer item)
+        const { farmerId, itemId } = req.body;
+        let verifiedItemCount = 0;
+
         (order.items || []).forEach(it => {
-          if (isDriverItem(it)) {
+          const matchByItemId = itemId && (it._id?.toString() === itemId.toString() || it.itemId?.toString() === itemId.toString());
+          const matchByFarmerId = farmerId && (it.sellerId?.toString() === farmerId.toString() || it.farmerId?.toString() === farmerId.toString());
+          const matchByOtp = it.pickupOtp && cleanSubmittedOtp && it.pickupOtp.toString().trim() === cleanSubmittedOtp;
+
+          const isTargetItem = matchByItemId || matchByFarmerId || (!farmerId && !itemId && (matchByOtp || isDriverItem(it)));
+
+          if (isTargetItem) {
             it.driverPickupOtpVerified = true;
             it.driverOtpVerifiedAt = now;
             if (['accepted_by_seller', 'awaiting_driver_assignment', 'placed', 'order_confirmed', 'driver_en_route_to_farm'].includes(it.itemStatus)) {
               it.itemStatus = 'dispatched_by_farmer';
             }
+            verifiedItemCount++;
           }
         });
+
+        // Check if ALL items in order are now verified
+        const allItemsVerified = (order.items || []).every(it => Boolean(it.driverPickupOtpVerified || ['dispatched_by_farmer', 'origin_hub_received'].includes(it.itemStatus)));
+
+        if (allItemsVerified) {
+          order.driverPickupOtpVerified = true;
+          order.driverOtpVerifiedAt = now;
+          if (Array.isArray(order.logisticsLegs) && order.logisticsLegs.length > 0) {
+            order.logisticsLegs[0].legStatus = 'picked_up';
+          }
+        } else {
+          order.driverPickupOtpVerified = false;
+        }
 
         // Ensure Hub Gate Pass Drop OTP is generated
         if (!order.destHubDropOtp) {

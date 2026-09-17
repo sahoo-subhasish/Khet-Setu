@@ -16,9 +16,9 @@ const assignNearestHub = async (location, address = {}) => {
     const lng = Number(location.coordinates[0]);
     const lat = Number(location.coordinates[1]);
 
-    if (!isNaN(lng) && !isNaN(lat)) {
+    if (!isNaN(lng) && !isNaN(lat) && (lng !== 0 || lat !== 0)) {
       try {
-        const realHub = await Hub.findOne({
+        const realHubNear = await Hub.findOne({
           status: 'active',
           isDemoHub: { $ne: true },
           'address.location': {
@@ -32,11 +32,11 @@ const assignNearestHub = async (location, address = {}) => {
           },
         });
 
-        if (realHub) {
-          return realHub;
+        if (realHubNear) {
+          return realHubNear;
         }
       } catch (geoErr) {
-        console.warn('⚠️ Spatial proximity query warning:', geoErr.message);
+        console.warn('⚠️ Spatial proximity query notice:', geoErr.message);
       }
     }
   }
@@ -59,7 +59,7 @@ const assignNearestHub = async (location, address = {}) => {
     } catch (e) {}
   }
 
-  // 3. No real Hub within 500km found -> Check if a Demo Hub already exists for this district
+  // 3. NO REAL HUB WITHIN 500 KM / DISTRICT -> ASSIGN OR AUTO-CREATE DEMO HUB
   const districtName = (address && address.district) ? address.district.trim() : 'Regional';
   const stateName = (address && address.state) ? address.state.trim() : 'Central';
 
@@ -76,7 +76,7 @@ const assignNearestHub = async (location, address = {}) => {
       return demoHub;
     }
 
-    // 4. Auto-create a Demo Hub for this district if none exists
+    // Auto-create a Demo Hub for this district/location when no real hub exists within 500km
     const suffix = Math.floor(1000 + Math.random() * 9000);
     const demoHubCode = `HUB-DEMO-${districtName.toUpperCase().replace(/\s+/g, '')}-${suffix}`;
     const demoHubName = `[Demo] ${districtName} Mandi Central Hub`;
@@ -92,7 +92,7 @@ const assignNearestHub = async (location, address = {}) => {
         pincode: address.pincode || '751001',
         location: (location && Array.isArray(location.coordinates) && location.coordinates.length === 2)
           ? location
-          : { type: 'Point', coordinates: [85.8246, 20.2961] } // Default fallback coordinates
+          : { type: 'Point', coordinates: [85.8246, 20.2961] }
       },
       contactPhone: '+91 98765 00000',
       status: 'active',
@@ -102,8 +102,7 @@ const assignNearestHub = async (location, address = {}) => {
     await demoHub.save();
     return demoHub;
   } catch (createErr) {
-    console.error('❌ Failed to auto-create Demo Hub:', createErr.message);
-    // Fallback to any active hub in DB
+    console.error('❌ Failed to resolve Hub:', createErr.message);
     return await Hub.findOne();
   }
 };

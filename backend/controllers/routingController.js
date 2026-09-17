@@ -112,6 +112,7 @@ async function optimizeDelivery(req, res, next) {
 }
 
 module.exports = {
+  runRoutingOptimizer,
   optimizePickup,
   optimizeDelivery,
 };

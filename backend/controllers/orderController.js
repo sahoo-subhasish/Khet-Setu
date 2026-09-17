@@ -752,17 +752,20 @@ const getSellerOrders = async (req, res, next) => {
         const isLastMileClaimed = Boolean(ord.lastMileDeliveryAgent && ord.lastMileDeliveryAgent.agentName);
         const isHubOrLastMileStage = ['out_for_delivery', 'dest_qc_approved', 'received_at_dest_hub', 'arrived_at_dest_hub_gate'].includes(ord.orderStatus) || ord.driverHubDeliveryOtpVerified === true;
         
+        const pendingSellerCount = (ord.items || []).filter(i => i.itemStatus === 'placed' || !i.itemStatus).length;
+        const isBatchPendingFarmers = pendingSellerCount > 0;
+
         const driverName = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.agentName 
-          : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.driverName || 'Awaiting Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.driverName || 'Awaiting Driver Assignment')));
 
         const vehicleNumber = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.vehicleNumber 
-          : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.vehicleNumber || 'Awaiting Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.vehicleNumber || 'Awaiting Driver Assignment')));
 
         const driverPhone = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.agentPhone 
-          : (isHubOrLastMileStage ? 'Pending Driver Claim' : (firstLeg.driverPhone || 'Pending Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Pending Driver Claim' : (firstLeg.driverPhone || 'Pending Driver Assignment')));
 
         // Distinct seller-specific pickup OTP for farm loading
         const sellerPickupOtp = sellerItems.find(i => i.pickupOtp)?.pickupOtp 
@@ -770,7 +773,7 @@ const getSellerOrders = async (req, res, next) => {
 
         const masterHubDeliveryOtp = ord.deliveryOtp || '8890';
 
-        const hasAssignedDriver = isLastMileClaimed || (!isHubOrLastMileStage && Boolean(firstLeg.driverName));
+        const hasAssignedDriver = !isBatchPendingFarmers && (isLastMileClaimed || (!isHubOrLastMileStage && Boolean(firstLeg.driverName)));
 
         const firstFarmerAddress = sellerItems[0]?.farmerAddress || 'Farmer Farm Site, Rural Agricultural Zone';
 
@@ -957,17 +960,21 @@ const acceptOrder = async (req, res, next) => {
       order.markModified('farmPickupOtp');
     }
 
-    // Trigger Per-Origin-Hub Transporter Auto-Assignment (assigns farm pickup driver per origin hub as soon as that hub's farmers confirm)
-    try {
-      const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-      order = await autoAssignHybridTransporter(order, { skipSave: true });
-      hasAssignedDriver = Boolean(order.items?.some(i => i.assignedDriver && i.assignedDriver.agentName));
-    } catch (assignErr) {
-      console.warn('⚠️ Auto-assign transporter on farmer confirmation notice:', assignErr.message);
+    // Trigger Per-Origin-Hub Transporter Auto-Assignment ONLY when ALL farmers of the order/hub cluster have responded
+    let hasAssignedDriver = false;
+    if (pendingCount === 0) {
+      try {
+        const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+        order = await autoAssignHybridTransporter(order, { skipSave: true });
+        hasAssignedDriver = Boolean(order.items?.some(i => i.assignedDriver && i.assignedDriver.agentName));
+      } catch (assignErr) {
+        console.warn('⚠️ Auto-assign transporter on farmer confirmation notice:', assignErr.message);
+      }
     }
 
     if (pendingCount > 0) {
       order.orderStatus = 'pending_seller_confirmations';
+      hasAssignedDriver = false;
     } else {
       order.orderStatus = deriveMasterOrderStatus(order.items);
     }
@@ -2169,6 +2176,18 @@ const verifyLegOtp = async (req, res, next) => {
     // Update FSM Order Status & Staged Escrow Disbursal
     if (nextOrderStatus) {
       order.orderStatus = nextOrderStatus;
+    }
+
+    if ((legType === 'first_mile' && handoffType === 'pickup') || cleanInputOtp === (order.farmPickupOtp && order.farmPickupOtp.toString().trim())) {
+      order.driverPickupOtpVerified = true;
+      if (Array.isArray(order.items)) {
+        order.items.forEach((it) => {
+          if (!it.pickupOtp || it.pickupOtp.toString().trim() === cleanInputOtp || cleanInputOtp === (order.farmPickupOtp && order.farmPickupOtp.toString().trim())) {
+            it.driverPickupOtpVerified = true;
+            it.itemStatus = 'collecting_at_farm';
+          }
+        });
+      }
     }
 
     // Stage 1: Instant Farmer Cashout upon Farmgate Pickup or Origin Hub Check-in
