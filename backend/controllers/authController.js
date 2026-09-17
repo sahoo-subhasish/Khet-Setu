@@ -347,7 +347,7 @@ const verifyOtp = async (req, res, next) => {
           if (!hasAgentProfile) {
             await DeliveryAgent.create({
               userId: user._id,
-              fullName: user.companyName || user.fullName || user.name || 'Surjit Singh',
+              fullName: user.companyName || user.fullName || user.name || 'Assigned Transporter',
               phone: user.phone || '9999999992',
               drivingLicenseNumber: 'DL-OD-2026-9042',
               aadhaarNumber: '7391-4820-9102',

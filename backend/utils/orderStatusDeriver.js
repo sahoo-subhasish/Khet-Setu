@@ -47,21 +47,21 @@ const deriveMasterOrderStatus = (items = []) => {
   const allOutForDelivery = activeItems.every(i => ['out_for_delivery', 'delivered_to_buyer', 'delivered', 'completed'].includes(i.itemStatus));
   if (allOutForDelivery) return 'out_for_delivery';
 
-  const allReadyForLastMile = activeItems.every(i => ['ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus));
-  if (allReadyForLastMile) return 'ready_for_last_mile';
-
-  const qcDoneStatuses = ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile', 'quality_rejected'];
-  const allCompletedQc = activeItems.every(i => qcDoneStatuses.includes(i.itemStatus));
-  const anyApproved = activeItems.some(i => ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
-
-  if (allCompletedQc) {
-    return anyApproved ? 'ready_for_last_mile' : 'quality_rejected';
+  const allInInterHubTransit = activeItems.every(i => ['in_transit_to_dest_hub', 'inter_hub_transit', 'dispatched_from_origin_hub'].includes(i.itemStatus));
+  if (allInInterHubTransit) {
+    return 'inter_hub_transit';
   }
 
-  const hubAdvancedStatuses = ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'];
-  const anyAtHub = activeItems.some(i => hubAdvancedStatuses.includes(i.itemStatus));
+  const destQcDoneStatuses = ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'];
+  const allCompletedDestQc = activeItems.every(i => destQcDoneStatuses.includes(i.itemStatus));
+  if (allCompletedDestQc) {
+    return 'ready_for_last_mile';
+  }
 
-  if (anyAtHub) {
+  const destHubStatuses = ['received_at_dest_hub', 'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'];
+  const allAtDestHub = activeItems.every(i => destHubStatuses.includes(i.itemStatus));
+
+  if (allAtDestHub) {
     return 'consolidating_at_dest_hub';
   }
 
