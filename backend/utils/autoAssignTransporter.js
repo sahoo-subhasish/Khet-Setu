@@ -380,18 +380,7 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
         order.orderStatus = 'ready_for_last_mile';
       }
 
-      // Safeguard: Prevent re-assigning Leg 1 driver for last-mile doorstep delivery
-      const leg1DriverIds = new Set();
-      (order.items || []).forEach(it => {
-        if (it.assignedDriver?.agentId) leg1DriverIds.add(it.assignedDriver.agentId.toString());
-      });
-
-      const candId = (selectedUser?._id || candidateDriver?.userId || candidateDriver?._id)?.toString();
-      const isLeg1DriverCandidate = candId && leg1DriverIds.has(candId);
-
-      if (isLeg1DriverCandidate) {
-        order.lastMileDeliveryAgent = null;
-      } else {
+      if (candidateDriver || selectedUser) {
         order.lastMileDeliveryAgent = {
           agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
           agentName: driverName,
@@ -424,48 +413,76 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
         const acceptedInHub = itemsInHub.filter(i => i.itemStatus !== 'declined_by_seller' && i.itemStatus !== 'placed' && i.itemStatus);
 
         if (pendingInHub.length === 0 && acceptedInHub.length > 0) {
+          // Check if ANY item in this origin hub group already has an assigned driver
+          const existingDriverItem = itemsInHub.find(i => i.assignedDriver && i.assignedDriver.agentName && i.assignedDriver.agentId);
+
           let hubDriver = candidateDriver;
           let hubUser = selectedUser;
           let hubDriverName = driverName;
           let hubDriverPhone = driverPhone;
           let hubVehicleNumber = vehicleNumber;
 
-          if (hubIdStr && hubIdStr !== 'DEFAULT_HUB') {
-            const hubCargoWeightKg = itemsInHub.reduce((sum, it) => {
-              const qty = Number(it.quantity) || 1;
-              const u = (it.unit || 'quintal').toLowerCase();
-              return sum + (qty * (u === 'kg' ? 1 : 100));
-            }, 0);
-
-            const res = await resolveDriverForHub(hubIdStr, hubCargoWeightKg);
-            if (res && (res.candidateDriver || res.selectedUser)) {
-              hubDriver = res.candidateDriver;
-              hubUser = res.selectedUser;
-              hubDriverName = res.driverName;
-              hubDriverPhone = res.driverPhone;
-              hubVehicleNumber = res.vehicleNumber;
-            }
-          }
-
-          itemsInHub.forEach(it => {
-            if (it.itemStatus !== 'declined_by_seller') {
-              if (!it.assignedDriver || !it.assignedDriver.agentName) {
+          if (existingDriverItem) {
+            // Reuse existing assigned 1st-mile driver across ALL items in this origin hub group
+            const ed = existingDriverItem.assignedDriver;
+            const sharedOtp = existingDriverItem.pickupOtp || (Math.floor(1000 + Math.random() * 9000)).toString();
+            itemsInHub.forEach(it => {
+              if (it.itemStatus !== 'declined_by_seller') {
                 it.assignedDriver = {
-                  agentId: hubUser?._id || hubDriver?.userId || hubDriver?._id,
-                  agentName: hubDriverName,
-                  agentPhone: hubDriverPhone,
-                  vehicleNumber: hubVehicleNumber,
-                  assignedAt: new Date(),
+                  agentId: ed.agentId,
+                  agentName: ed.agentName,
+                  agentPhone: ed.agentPhone,
+                  vehicleNumber: ed.vehicleNumber,
+                  assignedAt: ed.assignedAt || new Date()
                 };
+                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
+                  it.pickupOtp = sharedOtp;
+                }
               }
-              if (!it.pickupOtp || !it.driverPickupOtpVerified) {
-                it.pickupOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
+                it.itemStatus = 'ready_for_last_mile';
+              }
+            });
+          } else {
+            // Resolve 1st-mile driver once for all items in this origin hub group
+            if (hubIdStr && hubIdStr !== 'DEFAULT_HUB') {
+              const hubCargoWeightKg = itemsInHub.reduce((sum, it) => {
+                const qty = Number(it.quantity) || 1;
+                const u = (it.unit || 'quintal').toLowerCase();
+                return sum + (qty * (u === 'kg' ? 1 : 100));
+              }, 0);
+
+              const res = await resolveDriverForHub(hubIdStr, hubCargoWeightKg);
+              if (res && (res.candidateDriver || res.selectedUser)) {
+                hubDriver = res.candidateDriver;
+                hubUser = res.selectedUser;
+                hubDriverName = res.driverName;
+                hubDriverPhone = res.driverPhone;
+                hubVehicleNumber = res.vehicleNumber;
               }
             }
-            if (isAllItemsQcApproved && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
-              it.itemStatus = 'ready_for_last_mile';
-            }
-          });
+
+            const sharedDriverObj = {
+              agentId: hubUser?._id || hubDriver?.userId || hubDriver?._id,
+              agentName: hubDriverName,
+              agentPhone: hubDriverPhone,
+              vehicleNumber: hubVehicleNumber,
+              assignedAt: new Date(),
+            };
+            const sharedOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
+
+            itemsInHub.forEach(it => {
+              if (it.itemStatus !== 'declined_by_seller') {
+                it.assignedDriver = { ...sharedDriverObj };
+                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
+                  it.pickupOtp = sharedOtp;
+                }
+              }
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
+                it.itemStatus = 'ready_for_last_mile';
+              }
+            });
+          }
         }
       }
       order.markModified('items');

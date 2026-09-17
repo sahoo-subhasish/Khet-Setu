@@ -238,7 +238,7 @@ const getActiveTrip = async (req, res, next) => {
           driverHubDeliveryOtpVerified: { $ne: true }
         },
         {
-          orderStatus: { $in: ['ready_for_last_mile', 'out_for_delivery'] },
+          orderStatus: { $in: ['ready_for_last_mile', 'out_for_delivery', 'dest_qc_approved', 'quality_approved', 'inter_hub_transit', 'in_transit'] },
           $or: [
             { 'lastMileDeliveryAgent.agentId': req.user._id },
             ...(userPhone ? [{ 'lastMileDeliveryAgent.agentPhone': userPhone }] : []),
@@ -805,7 +805,10 @@ const getAvailableJobs = async (req, res, next) => {
         { orderStatus: 'out_for_delivery' },
         { orderStatus: 'dest_qc_approved' },
         { orderStatus: 'ready_for_last_mile' },
+        { orderStatus: 'quality_approved' },
         { 'items.itemStatus': 'dest_qc_approved' },
+        { 'items.itemStatus': 'ready_for_last_mile' },
+        { 'items.itemStatus': 'quality_approved' },
         { 'items.itemStatus': 'out_for_delivery' }
       ],
       $and: [

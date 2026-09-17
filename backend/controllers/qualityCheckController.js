@@ -237,6 +237,14 @@ const createQualityCheck = async (req, res, next) => {
         orderDoc.driverHubDeliveryOtpVerified = false;
         orderDoc.markModified('driverHubDeliveryOtpVerified');
 
+        orderDoc.items = (orderDoc.items || []).map(it => {
+          if (['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+            return { ...it, itemStatus: 'ready_for_last_mile' };
+          }
+          return it;
+        });
+        orderDoc.markModified('items');
+
         if (!orderDoc.deliveryOtp) {
           orderDoc.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
           orderDoc.markModified('deliveryOtp');

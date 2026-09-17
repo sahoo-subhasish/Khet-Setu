@@ -456,7 +456,7 @@ const getMyOrders = async (req, res, next) => {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
         if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
-          const updated = await autoAssignHybridTransporter(ord, { skipSave: true });
+          const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
           }
@@ -1529,7 +1529,7 @@ const getHubOrders = async (req, res, next) => {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
         if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
-          const updated = await autoAssignHybridTransporter(ord, { skipSave: true });
+          const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
           }
