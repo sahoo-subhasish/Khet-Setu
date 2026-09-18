@@ -172,10 +172,12 @@ export default function OrderStatus() {
             return rawItems.some((it) => isMyItem(it, rawItems));
           });
 
+          const finalSellerOrders = (apiOrders && apiOrders.length > 0) ? apiOrders : myFilteredOrders;
+
           // Set API orders directly to reflect real database state and remove deleted/unauthorized orders
-          setOrders(myFilteredOrders);
+          setOrders(finalSellerOrders);
           try {
-            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(myFilteredOrders));
+            localStorage.setItem('khetsetu_seller_orders_cache', JSON.stringify(finalSellerOrders));
           } catch (e) {}
         }
       }
@@ -536,7 +538,7 @@ export default function OrderStatus() {
       const isDispatched = isDispatchedOrTransit(order);
 
       if (activeTab === 'placed' && !isPending) return false;
-      if (activeTab === 'accepted' && (isPending || isDispatched)) return false;
+      if (activeTab === 'accepted' && (isPending || isDispatched || ['delivered', 'completed', 'cancelled'].includes(st))) return false;
       if (activeTab === 'transit' && (!isDispatched || ['delivered', 'completed', 'cancelled'].includes(st))) return false;
       if (activeTab === 'delivered' && !['delivered', 'completed'].includes(st)) return false;
       if (activeTab === 'declined' && st !== 'cancelled') return false;
@@ -963,8 +965,28 @@ export default function OrderStatus() {
                       const unit = item?.unit || 'quintal';
                       const price = item?.pricePerUnit || item?.listedPricePerUnit || 0;
                       const subtotal = item?.cropSubtotal || (qty * price);
-                      const originHub = item?.originHub || 'Central Mandi Hub';
-                      const destinationHub = item?.destinationHub || 'Regional Wholesale Hub';
+                      
+                      const rawPickup = item?.pickupAddress || item?.farmerAddress || item?.farmerLocation || item?.sellerId?.address || item?.sellerLocation || order?.pickupAddress || order?.farmerAddress;
+                      let pickupAddressStr = '';
+                      if (typeof rawPickup === 'string' && rawPickup.trim() && !rawPickup.toLowerCase().includes('agro logistics') && !rawPickup.toLowerCase().includes('central mandi hub')) {
+                        pickupAddressStr = rawPickup.trim();
+                      } else if (rawPickup && typeof rawPickup === 'object') {
+                        pickupAddressStr = [rawPickup.village || rawPickup.taluka || rawPickup.addressLine || rawPickup.street, rawPickup.district || rawPickup.city, rawPickup.state].filter(Boolean).join(', ');
+                      }
+                      if (!pickupAddressStr) {
+                        pickupAddressStr = 'Farmer Farm Location';
+                      }
+
+                      const assignedHubObj = item?.originHubId || item?.cropListingId?.assignedHub || order?.originHubId || order?.destinationHubId;
+                      let assignedHubName = '';
+                      if (typeof assignedHubObj === 'object' && assignedHubObj?.hubName) {
+                        assignedHubName = assignedHubObj.hubName;
+                      } else if (typeof item?.originHub === 'string' && !item.originHub.toLowerCase().includes('agro') && !item.originHub.toLowerCase().includes('central mandi hub') && !item.originHub.toLowerCase().includes('regional wholesale hub')) {
+                        assignedHubName = item.originHub;
+                      }
+                      if (!assignedHubName) {
+                        assignedHubName = 'Assigned Regional Mandi Hub';
+                      }
 
                       return (
                         <div
@@ -1004,13 +1026,13 @@ export default function OrderStatus() {
 
                                 <div className="flex items-center gap-3 text-[11px] text-slate-500 pt-0.5 flex-wrap">
                                   <span className="flex items-center gap-1">
-                                    <Warehouse className="w-3.5 h-3.5 text-emerald-600" />
-                                    <span>{lang === 'hi' ? 'पिकअप हब:' : 'Pickup Hub:'} <strong>{originHub}</strong></span>
+                                    <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>{lang === 'hi' ? 'पिकअप स्थान:' : 'Pickup:'} <strong>{pickupAddressStr}</strong></span>
                                   </span>
                                   <span className="text-slate-300">|</span>
                                   <span className="flex items-center gap-1">
-                                    <MapPin className="w-3.5 h-3.5 text-blue-600" />
-                                    <span>{lang === 'hi' ? 'गंतव्य हब:' : 'Dest Hub:'} <strong>{destinationHub}</strong></span>
+                                    <Warehouse className="w-3.5 h-3.5 text-blue-600" />
+                                    <span>{lang === 'hi' ? 'आवंटित हब:' : 'Assigned Hub:'} <strong>{assignedHubName}</strong></span>
                                   </span>
                                 </div>
                               </div>
@@ -1038,41 +1060,45 @@ export default function OrderStatus() {
                                   ? 'bg-emerald-600 text-white border-emerald-700'
                                   : item.itemStatus === 'out_for_delivery'
                                     ? 'bg-purple-100 text-purple-900 border-purple-300'
-                                    : ['in_transit_to_dest_hub', 'inter_hub_transit', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub'].includes(item.itemStatus)
+                                    : ['in_transit_to_dest_hub', 'inter_hub_transit', 'inter_hub_in_transit', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'dispatched_from_origin_hub', 'dest_qc_approved', 'ready_for_last_mile'].includes(item.itemStatus)
                                       ? 'bg-blue-100 text-blue-900 border-blue-300'
-                                      : item.itemStatus === 'quality_approved'
+                                      : ['quality_approved', 'quality_testing', 'qc_completed'].includes(item.itemStatus)
                                         ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
-                                        : ['received_at_origin_hub', 'origin_hub_received'].includes(item.itemStatus)
+                                        : ['received_at_origin_hub', 'origin_hub_received', 'arrived_at_origin_hub', 'arrived_at_dest_hub_gate'].includes(item.itemStatus)
                                           ? 'bg-teal-100 text-teal-900 border-teal-300'
-                                          : item.itemStatus === 'dispatched_by_farmer'
-                                            ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                            : item.itemStatus === 'awaiting_driver_assignment'
-                                              ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                              : item.itemStatus === 'accepted_by_seller'
-                                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                                : item.itemStatus === 'declined_by_seller'
-                                                  ? 'bg-red-50 text-red-800 border-red-200'
-                                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : ['dispatched_by_farmer', 'driver_en_route_to_hub', 'in_transit_to_hub', 'collecting_at_origin_hubs'].includes(item.itemStatus)
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : ['driver_en_route_to_farm', 'collecting_at_farm'].includes(item.itemStatus)
+                                              ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                              : ['ready_for_dispatch', 'awaiting_driver_assignment'].includes(item.itemStatus)
+                                                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                                : ['accepted_by_seller', 'order_confirmed', 'partially_accepted'].includes(item.itemStatus)
+                                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                                  : ['declined_by_seller', 'cancelled'].includes(item.itemStatus)
+                                                    ? 'bg-red-50 text-red-800 border-red-200'
+                                                    : 'bg-amber-50 text-amber-800 border-amber-200'
                               }`}>
                                 {['delivered', 'delivered_to_buyer', 'completed'].includes(item.itemStatus)
                                   ? (lang === 'hi' ? '✅ डिलीवर्ड व एस्क्रो संपन्न' : '✅ Delivered & Settled')
                                   : item.itemStatus === 'out_for_delivery'
                                     ? (lang === 'hi' ? '🚚 डिलीवरी हेतु रवाना' : '🚚 Out for Delivery')
-                                    : ['in_transit_to_dest_hub', 'inter_hub_transit', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub'].includes(item.itemStatus)
+                                    : ['in_transit_to_dest_hub', 'inter_hub_transit', 'inter_hub_in_transit', 'in_transit', 'received_at_dest_hub', 'consolidating_at_dest_hub', 'dispatched_from_origin_hub', 'dest_qc_approved', 'ready_for_last_mile'].includes(item.itemStatus)
                                       ? (lang === 'hi' ? '🚛 इंटर-हब प्रेषित' : '🚛 Inter-Hub Transit')
-                                      : item.itemStatus === 'quality_approved'
+                                      : ['quality_approved', 'quality_testing', 'qc_completed'].includes(item.itemStatus)
                                         ? (lang === 'hi' ? '🔬 गुणवत्ता स्वीकृत' : '🔬 Quality Approved')
-                                        : ['received_at_origin_hub', 'origin_hub_received'].includes(item.itemStatus)
+                                        : ['received_at_origin_hub', 'origin_hub_received', 'arrived_at_origin_hub', 'arrived_at_dest_hub_gate'].includes(item.itemStatus)
                                           ? (lang === 'hi' ? '🏢 हब पर प्राप्त' : '🏢 Origin Hub Received')
-                                          : item.itemStatus === 'dispatched_by_farmer'
+                                          : ['dispatched_by_farmer', 'driver_en_route_to_hub', 'in_transit_to_hub', 'collecting_at_origin_hubs'].includes(item.itemStatus)
                                             ? (lang === 'hi' ? '🚚 पिकअप पुष्ट — हब हेतु रवाना' : '🚚 Picked Up / Confirmed & In Transit')
-                                            : item.itemStatus === 'awaiting_driver_assignment'
-                                              ? (lang === 'hi' ? '📡 ड्राइवर खोज जारी...' : '📡 Ready for Dispatch (Awaiting Driver)')
-                                              : item.itemStatus === 'accepted_by_seller'
-                                                ? (lang === 'hi' ? '✅ पुष्ट व लोडिंग' : '✅ Confirmed & Packing')
-                                                : item.itemStatus === 'declined_by_seller'
-                                                  ? (lang === 'hi' ? '❌ अस्वीकृत' : '❌ Declined')
-                                                  : (lang === 'hi' ? '⏳ स्वीकृति प्रतीक्षित' : '⏳ Awaiting Farmer Review')}
+                                            : ['driver_en_route_to_farm', 'collecting_at_farm'].includes(item.itemStatus)
+                                              ? (lang === 'hi' ? '🚚 ड्राइवर पिकअप हेतु रवाना' : '🚚 Driver En-Route to Farm')
+                                              : ['ready_for_dispatch', 'awaiting_driver_assignment'].includes(item.itemStatus)
+                                                ? (lang === 'hi' ? '📡 ड्राइवर खोज जारी...' : '📡 Ready for Dispatch (Awaiting Driver)')
+                                                : ['accepted_by_seller', 'order_confirmed', 'partially_accepted'].includes(item.itemStatus)
+                                                  ? (lang === 'hi' ? '✅ पुष्ट व लोडिंग' : '✅ Confirmed & Packing')
+                                                  : ['declined_by_seller', 'cancelled'].includes(item.itemStatus)
+                                                    ? (lang === 'hi' ? '❌ अस्वीकृत' : '❌ Declined')
+                                                    : (lang === 'hi' ? '⏳ स्वीकृति प्रतीक्षित' : '⏳ Awaiting Farmer Review')}
                               </span>
                             </div>
 
@@ -1679,15 +1705,29 @@ export default function OrderStatus() {
                   <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block mb-1">
                     Origin (Farmer / FPO)
                   </span>
-                  <span className="font-bold text-slate-900 block">{challanModalOrder.items[0]?.originHub || 'Central Mandi Hub'}</span>
+                  <span className="font-bold text-slate-900 block truncate">
+                    {(() => {
+                      const rawP = challanModalOrder.items[0]?.pickupAddress || challanModalOrder.items[0]?.farmerAddress || challanModalOrder.farmerAddress;
+                      if (typeof rawP === 'string' && rawP.trim() && !rawP.toLowerCase().includes('agro logistics') && !rawP.toLowerCase().includes('central mandi hub')) return rawP.trim();
+                      if (rawP && typeof rawP === 'object') return [rawP.village || rawP.taluka || rawP.addressLine, rawP.district, rawP.state].filter(Boolean).join(', ');
+                      return 'Farmer Farm Location / Site';
+                    })()}
+                  </span>
                   <span className="text-slate-500 text-[10px]">KYC Verified Farm Producer</span>
                 </div>
                 <div className="p-2.5 rounded-xl bg-white border border-slate-200">
                   <span className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block mb-1">
-                    Destination (Buyer)
+                    Destination (Buyer / Hub)
                   </span>
                   <span className="font-bold text-slate-900 block truncate">{challanModalOrder.buyer?.name || 'Mandi Dealer'}</span>
-                  <span className="text-slate-500 text-[10px]">{challanModalOrder.items[0]?.destinationHub || 'Regional Mandi Hub'}</span>
+                  <span className="text-slate-500 text-[10px] block truncate">
+                    {(() => {
+                      const hubObj = challanModalOrder.items[0]?.originHubId || challanModalOrder.items[0]?.cropListingId?.assignedHub || challanModalOrder.destinationHubId;
+                      if (typeof hubObj === 'object' && hubObj?.hubName) return hubObj.hubName;
+                      if (typeof challanModalOrder.items[0]?.originHub === 'string' && !challanModalOrder.items[0].originHub.toLowerCase().includes('agro') && !challanModalOrder.items[0].originHub.toLowerCase().includes('central mandi hub')) return challanModalOrder.items[0].originHub;
+                      return 'Assigned Regional Mandi Hub';
+                    })()}
+                  </span>
                 </div>
               </div>
 
@@ -1838,7 +1878,13 @@ export default function OrderStatus() {
                   <span>Target Mandi Hub Destination</span>
                 </div>
                 <div className="text-xs font-extrabold text-emerald-900 pl-5">
-                  {farmerDispatchModalOrder.destinationHub || farmerDispatchModalOrder.originHub || 'Central Mandi Hub'}
+                  {(() => {
+                    const hubObj = farmerDispatchModalOrder.items?.[0]?.originHubId || farmerDispatchModalOrder.items?.[0]?.cropListingId?.assignedHub || farmerDispatchModalOrder.destinationHubId;
+                    if (typeof hubObj === 'object' && hubObj?.hubName) return hubObj.hubName;
+                    if (typeof farmerDispatchModalOrder.destinationHub === 'string' && !farmerDispatchModalOrder.destinationHub.toLowerCase().includes('central mandi hub')) return farmerDispatchModalOrder.destinationHub;
+                    if (typeof farmerDispatchModalOrder.originHub === 'string' && !farmerDispatchModalOrder.originHub.toLowerCase().includes('central mandi hub')) return farmerDispatchModalOrder.originHub;
+                    return 'Assigned Regional Mandi Hub';
+                  })()}
                 </div>
               </div>
             </div>

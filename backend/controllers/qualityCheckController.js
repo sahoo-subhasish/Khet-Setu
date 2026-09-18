@@ -44,15 +44,20 @@ const createQualityCheck = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    // Determine target item robustly from orderItemId, targetItemId, or itemId
-    const requestedItemId = orderItemId || reqTargetItemId || req.body.itemId;
+    // Determine target item robustly from orderItemId, targetItemId, cropListingId, or itemId
+    const requestedItemId = orderItemId || reqTargetItemId || req.body.itemId || cropListingId;
     let targetItem = null;
     let targetItemId = null;
 
     if (Array.isArray(orderDoc.items) && orderDoc.items.length > 0) {
       if (requestedItemId) {
+        const reqStr = requestedItemId.toString();
         targetItem = orderDoc.items.find(
-          (i) => (i._id && i._id.toString() === requestedItemId.toString()) || (i.id && i.id.toString() === requestedItemId.toString())
+          (i) => (i._id && i._id.toString() === reqStr) ||
+                 (i.id && i.id.toString() === reqStr) ||
+                 (i.cropListingId && i.cropListingId.toString() === reqStr) ||
+                 (i.cropListingId?._id && i.cropListingId._id.toString() === reqStr) ||
+                 (i.cropName && i.cropName.toLowerCase() === reqStr.toLowerCase())
         );
       }
       if (!targetItem) {
@@ -69,7 +74,16 @@ const createQualityCheck = async (req, res, next) => {
     const declQty = Number(declaredQuantity) || (targetItem ? targetItem.quantity : 100);
     const recQty = Number(receivedQuantity) || declQty;
     const accQty = Number(acceptedQuantity) || (overallStatus === 'failed' ? 0 : recQty);
-    const qcCustomId = req.body.qualityCheckId || `QC-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    let qcCustomId = req.body.qualityCheckId;
+    if (!qcCustomId) {
+      qcCustomId = `QC-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+    } else {
+      const existingQc = await QualityCheck.findOne({ qualityCheckId: qcCustomId });
+      if (existingQc) {
+        qcCustomId = `${qcCustomId}-${Math.floor(100 + Math.random() * 900)}`;
+      }
+    }
 
     const newQc = new QualityCheck({
       qualityCheckId: qcCustomId,
@@ -105,12 +119,14 @@ const createQualityCheck = async (req, res, next) => {
     const isSlaCompliant = qcTurnaroundMinutes <= 120; // SLA Target: QC completed within 2 hours of receipt
 
     // Update corresponding item and order status
-    const isApproved = savedQc.overallStatus !== 'failed' && savedQc.assignedGrade !== 'Rejected';
-    const isDestHub = orderDoc.orderStatus === 'arrived_at_dest_hub_gate' ||
+    const isApproved = savedQc.overallStatus === 'passed';
+    const inspectingHubId = savedQc.hubId ? savedQc.hubId.toString() : null;
+    const destinationHubId = orderDoc.destinationHubId ? orderDoc.destinationHubId.toString() : null;
+    const isDestHub = Boolean(inspectingHubId && destinationHubId && inspectingHubId === destinationHubId) ||
+      orderDoc.orderStatus === 'arrived_at_dest_hub_gate' ||
       orderDoc.orderStatus === 'received_at_dest_hub' ||
       orderDoc.orderStatus === 'dest_qc_approved' ||
-      orderDoc.orderStatus === 'consolidating_at_dest_hub' ||
-      (orderDoc.destinationHubId && savedQc.hubId && savedQc.hubId.toString() === orderDoc.destinationHubId.toString());
+      orderDoc.orderStatus === 'consolidating_at_dest_hub';
     const newItemStatus = isApproved ? (isDestHub ? 'dest_qc_approved' : 'quality_approved') : 'quality_rejected';
 
     if (!isApproved && !savedQc.qcReturnOtp) {
@@ -120,8 +136,14 @@ const createQualityCheck = async (req, res, next) => {
     }
 
     if (Array.isArray(orderDoc.items)) {
+      const targetStr = targetItemId ? targetItemId.toString() : '';
       orderDoc.items = orderDoc.items.map((item) => {
-        const isMatch = targetItemId && ((item._id && item._id.toString() === targetItemId.toString()) || (item.id && item.id.toString() === targetItemId.toString()));
+        const isMatch = Boolean(targetStr && (
+          (item._id && item._id.toString() === targetStr) ||
+          (item.id && item.id.toString() === targetStr) ||
+          (item.cropListingId && item.cropListingId.toString() === targetStr) ||
+          (item.cropListingId?._id && item.cropListingId._id.toString() === targetStr)
+        ));
         if (isMatch) {
           const acceptedQty = Number(savedQc.acceptedQuantity);
           const declaredQty = Number(savedQc.declaredQuantity) || item.quantity;
@@ -165,17 +187,70 @@ const createQualityCheck = async (req, res, next) => {
       orderDoc.paymentStatus = 'partially_refunded';
     }
 
-    // Evaluate whether ALL items in multi-farmer order have completed Hub QC inspection
+    // Evaluate Hub QC Completion per Origin Hub and Destination Hub
     const activeItems = (orderDoc.items || []).filter(i => i.itemStatus !== 'declined_by_seller');
-    const qcDoneStatuses = ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile', 'quality_rejected'];
-    const allItemsQcCompleted = activeItems.length > 0 && activeItems.every(i => qcDoneStatuses.includes(i.itemStatus));
-    const anyItemApproved = activeItems.some(i => ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
+    const destIdStr = orderDoc.destinationHubId?._id ? orderDoc.destinationHubId._id.toString() : (orderDoc.destinationHubId ? orderDoc.destinationHubId.toString() : null);
+
+    const targetItemOrigHubId = targetItem?.originHubId?._id 
+      ? targetItem.originHubId._id.toString() 
+      : (targetItem?.originHubId ? targetItem.originHubId.toString() : ((targetItem?.cropListingId?.assignedHub?._id || targetItem?.cropListingId?.assignedHub)?.toString() || inspectingHubId));
+
+    const isTargetItemInterHub = Boolean((inspectingHubId && destIdStr && inspectingHubId !== destIdStr) || (targetItemOrigHubId && destIdStr && targetItemOrigHubId !== destIdStr));
+
+    // 1. If QC was done at Origin Hub for an Inter-Hub shipment (Origin Hub A -> Destination Hub B):
+    if (isApproved && isTargetItemInterHub) {
+      const hubOriginItems = activeItems.filter(i => {
+        const origId = i.originHubId?._id ? i.originHubId._id.toString() : (i.originHubId ? i.originHubId.toString() : null);
+        return !targetItemOrigHubId || origId === targetItemOrigHubId;
+      });
+
+      const allHubOriginQcDone = hubOriginItems.length > 0 && hubOriginItems.every(i => ['quality_approved', 'in_transit_to_dest_hub', 'inter_hub_transit', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus));
+
+      if (allHubOriginQcDone) {
+        // Auto-assign Inter-Hub Transporter for Origin Hub -> Destination Hub leg
+        try {
+          const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+          orderDoc = await autoAssignHybridTransporter(orderDoc, { targetHubId: targetItemOrigHubId, skipSave: true });
+
+          // Transition Hub Origin items to in_transit_to_dest_hub so inter-hub driver is assigned automatically
+          orderDoc.items = (orderDoc.items || []).map(it => {
+            const origId = it.originHubId?._id ? it.originHubId._id.toString() : (it.originHubId ? it.originHubId.toString() : null);
+            if (!targetItemOrigHubId || origId === targetItemOrigHubId) {
+              if (it.itemStatus === 'quality_approved' || !it.itemStatus) {
+                return { ...it, itemStatus: 'in_transit_to_dest_hub' };
+              }
+            }
+            return it;
+          });
+          orderDoc.markModified('items');
+        } catch (interHubErr) {
+          console.warn('⚠️ Auto-assign inter-hub transporter notice:', interHubErr.message);
+        }
+      }
+    }
+
+    // 2. Evaluate Destination Hub QC completion for Last-Mile Driver assignment
+    const isItemDestQcDone = (i) => {
+      if (['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
+      return false;
+    };
+
+    const allItemsQcCompleted = activeItems.length > 0 && activeItems.every(isItemDestQcDone);
+    const anyItemApproved = activeItems.some(i => ['dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
 
     if (allItemsQcCompleted) {
       if (anyItemApproved) {
         orderDoc.orderStatus = 'ready_for_last_mile';
         orderDoc.driverHubDeliveryOtpVerified = false;
         orderDoc.markModified('driverHubDeliveryOtpVerified');
+
+        orderDoc.items = (orderDoc.items || []).map(it => {
+          if (['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+            return { ...it, itemStatus: 'ready_for_last_mile' };
+          }
+          return it;
+        });
+        orderDoc.markModified('items');
 
         if (!orderDoc.deliveryOtp) {
           orderDoc.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -189,7 +264,7 @@ const createQualityCheck = async (req, res, next) => {
         // Auto-assign single Last-Mile Delivery Transporter ONLY when ALL items in the shipment complete QC
         try {
           const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-          orderDoc = await autoAssignHybridTransporter(orderDoc);
+          orderDoc = await autoAssignHybridTransporter(orderDoc, { skipSave: true });
 
           // Notify assigned driver of ready last-mile shipment
           if (orderDoc.lastMileDeliveryAgent?.agentId) {
@@ -212,12 +287,36 @@ const createQualityCheck = async (req, res, next) => {
       }
     } else {
       // Defer last-mile driver assignment until remaining items in multi-farmer batch complete Hub QC
-      orderDoc.orderStatus = 'consolidating_at_dest_hub';
+      const { deriveMasterOrderStatus } = require('../utils/orderStatusDeriver');
+      orderDoc.orderStatus = deriveMasterOrderStatus(orderDoc.items);
     }
 
-    const { deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
-    orderDoc.consolidationStatus = deriveConsolidationStatus(orderDoc.items, orderDoc.orderStatus);
-    await orderDoc.save();
+    try {
+      await orderDoc.save();
+    } catch (saveErr) {
+      if (saveErr.name === 'VersionError' || saveErr.message?.includes('No matching document found')) {
+        console.warn(`⚠️ QualityCheck Order save version collision, refetching fresh document for Order ${orderDoc._id}...`);
+        const latestDoc = await Order.findById(orderDoc._id);
+        if (latestDoc) {
+          latestDoc.items = orderDoc.items;
+          latestDoc.paymentStatus = orderDoc.paymentStatus;
+          latestDoc.farmerPayoutReleasedAt = orderDoc.farmerPayoutReleasedAt;
+          latestDoc.orderStatus = orderDoc.orderStatus;
+          latestDoc.driverHubDeliveryOtpVerified = orderDoc.driverHubDeliveryOtpVerified;
+          if (orderDoc.deliveryOtp) latestDoc.deliveryOtp = orderDoc.deliveryOtp;
+          if (orderDoc.lastMilePickupOtp) latestDoc.lastMilePickupOtp = orderDoc.lastMilePickupOtp;
+          if (orderDoc.lastMileDeliveryAgent) latestDoc.lastMileDeliveryAgent = orderDoc.lastMileDeliveryAgent;
+          latestDoc.consolidationStatus = orderDoc.consolidationStatus;
+          latestDoc.markModified('items');
+          latestDoc.markModified('lastMileDeliveryAgent');
+          latestDoc.markModified('orderStatus');
+          await latestDoc.save();
+          orderDoc = latestDoc;
+        }
+      } else {
+        throw saveErr;
+      }
+    }
 
     // Auto-create HubInventory batch stock record in MongoDB if QC passed
     if (isApproved) {

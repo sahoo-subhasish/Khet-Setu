@@ -132,7 +132,9 @@ export default function FarmerProfile() {
   // Assigned Hub & Location Distance Details
   const assignedHubObj = profileData?.profileData?.assignedHub;
   const farmerAddress = profileData?.profileData?.address || profileData?.savedFields?.address;
-  const isValidHubObj = Boolean(assignedHubObj && typeof assignedHubObj === 'object');
+  const isValidHubObj = Boolean(assignedHubObj && typeof assignedHubObj === 'object' && (assignedHubObj.hubName || assignedHubObj._id));
+
+  const isDemoHubAssigned = Boolean(assignedHubObj?.isDemoHub);
 
   const assignedHubName = (isValidHubObj && assignedHubObj.hubName)
     ? assignedHubObj.hubName
@@ -140,15 +142,15 @@ export default function FarmerProfile() {
 
   const assignedHubCode = (isValidHubObj && assignedHubObj.hubCode)
     ? assignedHubObj.hubCode
-    : 'HUB-KNL-01';
+    : 'HUB-AUTO';
 
   const assignedHubPhone = (isValidHubObj && assignedHubObj.contactPhone)
     ? assignedHubObj.contactPhone
-    : '+91 98120 77112';
+    : '+91 98765 00000';
 
   const assignedHubManager = (isValidHubObj && assignedHubObj.managerId?.name)
-    ? assignedHubObj.managerId.name
-    : 'Regional Mandi Incharge';
+    ? (typeof assignedHubObj.managerId === 'object' ? assignedHubObj.managerId.name : 'Hub Manager')
+    : (isDemoHubAssigned ? (lang === 'hi' ? 'डेमो हब प्रबंधक' : 'Demo Hub Manager') : (lang === 'hi' ? 'मंडी प्रभारी' : 'Regional Mandi Incharge'));
 
   const assignedHubAddress = resolveHubAddress(
     assignedHubName,
@@ -156,7 +158,7 @@ export default function FarmerProfile() {
     isValidHubObj ? assignedHubObj : null
   );
 
-  const hubDistance = (isValidHubObj && assignedHubObj.distanceKm)
+  const hubDistance = (isValidHubObj && assignedHubObj.distanceKm !== undefined && assignedHubObj.distanceKm !== null)
     ? `${assignedHubObj.distanceKm} km`
     : resolveHubDistance(farmerAddress, assignedHubName);
 
@@ -232,10 +234,19 @@ export default function FarmerProfile() {
               <Warehouse className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/30">
                   {lang === 'hi' ? 'संबद्ध कृषि मंडी हब' : 'Assigned Regional Mandi Hub'}
                 </span>
+                {isDemoHubAssigned ? (
+                  <span className="text-[10px] font-extrabold bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded border border-indigo-400/40">
+                    {lang === 'hi' ? 'डेमो हब (>500km)' : 'Demo Hub (>500km)'}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-extrabold bg-emerald-500/30 text-emerald-200 px-2 py-0.5 rounded border border-emerald-400/40">
+                    {lang === 'hi' ? 'वास्तविक हब (<500km)' : 'Real Hub (<500km)'}
+                  </span>
+                )}
                 {hubDistance && (
                   <span className="text-[10px] font-extrabold bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded border border-amber-400/30 flex items-center gap-1">
                     <Navigation className="w-3 h-3 text-amber-400" />

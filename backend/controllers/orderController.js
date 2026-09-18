@@ -456,7 +456,7 @@ const getMyOrders = async (req, res, next) => {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
         if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
-          const updated = await autoAssignHybridTransporter(ord);
+          const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
           }
@@ -650,7 +650,7 @@ const getSellerOrders = async (req, res, next) => {
         const isConfirmedStage = ord.orderStatus !== 'pending_seller_confirmations' && ord.orderStatus !== 'placed' && !hasPendingSellerItems;
 
         if (isUnassigned && isConfirmedStage && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
-          const updated = await autoAssignHybridTransporter(ord);
+          const updated = await autoAssignHybridTransporter(ord, { skipSave: true });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             rawOrders[i] = updated;
           }
@@ -752,17 +752,20 @@ const getSellerOrders = async (req, res, next) => {
         const isLastMileClaimed = Boolean(ord.lastMileDeliveryAgent && ord.lastMileDeliveryAgent.agentName);
         const isHubOrLastMileStage = ['out_for_delivery', 'dest_qc_approved', 'received_at_dest_hub', 'arrived_at_dest_hub_gate'].includes(ord.orderStatus) || ord.driverHubDeliveryOtpVerified === true;
         
+        const pendingSellerCount = (ord.items || []).filter(i => i.itemStatus === 'placed' || !i.itemStatus).length;
+        const isBatchPendingFarmers = pendingSellerCount > 0;
+
         const driverName = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.agentName 
-          : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.driverName || 'Awaiting Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.driverName || 'Awaiting Driver Assignment')));
 
         const vehicleNumber = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.vehicleNumber 
-          : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.vehicleNumber || 'Awaiting Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Awaiting Last-Mile Driver Claim' : (firstLeg.vehicleNumber || 'Awaiting Driver Assignment')));
 
         const driverPhone = isLastMileClaimed 
           ? ord.lastMileDeliveryAgent.agentPhone 
-          : (isHubOrLastMileStage ? 'Pending Driver Claim' : (firstLeg.driverPhone || 'Pending Driver Assignment'));
+          : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Pending Driver Claim' : (firstLeg.driverPhone || 'Pending Driver Assignment')));
 
         // Distinct seller-specific pickup OTP for farm loading
         const sellerPickupOtp = sellerItems.find(i => i.pickupOtp)?.pickupOtp 
@@ -770,7 +773,7 @@ const getSellerOrders = async (req, res, next) => {
 
         const masterHubDeliveryOtp = ord.deliveryOtp || '8890';
 
-        const hasAssignedDriver = isLastMileClaimed || (!isHubOrLastMileStage && Boolean(firstLeg.driverName));
+        const hasAssignedDriver = !isBatchPendingFarmers && (isLastMileClaimed || (!isHubOrLastMileStage && Boolean(firstLeg.driverName)));
 
         const firstFarmerAddress = sellerItems[0]?.farmerAddress || 'Farmer Farm Site, Rural Agricultural Zone';
 
@@ -957,27 +960,29 @@ const acceptOrder = async (req, res, next) => {
       order.markModified('farmPickupOtp');
     }
 
+    // Trigger Per-Origin-Hub Transporter Auto-Assignment ONLY when ALL farmers of the order/hub cluster have responded
     let hasAssignedDriver = false;
+    if (pendingCount === 0) {
+      try {
+        const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+        order = await autoAssignHybridTransporter(order, { skipSave: true });
+        hasAssignedDriver = Boolean(order.items?.some(i => i.assignedDriver && i.assignedDriver.agentName));
+      } catch (assignErr) {
+        console.warn('⚠️ Auto-assign transporter on farmer confirmation notice:', assignErr.message);
+      }
+    }
 
     if (pendingCount > 0) {
       order.orderStatus = 'pending_seller_confirmations';
-      order.markModified('orderStatus');
-      await order.save();
+      hasAssignedDriver = false;
     } else {
-      // ALL items have been answered by their respective farmers!
-      if (acceptedCount > 0) {
-        order.orderStatus = deriveMasterOrderStatus(order.items);
-        order.markModified('orderStatus');
-        await order.save();
-
-        // Trigger Transporter Auto-Assignment for ALL accepted items once all farmers confirm
-        try {
-          const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-          order = await autoAssignHybridTransporter(order);
-          hasAssignedDriver = Boolean(order.items?.some(i => i.assignedDriver && i.assignedDriver.agentName));
-        } catch (assignErr) {
-          console.warn('⚠️ Auto-assign transporter on all farmers confirmed notice:', assignErr.message);
-        }
+      order.orderStatus = deriveMasterOrderStatus(order.items);
+    }
+    const { deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
+    order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
+    order.markModified('orderStatus');
+    order.markModified('consolidationStatus');
+    await order.save();
 
         // Broadcast real-time Socket notification to all active transporter clients
         try {
@@ -993,8 +998,6 @@ const acceptOrder = async (req, res, next) => {
         } catch (notifErr) {
           console.warn('⚠️ Transporter real-time socket notification notice:', notifErr.message);
         }
-      }
-    }
 
     const firstItemDriver = order.items?.find(i => i.assignedDriver && i.assignedDriver.agentName)?.assignedDriver;
     const driverName = hasAssignedDriver ? (firstItemDriver?.agentName || order.lastMileDeliveryAgent?.agentName) : null;
@@ -1132,7 +1135,7 @@ const declineOrder = async (req, res, next) => {
       // Trigger Hybrid Transporter Auto-Assignment for remaining accepted items
       try {
         const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-        order = await autoAssignHybridTransporter(order);
+        order = await autoAssignHybridTransporter(order, { skipSave: true });
       } catch (assignErr) {
         console.warn('⚠️ Auto-assign transporter on decline completion notice:', assignErr.message);
       }
@@ -1342,7 +1345,7 @@ const updateOrderStatus = async (req, res, next) => {
 
     if (['ready_for_last_mile', 'ready_for_dispatch'].includes(status)) {
       const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-      order = await autoAssignHybridTransporter(order);
+      order = await autoAssignHybridTransporter(order, { skipSave: true });
     }
 
     order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
@@ -1533,7 +1536,7 @@ const getHubOrders = async (req, res, next) => {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
         if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
-          const updated = await autoAssignHybridTransporter(ord);
+          const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
           }
@@ -1588,13 +1591,30 @@ const getHubOrders = async (req, res, next) => {
 
           const isThisHubDestination = Boolean(myHubIdStr && destHubIdStr && destHubIdStr === myHubIdStr);
 
+          const orderQcs = await QualityCheck.find({ orderId: orderDoc._id, isApproved: true });
+          const qcedItemIdStrs = new Set(orderQcs.map(q => q.orderItemId ? q.orderItemId.toString() : null).filter(Boolean));
+
           // Scope items & split into distinct cards: local farm intake vs inter-hub transfer arrivals
           const localItems = [];
           const interHubItems = [];
 
           (ordObj.items || []).forEach(it => {
-            const st = (it.itemStatus || '').toLowerCase().trim();
+            let st = (it.itemStatus || '').toLowerCase().trim();
             if (st === 'declined_by_seller' || st === 'placed' || st === 'pending_farmer_confirmation' || st === 'accepted_by_seller' || st === 'awaiting_driver_assignment') return;
+
+            const itIdStr = it._id ? it._id.toString() : (it.id ? it.id.toString() : null);
+            const hasQcPassedAtOrigin = Boolean(
+              qcedItemIdStrs.has(itIdStr) ||
+              it.qcData ||
+              ordObj.qcData ||
+              ['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(st)
+            );
+
+            // Normalize corrupted legacy status if item has not passed Origin Hub QC yet
+            if (!hasQcPassedAtOrigin && ['arrived_at_dest_hub_gate', 'in_transit_to_dest_hub', 'dispatched_from_origin_hub', 'inter_hub_transit'].includes(st)) {
+              st = 'received_at_origin_hub';
+              it.itemStatus = 'received_at_origin_hub';
+            }
 
             const origIdStr = it.originHubId?._id 
               ? it.originHubId._id.toString() 
@@ -1632,16 +1652,19 @@ const getHubOrders = async (req, res, next) => {
                 if (originHubStatuses.includes(st) || it.driverPickupOtpVerified === true) {
                   localItems.push(it);
                 }
-              } else if (isThisHubDestination && itemOriginHubId && itemOriginHubId !== myHubIdStr) {
-                // 🚚 Inter-Hub Freight Transfer (Destination Hub): Include ONLY items picked up from farm/origin hub
+              } else if (isThisHubDestination && itemOriginHubId && itemOriginHubId !== myHubIdStr && hasQcPassedAtOrigin) {
+                // 🚚 Inter-Hub Freight Transfer (Destination Hub): Include ONLY items passed Origin QC & picked up from origin hub
                 const destHubStatuses = [
-                  'dispatched_by_farmer', 'driver_en_route_to_hub', 'in_transit_to_hub', 'dispatched',
-                  'dispatched_from_origin_hub', 'inter_hub_in_transit', 'in_transit_to_dest_hub',
+                  'dispatched_from_origin_hub', 'inter_hub_in_transit', 'inter_hub_transit',
                   'arrived_at_destination_hub', 'arrived_at_dest_hub_gate', 'received_at_dest_hub',
                   'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile',
-                  'out_for_delivery', 'delivered', 'delivered_to_buyer', 'in_transit'
+                  'out_for_delivery', 'delivered', 'delivered_to_buyer'
                 ];
-                if (destHubStatuses.includes(st) || it.driverPickupOtpVerified === true) {
+                const isInterHubPickedUp = Boolean(
+                  (it.interHubDriverPickupOtpVerified === true || it.dispatchedFromOriginHub === true) ||
+                  (it.driverPickupOtpVerified === true && ['dispatched_from_origin_hub', 'inter_hub_transit', 'inter_hub_in_transit', 'arrived_at_dest_hub_gate', 'received_at_dest_hub'].includes(st))
+                );
+                if (destHubStatuses.includes(st) || isInterHubPickedUp) {
                   interHubItems.push(it);
                 }
               }
@@ -2002,7 +2025,7 @@ const verifyOrderOtp = async (req, res, next) => {
         order.markModified('items');
         const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
         const derived = deriveMasterOrderStatus(order.items);
-        order.orderStatus = (targetStage === 'received_at_dest_hub') ? 'received_at_dest_hub' : derived;
+        order.orderStatus = derived;
         order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
         try {
           const { ensureIncomingInventoryBatch } = require('../services/inventoryService');
@@ -2011,7 +2034,9 @@ const verifyOrderOtp = async (req, res, next) => {
           console.warn('⚠️ Inventory batch creation on OTP notice:', invErr.message);
         }
       }
-      order.driverHubDeliveryOtpVerified = true;
+      const activeItems = (order.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller');
+      order.driverHubDeliveryOtpVerified = activeItems.length > 0 && activeItems.every(i => i.driverHubDeliveryOtpVerified === true);
+      order.markModified('driverHubDeliveryOtpVerified');
       await order.save();
     }
 
@@ -2151,6 +2176,18 @@ const verifyLegOtp = async (req, res, next) => {
     // Update FSM Order Status & Staged Escrow Disbursal
     if (nextOrderStatus) {
       order.orderStatus = nextOrderStatus;
+    }
+
+    if ((legType === 'first_mile' && handoffType === 'pickup') || cleanInputOtp === (order.farmPickupOtp && order.farmPickupOtp.toString().trim())) {
+      order.driverPickupOtpVerified = true;
+      if (Array.isArray(order.items)) {
+        order.items.forEach((it) => {
+          if (!it.pickupOtp || it.pickupOtp.toString().trim() === cleanInputOtp || cleanInputOtp === (order.farmPickupOtp && order.farmPickupOtp.toString().trim())) {
+            it.driverPickupOtpVerified = true;
+            it.itemStatus = 'collecting_at_farm';
+          }
+        });
+      }
     }
 
     // Stage 1: Instant Farmer Cashout upon Farmgate Pickup or Origin Hub Check-in

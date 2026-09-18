@@ -20,11 +20,17 @@ const ensureIncomingInventoryBatch = async (orderDoc, itemId = null, targetHubId
     const itemIdStr = item._id ? item._id.toString() : (item.id ? item.id.toString() : null);
     if (itemId && itemIdStr && itemIdStr !== itemId.toString()) continue;
 
-    // Check if an inventory batch already exists for this order item
+    const resolvedHubId = targetHubId || item.originHubId || orderDoc.originHubId || orderDoc.destinationHubId || item.sellerId;
+    const resolvedSellerId = item.sellerId || orderDoc.sellerId || orderDoc.buyerId;
+
+    if (!resolvedHubId || !resolvedSellerId) continue;
+
+    // Check if an inventory batch already exists for this order item at this specific hub
     const existing = await HubInventory.findOne({
       $or: [
-        { orderItemId: item._id },
-        { orderId: orderDoc._id, cropName: (item.cropName || '').toLowerCase().trim() }
+        { orderItemId: item._id, hubId: resolvedHubId },
+        { orderId: orderDoc._id, orderItemId: item._id },
+        { orderId: orderDoc._id, cropName: (item.cropName || '').toLowerCase().trim(), hubId: resolvedHubId }
       ]
     });
 
@@ -33,11 +39,6 @@ const ensureIncomingInventoryBatch = async (orderDoc, itemId = null, targetHubId
       const cropNameClean = (item.cropName || 'fresh produce').toLowerCase().trim();
       const cropCode = cropNameClean.substring(0, 3).toUpperCase();
       const batchCode = `INV-${cropCode}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      const resolvedHubId = targetHubId || item.originHubId || orderDoc.originHubId || orderDoc.destinationHubId || item.sellerId;
-      const resolvedSellerId = item.sellerId || orderDoc.sellerId || orderDoc.buyerId;
-
-      if (!resolvedHubId || !resolvedSellerId) continue;
 
       const newInv = new HubInventory({
         inventoryBatchId: batchCode,
@@ -84,11 +85,13 @@ const processOutboundInventoryDispatch = async (orderDoc) => {
 
     const itemQuantityKg = convertToKg(item.quantity, item.unit);
 
+    const resolvedHubId = item.originHubId || orderDoc.originHubId || orderDoc.destinationHubId;
+
     // Locate active HubInventory batch linked to this order or orderItem that has NOT yet recorded this item's dispatch
     const invBatch = await HubInventory.findOne({
       $or: [
-        { orderId: orderDoc._id },
-        { orderItemId: item._id }
+        { orderItemId: item._id },
+        ...(resolvedHubId ? [{ orderId: orderDoc._id, hubId: resolvedHubId }] : [{ orderId: orderDoc._id }])
       ],
       batchStatus: { $in: ['in_stock', 'partially_dispatched'] },
       dispatchedItemIds: { $ne: itemIdStr }

@@ -45,11 +45,13 @@ const STATUS_WEIGHT_MAP = {
   origin_hub_received: 3,
   received_at_origin_hub: 3,
   quality_approved: 4,
+  dest_qc_approved: 4,
   in_transit: 5,
   inter_hub_transit: 5,
   in_transit_to_dest_hub: 5,
   consolidating_at_dest_hub: 5,
   received_at_dest_hub: 5,
+  ready_for_last_mile: 5,
   out_for_delivery: 5,
   delivered: 6,
   delivered_to_buyer: 6,
@@ -75,6 +77,29 @@ export function computeOrderProgressWeight(masterStatus = 'placed', items = []) 
   }
 
   return STATUS_WEIGHT_MAP[masterStatus] ?? 0;
+}
+
+export function getMultiHubProgressMetrics(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const activeItems = items.filter(i => i && i.itemStatus !== 'declined_by_seller');
+  if (activeItems.length === 0) return null;
+
+  const total = activeItems.length;
+  const inTransitCount = activeItems.filter(i =>
+    ['in_transit', 'inter_hub_transit', 'in_transit_to_dest_hub', 'out_for_delivery'].includes(i?.itemStatus)
+  ).length;
+
+  const qcPassedCount = activeItems.filter(i =>
+    ['quality_approved', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'delivered_to_buyer', 'completed'].includes(i?.itemStatus)
+  ).length;
+
+  return {
+    total,
+    inTransitCount,
+    qcPassedCount,
+    isPartialTransit: inTransitCount > 0 && inTransitCount < total,
+    isPartialQc: qcPassedCount > 0 && qcPassedCount < total
+  };
 }
 
 export default function DealerOrders() {
@@ -166,33 +191,39 @@ export default function DealerOrders() {
                 effectiveStatus = 'seller_accepted';
               }
 
+              const metrics = getMultiHubProgressMetrics(o.items || []);
+
               const statusLabel = effectiveStatus === 'cancelled'
                 ? 'Order Cancelled'
-                : maxWeight >= 6
-                  ? 'Delivered & Escrow Settled'
-                  : maxWeight >= 5
-                    ? 'In Inter-Hub Freight Transit'
-                    : maxWeight >= 4
-                      ? 'Hub Quality Testing Passed'
-                      : maxWeight >= 3
-                        ? 'Received at Regional Mandi Hub'
-                        : maxWeight >= 1
-                          ? 'Farmer Confirmed (Harvest Loading)'
-                          : 'Order Placed (Pending Farmer Confirmation)';
+                : (metrics && metrics.isPartialTransit)
+                  ? `🚛 Partial Freight Transit (${metrics.inTransitCount} of ${metrics.total} items en route)`
+                  : maxWeight >= 6
+                    ? 'Delivered & Escrow Settled'
+                    : maxWeight >= 5
+                      ? 'In Inter-Hub Freight Transit'
+                      : maxWeight >= 4
+                        ? 'Hub Quality Testing Passed'
+                        : maxWeight >= 3
+                          ? 'Received at Regional Mandi Hub'
+                          : maxWeight >= 1
+                            ? 'Farmer Confirmed (Harvest Loading)'
+                            : 'Order Placed (Pending Farmer Confirmation)';
 
               const statusLabelHi = effectiveStatus === 'cancelled'
                 ? 'ऑर्डर रद्द'
-                : maxWeight >= 6
-                  ? 'डिलीवर व संपन्न'
-                  : maxWeight >= 5
-                    ? 'रास्ते में (अंतर-हब परिवहन)'
-                    : maxWeight >= 4
-                      ? 'हब गुणवत्ता जांच उत्तीर्ण'
-                      : maxWeight >= 3
-                        ? 'क्षेत्रीय मंडी हब प्राप्त'
-                        : maxWeight >= 1
-                          ? 'किसान स्वीकृत (लोडिंग जारी)'
-                          : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)';
+                : (metrics && metrics.isPartialTransit)
+                  ? `🚛 आंशिक परिवहन (${metrics.total} में से ${metrics.inTransitCount} रास्ते में)`
+                  : maxWeight >= 6
+                    ? 'डिलीवर व संपन्न'
+                    : maxWeight >= 5
+                      ? 'रास्ते में (अंतर-हब परिवहन)'
+                      : maxWeight >= 4
+                        ? 'हब गुणवत्ता जांच उत्तीर्ण'
+                        : maxWeight >= 3
+                          ? 'क्षेत्रीय मंडी हब प्राप्त'
+                          : maxWeight >= 1
+                            ? 'किसान स्वीकृत (लोडिंग जारी)'
+                            : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)';
 
               const formattedCreatedDate = o.createdAt
                 ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

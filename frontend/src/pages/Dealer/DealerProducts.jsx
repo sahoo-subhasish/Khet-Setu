@@ -90,21 +90,21 @@ function groupFlatListingsToCatalog(crops) {
 
     const d1 = sanitizeText(crop.location?.district, null);
     const d2 = sanitizeText(crop.assignedHub?.address?.district, null);
-    const districtStr = d1 || d2 || 'Khordha';
+    const districtStr = d1 || d2 || '';
 
     const s1 = sanitizeText(crop.location?.state, null);
     const s2 = sanitizeText(crop.assignedHub?.address?.state, null);
-    const stateStr = s1 || s2 || 'Odisha';
+    const stateStr = s1 || s2 || '';
 
     const rawSeller = crop.sellerId?.companyName || crop.sellerId?.fullName || crop.sellerId?.name || crop.sellerName;
-    const sellerFallback = crop.sellerRole === 'fpo' ? 'Kisan Samriddhi Producer Co. (FPO)' : 'Patidar Organic Farms';
+    const sellerFallback = crop.sellerRole === 'fpo' ? 'Farmer Producer Organization (FPO)' : 'Local Farmer Producer';
     const sellerNameStr = sanitizeText(rawSeller, sellerFallback);
 
     const rawHub = crop.assignedHub?.hubName || crop.originHub;
-    const hubFallback = `${districtStr} Central Mandi Hub`;
+    const hubFallback = districtStr ? `${districtStr} Mandi Hub` : 'Assigned Regional Mandi Hub';
     const originHubStr = sanitizeText(rawHub, hubFallback);
 
-    const hubCodeFallback = `HUB-${districtStr.slice(0, 3).toUpperCase()}-01`;
+    const hubCodeFallback = districtStr ? `HUB-${districtStr.slice(0, 3).toUpperCase()}-AUTO` : 'HUB-AUTO';
     const originHubCodeStr = sanitizeText(crop.assignedHub?.hubCode, hubCodeFallback);
 
     const varietyStr = sanitizeText(crop.variety, 'Standard Grade');

@@ -34,18 +34,105 @@ function calculateDistanceKm(coords1, coords2) {
  * @param {Object|String} orderOrId - Order Mongoose document or Order ID string
  * @returns {Promise<Object>} Updated Order document
  */
-async function autoAssignHybridTransporter(orderOrId) {
+/**
+ * Helper to resolve candidate DeliveryAgent specifically for a given Hub ID
+ */
+async function resolveDriverForHub(hubIdToSearch, cargoWeightKg = 0) {
+  try {
+    let hubDoc = null;
+    if (hubIdToSearch) {
+      hubDoc = await Hub.findById(hubIdToSearch).catch(() => null);
+    }
+    const hubCoords = hubDoc?.address?.location?.coordinates || [85.8245, 20.2961];
+    const hubDistrict = hubDoc?.address?.district ? hubDoc.address.district.trim().toLowerCase() : null;
+    const activeStatusQuery = { $nin: ['offline', 'suspended', 'on_trip'] };
+
+    const satisfiesPayloadCapacity = (driverDoc) => {
+      if (!cargoWeightKg) return true;
+      const capacityKg = Number(driverDoc?.vehicleDetails?.payloadCapacityKg) || 0;
+      return capacityKg === 0 || capacityKg >= cargoWeightKg;
+    };
+
+    let candidateDriver = null;
+    let selectedUser = null;
+
+    const hubAgents = await DeliveryAgent.find({
+      currentStatus: activeStatusQuery,
+      $or: [
+        ...(hubIdToSearch ? [{ assignedHub: hubIdToSearch }] : []),
+        { assignedHub: null },
+        { assignedHub: { $exists: false } },
+        ...(hubDistrict ? [{ 'address.district': new RegExp(`^${hubDistrict}$`, 'i') }] : [])
+      ]
+    }).populate('userId');
+
+    if (hubAgents.length > 0) {
+      hubAgents.sort((a, b) => {
+        const aHubMatch = hubIdToSearch && a.assignedHub && a.assignedHub.toString() === hubIdToSearch.toString() ? 2 : (hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
+        const bHubMatch = hubIdToSearch && b.assignedHub && b.assignedHub.toString() === hubIdToSearch.toString() ? 2 : (hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
+        if (bHubMatch !== aHubMatch) return bHubMatch - aHubMatch;
+
+        const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
+        const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
+        return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
+      });
+      candidateDriver = hubAgents.find(satisfiesPayloadCapacity) || hubAgents[0];
+    }
+
+    if (!candidateDriver) {
+      const activeAgents = await DeliveryAgent.find({ currentStatus: activeStatusQuery }).populate('userId');
+      if (activeAgents.length > 0) {
+        const eligibleAgents = activeAgents.filter(satisfiesPayloadCapacity);
+        const poolToUse = eligibleAgents.length > 0 ? eligibleAgents : activeAgents;
+        poolToUse.sort((a, b) => {
+          const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
+          const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
+          return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
+        });
+        candidateDriver = poolToUse[0];
+      }
+    }
+
+    if (!candidateDriver) {
+      candidateDriver = await DeliveryAgent.findOne({ currentStatus: activeStatusQuery }).populate('userId').catch(() => null);
+    }
+
+    if (candidateDriver) {
+      selectedUser = typeof candidateDriver.userId === 'object' && candidateDriver.userId ? candidateDriver.userId : {
+        _id: candidateDriver.userId || candidateDriver._id,
+        name: candidateDriver.fullName || candidateDriver.name || 'Assigned Transporter',
+        fullName: candidateDriver.fullName || candidateDriver.name || 'Assigned Transporter',
+        phone: candidateDriver.phone || '+91 98765 43210',
+        vehicleNumber: candidateDriver.vehicleDetails?.vehicleNumber || 'KA-05-TR-1082'
+      };
+    } else {
+      selectedUser = await User.findOne({ role: { $in: ['transporter', 'transporter_partner', 'delivery_agent', 'driver'] } }).catch(() => null);
+    }
+
+    const driverName = (candidateDriver?.fullName || selectedUser?.fullName || selectedUser?.companyName || selectedUser?.name || 'Assigned Transporter').trim();
+    const driverPhone = (candidateDriver?.phone || selectedUser?.phone || '+91 98765 43210').trim();
+    const vehicleNumber = (candidateDriver?.vehicleDetails?.vehicleNumber || selectedUser?.vehicleNumber || 'KA-05-TR-1082').trim();
+
+    return { candidateDriver, selectedUser, driverName, driverPhone, vehicleNumber };
+  } catch (err) {
+    return null;
+  }
+}
+
+async function autoAssignHybridTransporter(orderOrId, options = {}) {
+  const { skipSave = false } = options;
   try {
     let order = typeof orderOrId === 'object' && orderOrId._id ? orderOrId : await Order.findById(orderOrId);
     if (!order) return null;
 
-    // Strict Guard: Do NOT assign delivery driver if order is pending seller confirmations or has pending placed items
+    const totalItemsCount = Array.isArray(order.items) ? order.items.length : 0;
     const pendingItemsCount = Array.isArray(order.items)
       ? order.items.filter(i => i.itemStatus === 'placed' || !i.itemStatus).length
       : 0;
 
-    if (order.orderStatus === 'pending_seller_confirmations' || pendingItemsCount > 0) {
-      console.log(`⏳ [Hybrid Auto-Assign] Order ${order.orderId} is pending seller confirmations (${pendingItemsCount} pending item(s)). Skipping driver assignment.`);
+    // Guard: Wait until ALL farmers of the hub cluster accept or decline before assigning a transporter
+    if (totalItemsCount > 0 && pendingItemsCount > 0) {
+      console.log(`⏳ [Hybrid Auto-Assign] Waiting for all farmers of Order ${order.orderId} to confirm/decline (${pendingItemsCount} of ${totalItemsCount} still pending). Skipping driver assignment until all farmers respond.`);
       return order;
     }
 
@@ -78,7 +165,7 @@ async function autoAssignHybridTransporter(orderOrId) {
         if (!existingAgent) {
           await DeliveryAgent.create({
             userId: tu._id,
-            fullName: tu.companyName || tu.fullName || tu.name || 'surjit singh',
+            fullName: tu.companyName || tu.fullName || tu.name || 'Assigned Transporter',
             phone: tu.phone || '9999999992',
             drivingLicenseNumber: 'DL-OD-2026-9042',
             aadhaarNumber: '7391-4820-9102',
@@ -88,7 +175,7 @@ async function autoAssignHybridTransporter(orderOrId) {
         } else {
           // Keep existing profile document hydrated if missing key fields
           let updatedNeeded = false;
-          if (!existingAgent.fullName) { existingAgent.fullName = tu.companyName || tu.fullName || tu.name || 'surjit singh'; updatedNeeded = true; }
+          if (!existingAgent.fullName) { existingAgent.fullName = tu.companyName || tu.fullName || tu.name || 'Assigned Transporter'; updatedNeeded = true; }
           if (!existingAgent.phone) { existingAgent.phone = tu.phone || '9999999992'; updatedNeeded = true; }
           if (!existingAgent.vehicleDetails || !existingAgent.vehicleDetails.vehicleNumber) {
             existingAgent.vehicleDetails = {
@@ -114,8 +201,8 @@ async function autoAssignHybridTransporter(orderOrId) {
       } else {
         selectedUser = {
           _id: agentDoc.userId?._id || agentDoc.userId || agentDoc._id,
-          name: agentDoc.fullName || 'surjit singh',
-          fullName: agentDoc.fullName || 'surjit singh',
+          name: agentDoc.fullName || 'Assigned Transporter',
+          fullName: agentDoc.fullName || 'Assigned Transporter',
           phone: agentDoc.phone || '9999999992',
           vehicleNumber: agentDoc.vehicleDetails?.vehicleNumber || 'OD 02 AB 1234'
         };
@@ -132,11 +219,13 @@ async function autoAssignHybridTransporter(orderOrId) {
 
     const activeStatusQuery = { $nin: ['offline', 'suspended', 'on_trip'] };
 
-    // Priority 0: Re-assign Previous Leg Driver (Driver who brought produce to this Hub for this order if currently available)
+    // Priority 0: Re-assign Previous Leg Driver (ONLY if previous leg was NOT already completed at Origin Hub)
     const previousDriverIds = new Set();
     if (Array.isArray(order.items)) {
       order.items.forEach(it => {
-        if (it.assignedDriver?.agentId) previousDriverIds.add(it.assignedDriver.agentId.toString());
+        if (it.assignedDriver?.agentId && !it.originHubDeliveryOtpVerified) {
+          previousDriverIds.add(it.assignedDriver.agentId.toString());
+        }
       });
     }
     if (Array.isArray(order.logisticsLegs)) {
@@ -226,7 +315,7 @@ async function autoAssignHybridTransporter(orderOrId) {
       return order;
     }
 
-    const driverName = (candidateDriver?.fullName || selectedUser?.fullName || selectedUser?.companyName || selectedUser?.name || 'surjit singh').trim();
+    const driverName = (candidateDriver?.fullName || selectedUser?.fullName || selectedUser?.companyName || selectedUser?.name || 'Assigned Transporter').trim();
     const driverPhone = (candidateDriver?.phone || selectedUser?.phone || '9999999992').trim();
     const vehicleNumber = (candidateDriver?.vehicleDetails?.vehicleNumber || selectedUser?.vehicleNumber || 'OD 02 AB 1234').trim();
 
@@ -240,10 +329,12 @@ async function autoAssignHybridTransporter(orderOrId) {
         order.farmPickupOtp = Math.floor(1000 + Math.random() * 9000).toString();
         order.markModified('farmPickupOtp');
       }
-      // Regenerate last mile pickup OTP if in last mile stage
+      // Regenerate last mile pickup OTP if in last mile stage and not already set
       if (['ready_for_last_mile', 'out_for_delivery'].includes(order.orderStatus)) {
-        order.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
-        order.markModified('lastMilePickupOtp');
+        if (!order.lastMilePickupOtp) {
+          order.lastMilePickupOtp = Math.floor(100000 + Math.random() * 900000).toString();
+          order.markModified('lastMilePickupOtp');
+        }
       }
     }
 
@@ -271,45 +362,143 @@ async function autoAssignHybridTransporter(orderOrId) {
       });
     }
 
-    // Assign lastMileDeliveryAgent ONLY when order has reached or passed Hub QC Approval stage
+    // Assign lastMileDeliveryAgent ONLY when ALL active items across all hubs have completed Destination Hub QC
     const activeItems = (order.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller');
-    const isAllItemsQcApproved = activeItems.length > 0 && activeItems.every(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus));
-    const isReadyForLastMileStage = ['ready_for_last_mile', 'out_for_delivery', 'dest_qc_approved', 'quality_approved'].includes(order.orderStatus) || isAllItemsQcApproved;
+    const destIdStr = order.destinationHubId?._id ? order.destinationHubId._id.toString() : (order.destinationHubId ? order.destinationHubId.toString() : null);
 
-    if (isReadyForLastMileStage) {
-      if (order.orderStatus === 'consolidating_at_dest_hub' || isAllItemsQcApproved) {
+    const isItemDestQcDone = (i) => {
+      if (['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
+      return false;
+    };
+
+    const isAllItemsQcApproved = activeItems.length > 0 && activeItems.every(isItemDestQcDone);
+
+    if (isAllItemsQcApproved || ['ready_for_last_mile', 'out_for_delivery'].includes(order.orderStatus)) {
+      if (isAllItemsQcApproved && order.orderStatus !== 'out_for_delivery' && order.orderStatus !== 'delivered') {
         order.orderStatus = 'ready_for_last_mile';
       }
-      order.lastMileDeliveryAgent = {
-        agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
-        agentName: driverName,
-        agentPhone: driverPhone,
-        vehicleNumber: vehicleNumber,
-        assignedAt: new Date(),
-      };
+
+      if (candidateDriver || selectedUser) {
+        order.lastMileDeliveryAgent = {
+          agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
+          agentName: driverName,
+          agentPhone: driverPhone,
+          vehicleNumber: vehicleNumber,
+          assignedAt: new Date(),
+        };
+      }
     } else {
-      order.lastMileDeliveryAgent = null;
+      if (!order.lastMileDeliveryAgent || !order.lastMileDeliveryAgent.agentName) {
+        order.lastMileDeliveryAgent = null;
+      }
     }
 
     if (Array.isArray(order.items)) {
-      order.items.forEach((it, idx) => {
-        if (!it.assignedDriver || !it.assignedDriver.agentName || isDriverReassigned) {
-          it.assignedDriver = {
-            agentId: selectedUser?._id || candidateDriver?.userId || candidateDriver?._id,
-            agentName: driverName,
-            agentPhone: driverPhone,
-            vehicleNumber: vehicleNumber,
-            assignedAt: new Date(),
-          };
+      // Group items by origin hub ID to assign per-hub pickup drivers
+      const hubItemGroups = new Map();
+      const defaultHubIdStr = (order.destinationHubId?._id || order.destinationHubId || targetHubId || 'DEFAULT_HUB').toString();
+
+      order.items.forEach(it => {
+        let hubIdStr = it.originHubId?._id
+          ? it.originHubId._id.toString()
+          : (it.originHubId
+            ? (typeof it.originHubId === 'object' ? it.originHubId.toString() : it.originHubId)
+            : (it.cropListingId?.assignedHub?._id
+              ? it.cropListingId.assignedHub._id.toString()
+              : (it.cropListingId?.assignedHub
+                ? it.cropListingId.assignedHub.toString()
+                : defaultHubIdStr)));
+
+        if (!hubIdStr || hubIdStr === '[object Object]') {
+          hubIdStr = defaultHubIdStr;
         }
-        // Ensure distinct 4-digit pickup OTP per farmer item (regenerate on reassignment if not verified)
-        if (!it.pickupOtp || (isDriverReassigned && !it.driverPickupOtpVerified)) {
-          it.pickupOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
-        }
-        if (isReadyForLastMileStage && ['dest_qc_approved', 'quality_approved', 'received_at_dest_hub'].includes(it.itemStatus)) {
-          it.itemStatus = 'ready_for_last_mile';
-        }
+
+        if (!hubItemGroups.has(hubIdStr)) hubItemGroups.set(hubIdStr, []);
+        hubItemGroups.get(hubIdStr).push(it);
       });
+
+      for (const [hubIdStr, itemsInHub] of hubItemGroups.entries()) {
+        const filterHubId = options.targetHubId ? options.targetHubId.toString() : null;
+        if (filterHubId && hubIdStr !== filterHubId) continue;
+
+        // Check if ALL items in this origin hub group have completed farmer response (accepted or declined)
+        const pendingInHub = itemsInHub.filter(i => i.itemStatus === 'placed' || !i.itemStatus);
+        const acceptedInHub = itemsInHub.filter(i => i.itemStatus !== 'declined_by_seller' && i.itemStatus !== 'placed' && i.itemStatus);
+
+        // STRICT GUARANTEE: Wait until 100% of farmers in this origin hub group respond (pendingInHub.length === 0)
+        if (pendingInHub.length === 0 && acceptedInHub.length > 0) {
+          // Check if ANY item in this origin hub group already has an assigned driver
+          const existingDriverItem = itemsInHub.find(i => i.assignedDriver && i.assignedDriver.agentName && i.assignedDriver.agentId);
+
+          let hubDriver = candidateDriver;
+          let hubUser = selectedUser;
+          let hubDriverName = driverName;
+          let hubDriverPhone = driverPhone;
+          let hubVehicleNumber = vehicleNumber;
+
+          if (existingDriverItem) {
+            // Reuse existing assigned 1st-mile driver across ALL items in this origin hub group
+            const ed = existingDriverItem.assignedDriver;
+            const sharedOtp = existingDriverItem.pickupOtp || (Math.floor(1000 + Math.random() * 9000)).toString();
+            itemsInHub.forEach(it => {
+              if (it.itemStatus !== 'declined_by_seller') {
+                it.assignedDriver = {
+                  agentId: ed.agentId,
+                  agentName: ed.agentName,
+                  agentPhone: ed.agentPhone,
+                  vehicleNumber: ed.vehicleNumber,
+                  assignedAt: ed.assignedAt || new Date()
+                };
+                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
+                  it.pickupOtp = sharedOtp;
+                }
+              }
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+                it.itemStatus = 'ready_for_last_mile';
+              }
+            });
+          } else {
+            // Resolve 1st-mile driver once for all items in this origin hub group
+            if (hubIdStr && hubIdStr !== 'DEFAULT_HUB') {
+              const hubCargoWeightKg = itemsInHub.reduce((sum, it) => {
+                const qty = Number(it.quantity) || 1;
+                const u = (it.unit || 'quintal').toLowerCase();
+                return sum + (qty * (u === 'kg' ? 1 : 100));
+              }, 0);
+
+              const res = await resolveDriverForHub(hubIdStr, hubCargoWeightKg);
+              if (res && (res.candidateDriver || res.selectedUser)) {
+                hubDriver = res.candidateDriver;
+                hubUser = res.selectedUser;
+                hubDriverName = res.driverName;
+                hubDriverPhone = res.driverPhone;
+                hubVehicleNumber = res.vehicleNumber;
+              }
+            }
+
+            const sharedDriverObj = {
+              agentId: hubUser?._id || hubDriver?.userId || hubDriver?._id,
+              agentName: hubDriverName,
+              agentPhone: hubDriverPhone,
+              vehicleNumber: hubVehicleNumber,
+              assignedAt: new Date(),
+            };
+            const sharedOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
+
+            itemsInHub.forEach(it => {
+              if (it.itemStatus !== 'declined_by_seller') {
+                it.assignedDriver = { ...sharedDriverObj };
+                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
+                  it.pickupOtp = sharedOtp;
+                }
+              }
+              if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+                it.itemStatus = 'ready_for_last_mile';
+              }
+            });
+          }
+        }
+      }
       order.markModified('items');
     }
 
@@ -319,7 +508,9 @@ async function autoAssignHybridTransporter(orderOrId) {
 
     order.markModified('lastMileDeliveryAgent');
     order.markModified('orderStatus');
-    await order.save();
+    if (!skipSave) {
+      await order.save();
+    }
 
     // Create persistent Notification record in MongoDB for driver reconnect sync
     try {

@@ -347,8 +347,8 @@ orderSchema.pre('save', function (next) {
     this.items.forEach((item) => {
       const sKey = (item.sellerId ? item.sellerId.toString() : null) || item.sellerName || 'default_seller';
       if (!sellerOtpMap.has(sKey)) {
-        if (item.pickupOtp && item.pickupOtp.length === 4) {
-          sellerOtpMap.set(sKey, item.pickupOtp);
+        if (item.pickupOtp && item.pickupOtp.toString().trim().length >= 4) {
+          sellerOtpMap.set(sKey, item.pickupOtp.toString().trim());
         } else {
           sellerOtpMap.set(sKey, generateOtp());
         }

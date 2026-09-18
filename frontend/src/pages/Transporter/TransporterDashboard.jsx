@@ -129,11 +129,36 @@ export default function TransporterDashboard() {
     }
   };
 
-  const isPickupJob = activeTrip?.jobMode === 'pickup';
+  // Hydrate completedFarmerIds from backend activeTrip & localStorage across page refreshes
+  useEffect(() => {
+    if (activeTrip) {
+      const tripId = activeTrip.orderId || activeTrip.id || 'default';
+      const stored = localStorage.getItem(`khet_setu_completed_farmers_${tripId}`);
+      let localCompleted = [];
+      if (stored) {
+        try { localCompleted = JSON.parse(stored); } catch (e) {}
+      }
+
+      const backendVerified = Array.isArray(activeTrip.farmerPickups)
+        ? activeTrip.farmerPickups
+            .filter(f => f.isCollected || f.driverPickupOtpVerified)
+            .flatMap(f => [f.id, f.itemId])
+            .filter(Boolean)
+        : [];
+
+      const merged = Array.from(new Set([...localCompleted, ...backendVerified]));
+      if (merged.length > 0) {
+        setCompletedFarmerIds(prev => Array.from(new Set([...prev, ...merged])));
+      }
+    }
+  }, [activeTrip]);
+
+  const isLastMileTrip = activeTrip?.legType === 'last_mile' || activeTrip?.jobMode === 'delivery';
+  const isPickupJob = activeTrip?.jobMode === 'pickup' && !isLastMileTrip;
   const manifest = activeTrip?.manifest || {};
 
-  // Build batch farmer pickups list
-  const rawFarmerPickups = activeTrip?.farmerPickups || (manifest.items || []).map((it, idx) => ({
+  // Build batch farmer pickups list (strictly empty for Last-Mile delivery)
+  const rawFarmerPickups = isLastMileTrip ? [] : (activeTrip?.farmerPickups || (manifest.items || []).map((it, idx) => ({
     id: it.farmerId || `farmer_${idx + 1}`,
     farmerName: it.farmerName || it.sellerName || `Farmer #${idx + 1}`,
     farmerPhone: it.farmerPhone || activeTrip?.origin?.phone || '9876543210',
@@ -141,21 +166,49 @@ export default function TransporterDashboard() {
     cropName: it.cropName || 'Fresh Produce',
     quantityKg: it.quantityKg || it.quantity || 100,
     pickupOtp: it.pickupOtp || activeTrip?.farmPickupOtp || '4182',
-  }));
+  })));
+
+  // Sort rawFarmerPickups according to OR-Tools optimized stops sequence
+  const optStops = activeTrip?.optimizedRoute?.stops || [];
+  const farmerStopsOrder = optStops
+    .filter(s => s.type !== 'hub' && s.type !== 'depot' && s.type !== 'transporter' && s.id !== 'TRANSPORTER_START')
+    .map(s => String(s.id || s.itemId));
+
+  let sortedFarmerPickups = [...rawFarmerPickups];
+  if (farmerStopsOrder.length > 0) {
+    sortedFarmerPickups.sort((a, b) => {
+      const idA = String(a.itemId || a.id);
+      const idB = String(b.itemId || b.id);
+      const idxA = farmerStopsOrder.indexOf(idA);
+      const idxB = farmerStopsOrder.indexOf(idB);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return 0;
+    });
+  }
 
   // Filter pending farmer pickups (vanishes when verified)
-  const pendingFarmerPickups = rawFarmerPickups.filter(f => !completedFarmerIds.includes(f.id));
-  const areAllPickupsCompleted = isPickupJob ? pendingFarmerPickups.length === 0 : true;
+  const pendingFarmerPickups = isLastMileTrip ? [] : sortedFarmerPickups.filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId));
+  const areAllPickupsCompleted = isLastMileTrip ? true : (isPickupJob ? pendingFarmerPickups.length === 0 : true);
 
   // Update trip status progression & handle verified farmer removal
   const handleMilestoneUpdate = (newStatus, verifiedFarmer = null) => {
     let effectiveStatus = newStatus;
 
-    if (verifiedFarmer && verifiedFarmer.id) {
-      setCompletedFarmerIds(prev => [...prev, verifiedFarmer.id]);
-      const remainingCount = pendingFarmerPickups.filter(f => f.id !== verifiedFarmer.id).length;
+    if (verifiedFarmer && (verifiedFarmer.id || verifiedFarmer.itemId)) {
+      const farmerIdsToMark = [verifiedFarmer.id, verifiedFarmer.itemId].filter(Boolean);
+      setCompletedFarmerIds(prev => {
+        const nextList = Array.from(new Set([...prev, ...farmerIdsToMark]));
+        const tripId = activeTrip?.orderId || activeTrip?.id || 'default';
+        try { localStorage.setItem(`khet_setu_completed_farmers_${tripId}`, JSON.stringify(nextList)); } catch (e) {}
+        return nextList;
+      });
+      const remainingCount = pendingFarmerPickups.filter(f => f.id !== verifiedFarmer.id && f.itemId !== verifiedFarmer.itemId).length;
       if (remainingCount === 0) {
-        effectiveStatus = 'picked_up'; // Unlock Hub Drop leg!
+        effectiveStatus = 'picked_up'; // All farmers collected -> Unlock Hub Drop leg!
+      } else {
+        effectiveStatus = activeTrip?.legStatus || 'assigned'; // Farmers remaining -> Stay in farm collection stage!
       }
     }
 
@@ -188,12 +241,17 @@ export default function TransporterDashboard() {
 
   const currentStatusIdx = statusSteps.findIndex((s) => s.key === activeTrip?.legStatus);
 
-  // Next target based on whether all farmer pickups are complete
-  const nextTarget = (isPickupJob && !areAllPickupsCompleted)
-    ? (pendingFarmerPickups[0] ? { title: pendingFarmerPickups[0].address, phone: pendingFarmerPickups[0].farmerPhone, contactPerson: pendingFarmerPickups[0].farmerName, type: 'farm' } : activeTrip?.origin)
-    : activeTrip?.destination;
+  // Last-Mile 2-Stage Handover check: Stage 1 = Mandi Hub Pickup, Stage 2 = Buyer Doorstep Delivery
+  const isHubPickupPendingForLastMile = isLastMileTrip && (activeTrip?.legStatus === 'assigned' || !['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip?.legStatus));
 
-  const isNextTargetOrigin = isPickupJob && !areAllPickupsCompleted;
+  // Next target based on whether Last-Mile Hub pickup is complete or all farmer pickups are complete
+  const nextTarget = isLastMileTrip
+    ? (isHubPickupPendingForLastMile ? activeTrip?.origin : activeTrip?.destination)
+    : ((isPickupJob && !areAllPickupsCompleted)
+        ? (pendingFarmerPickups[0] ? { title: pendingFarmerPickups[0].address, phone: pendingFarmerPickups[0].farmerPhone, contactPerson: pendingFarmerPickups[0].farmerName, type: 'farm' } : activeTrip?.origin)
+        : activeTrip?.destination);
+
+  const isNextTargetOrigin = isLastMileTrip ? isHubPickupPendingForLastMile : (isPickupJob && !areAllPickupsCompleted);
 
   const nextAddress = nextTarget?.address || {};
   const fullAddressString = typeof nextAddress === 'string' && nextAddress
@@ -321,6 +379,7 @@ export default function TransporterDashboard() {
         <div className="lg:col-span-8 space-y-4">
           <TransporterNavMap
             activeTrip={activeTrip}
+            completedFarmerIds={completedFarmerIds}
             lang={lang}
             onMilestoneUpdate={handleMilestoneUpdate}
           />
@@ -337,25 +396,44 @@ export default function TransporterDashboard() {
                       : `🌾 Hub Cluster Farmer Pickups (${pendingFarmerPickups.length} Remaining)`}
                   </h4>
                 </div>
-                <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full border border-amber-200">
-                  {lang === 'hi' ? 'किसी भी किसान का चयन करें' : 'Select Any Farmer to Pick Up'}
+                <span className="text-[10px] font-extrabold text-amber-900 bg-amber-100 px-2.5 py-1 rounded-full border border-amber-300 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3 text-amber-600" />
+                  <span>
+                    {lang === 'hi' ? '⚡ OR-Tools रूट ऑप्टिमाइज्ड अनुशंसित क्रम' : '⚡ OR-Tools Route Optimized Sequence (Recommended Order)'}
+                  </span>
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {pendingFarmerPickups.map((farmer) => (
+                {pendingFarmerPickups.map((farmer, fIdx) => (
                   <div 
                     key={farmer.id}
-                    className="p-4 rounded-2xl bg-white border border-amber-200/90 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-3"
+                    className={`p-4 rounded-2xl bg-white border transition-all flex flex-col justify-between space-y-3 ${
+                      fIdx === 0 
+                        ? 'border-emerald-400 ring-2 ring-emerald-100 shadow-sm' 
+                        : 'border-amber-200/90 shadow-2xs'
+                    }`}
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1 flex-wrap">
+                        {fIdx === 0 ? (
+                          <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-600 text-white px-2 py-0.5 rounded-md shadow-2xs flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-emerald-200" />
+                            <span>{lang === 'hi' ? '⭐ अगला अनुशंसित स्टॉप (#1)' : '⭐ Recommended Next Stop (#1)'}</span>
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                            {lang === 'hi' ? `स्टॉप #${fIdx + 1}` : `Stop #${fIdx + 1}`}
+                          </span>
+                        )}
+                        <span className="text-[10px] font-mono font-black bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200">
+                          {farmer.quantityKg} kg
+                        </span>
+                      </div>
+                      <div className="pt-1">
                         <span className="font-extrabold text-slate-900 text-xs flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>{farmer.farmerName}</span>
-                        </span>
-                        <span className="text-[10px] font-mono font-black bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200">
-                          {farmer.quantityKg} kg
                         </span>
                       </div>
                       <p className="text-[11px] font-medium text-slate-600 truncate">{farmer.address}</p>
@@ -441,7 +519,7 @@ export default function TransporterDashboard() {
                 >
                   <Package className="w-4 h-4" />
                   <span>
-                    {lang === 'hi' ? '1. हब पिकअप OTP दर्ज करें' : '1. Enter Hub Pickup OTP'}
+                    {lang === 'hi' ? '1. हब पिकअप OTP दर्ज करें (मंडी हब)' : '1. Enter Pickup OTP at Mandi Hub'}
                   </span>
                 </button>
               )}
@@ -460,7 +538,7 @@ export default function TransporterDashboard() {
                   <span>
                     {isPickupJob
                       ? (lang === 'hi' ? '2. गंतव्य हब डिलीवरी OTP' : '2. Enter Destination Hub Delivery OTP')
-                      : (lang === 'hi' ? '2. ग्राहक डिलीवरी OTP' : '2. Enter Buyer Delivery OTP')}
+                      : (lang === 'hi' ? '2. ग्राहक ड्रॉप OTP दर्ज करें (खरीदार स्थान)' : '2. Enter Drop OTP at Buyer Doorstep')}
                   </span>
                 </button>
               )}
