@@ -21,3 +21,6 @@ scripts/probe_err.txt
 # Stitched-price experiment artifacts (local, not committed)
 data/_gbt_stitched_h*.joblib
 data/stitched_retrain_report.json
+
+# Adaptive forecast registry and per-series GBT artifacts (generated at runtime)
+data/adaptive_forecasting/

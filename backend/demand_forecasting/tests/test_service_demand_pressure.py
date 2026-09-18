@@ -213,7 +213,7 @@ class TestDemandPressureWiring(unittest.TestCase):
         self.assertTrue(resp.price_forecasts)
         self.assertEqual(
             resp.price_forecasts[0].model_path,
-            "deterministic:MA3",
+            "adaptive:ma3",
         )
 
         self.assertIsNotNone(resp.demand_pressure)
@@ -297,7 +297,7 @@ class TestDemandPressureWiring(unittest.TestCase):
 
         self.assertEqual(
             price.price_forecasts[0].model_path,
-            "deterministic:MA3",
+            "adaptive:ma3",
         )
         self.assertIsNone(
             price.demand_pressure

@@ -3,7 +3,7 @@ Production-facing forecasting service interface.
 
 Provides:
 
-  * deterministic modal-price forecasts using the causal trailing MA3 baseline
+  * adaptive modal-price forecasts selected from causal baselines and GBT
   * Market Demand Pressure outlook
   * data quality
   * provenance
@@ -27,7 +27,7 @@ import pandas as pd
 from .dataset import GapConfig, build_dataset
 from .demand_pressure import DEMAND_PRESSURE_DISCLAIMER, build_demand_pressure
 from .pressure_artifacts import pressure_artifact_path
-from .price_baseline import forecast_moving_average
+from .adaptive_forecasting import AdaptiveForecaster
 from .features import add_features
 from .model_gbt import load_model
 from .readiness import assess_series
@@ -325,18 +325,23 @@ class ForecastService:
     """Serves price, pressure, freshness, and quality forecasts."""
 
     def __init__(
-                self,
-                db_path: str = DEFAULT_DB_PATH,
-                pressure_data_dir: str = DEFAULT_PRESSURE_DATA_DIR,
-                gap_cfg: Optional[GapConfig] = None,
-                max_staleness_days: int = 7,
-            ) -> None:
+        self,
+        db_path: str = DEFAULT_DB_PATH,
+        pressure_data_dir: str = DEFAULT_PRESSURE_DATA_DIR,
+        gap_cfg: Optional[GapConfig] = None,
+        max_staleness_days: int = 7,
+        adaptive_registry_dir: Optional[str] = None,
+    ) -> None:
         self.db_path = db_path
         self.pressure_data_dir = pressure_data_dir
         self.gap_cfg = gap_cfg or GapConfig()
         # A model whose inference state is older than this many days relative
         # to the latest available market data is reported as stale.
         self.max_staleness_days = max_staleness_days
+        self.adaptive_registry_dir = (
+            adaptive_registry_dir
+            or os.path.join(os.path.dirname(os.path.abspath(self.db_path)), "adaptive_forecasting")
+        )
 
 
     def _load_artifact(self, path_fmt: str, horizon: int,
@@ -381,25 +386,33 @@ class ForecastService:
         return (normalize_market_name(t_parts[3])
                 == normalize_market_name(w_parts[3]))
 
-    def _dataset(self, ident: SeriesIdentifier) -> pd.DataFrame:
+    def _dataset(
+        self,
+        ident: SeriesIdentifier,
+        target: str = "modal_price",
+    ) -> pd.DataFrame:
         # The inference dataset is built exclusively from the configured
         # canonical source. Other sources are never concatenated into it.
         cfg = SeriesConfig(
             key=ident.key(),
-            target="modal_price",
+            target=target,
             source="agmarknet-direct",
         )
         try:
-            return build_dataset(cfg, db_path=self.db_path,
-                                 gap_cfg=self.gap_cfg)
+            return build_dataset(
+                cfg,
+                db_path=self.db_path,
+                gap_cfg=self.gap_cfg,
+            )
         except ValueError as ex:
             if "No canonical observations" in str(ex):
                 raise ValueError(
                     f"No AGMARKNET-direct observations for series "
                     f"{ident.label()} in {self.db_path!r}; "
-                    "cannot build an inference dataset."
+                    f"cannot build a {target} inference dataset."
                 ) from ex
             raise
+
 
     def _freshness(
         self,
@@ -544,33 +557,21 @@ class ForecastService:
 
     # ------------------------------------------------------------ public API
     def _price_points(self, ident, base, horizons, include_intermediate=False):
-        requested_horizons = sorted(
-            set(int(x) for x in horizons)
-        )
-
+        requested_horizons = sorted(set(int(x) for x in horizons))
         if not requested_horizons:
-            raise ValueError(
-                "at least one price forecast horizon is required"
-            )
-
-        max_horizon = max(requested_horizons)
+            raise ValueError("at least one price forecast horizon is required")
+        if any(h < 1 for h in requested_horizons):
+            raise ValueError("forecast horizons must be positive integers")
 
         observed_frame = base.loc[
             (base["value_status"] == "observed")
             & base["modal_price"].notna(),
             ["date", "modal_price"],
         ]
-
-        observed = (
-            observed_frame["modal_price"]
-            .astype(float)
-            .tolist()
-        )
-
-        if len(observed) < 3:
+        if len(observed_frame) < 3:
             raise ValueError(
                 "At least 3 observed modal-price values are required "
-                "for deterministic MA3 forecasting."
+                "for adaptive forecasting."
             )
 
         price_history = [
@@ -581,34 +582,34 @@ class ForecastService:
             for _, row in observed_frame.tail(4).iterrows()
         ]
 
-        as_of = pd.Timestamp(base["date"].iloc[-1])
-        as_of_str = str(as_of.date())
+        forecast_horizons = (
+            list(range(1, max(requested_horizons) + 1))
+            if include_intermediate
+            else requested_horizons
+        )
+        forecaster = AdaptiveForecaster(
+            self.adaptive_registry_dir,
+            gap_method=self.gap_cfg.method,
+            short_gap_max=self.gap_cfg.short_gap_max,
+        )
+        adaptive = forecaster.forecast(
+            base,
+            series_label=ident.label(),
+            target="modal_price",
+            horizons=forecast_horizons,
+        )
 
         points = []
         prov = []
-
-        rolling_values = list(observed)
-
-        for h in range(1, max_horizon + 1):
-            predicted = round(
-                sum(rolling_values[-3:]) / 3.0,
-                2,
-            )
-
-            rolling_values.append(predicted)
-
-            target_date = (
-                as_of + pd.Timedelta(days=h)
-            ).date()
-
+        for item in adaptive:
             points.append(
                 ForecastPoint(
-                    horizon_days=h,
+                    horizon_days=item["horizon_days"],
                     target="modal_price",
-                    as_of_date=as_of_str,
-                    target_date=str(target_date),
-                    predicted_value=predicted,
-                    model_path="deterministic:MA3",
+                    as_of_date=item["as_of_date"],
+                    target_date=item["target_date"],
+                    predicted_value=round(max(0.0, item["predicted_value"]), 2),
+                    model_path=f"adaptive:{item['model']}",
                     lower_bound=None,
                     upper_bound=None,
                     interval_method=None,
@@ -617,70 +618,39 @@ class ForecastService:
                     interval_is_empirical=False,
                 )
             )
-
             prov.append(
                 Provenance(
                     series_label=ident.label(),
-                    model_path="deterministic:MA3",
+                    model_path=f"adaptive:{item['model']}",
                     artifact_series_label=ident.label(),
-                    horizon_days=h,
+                    horizon_days=item["horizon_days"],
                     model_params={
-                        "method": "trailing_moving_average",
-                        "window_days": 3,
-                        "recursive": True,
-                        "arrival_features": False,
+                        "adaptive": True,
+                        "selected_model": item["model"],
+                        "promotion_threshold_pct": 5.0,
+                        "walk_forward_mae": item["mae"],
+                        "evaluated_models_mae": item["evaluated_models"],
+                        "data_fingerprint": item["fingerprint"],
+                        "target": "modal_price",
                     },
                     seed=42,
                     train_time_sec=0.0,
-                    split_sizes={
-                        "train": 0,
-                        "validation": 0,
-                        "test": 0,
-                    },
-                    imputation={
-                        "price_imputed": 0,
-                        "arrival_imputed": 0,
-                    },
-                    feature_names=[
-                        "modal_price_observed_history"
-                    ],
+                    split_sizes={"train": 0, "validation": 0, "test": item.get("n_eval", 0)},
+                    imputation={"price_imputed": 0, "arrival_imputed": 0},
+                    feature_names=[],
                     top_feature_importance={},
                     include_arrivals_features=False,
                 )
             )
 
         if include_intermediate:
-            selected_points = points
-            selected_prov = prov
-        else:
-            requested = set(requested_horizons)
-
-            selected_indices = [
-                index
-                for index, point in enumerate(points)
-                if point.horizon_days in requested
-            ]
-
-            selected_points = [
-                points[index]
-                for index in selected_indices
-            ]
-
-            selected_prov = [
-                prov[index]
-                for index in selected_indices
-            ]
-
-        return (
-            selected_points,
-            selected_prov,
-            price_history,
-        )
+            return points, prov, price_history
+        return points, prov, price_history
 
     def price_forecast(self, ident: SeriesIdentifier,
                        horizons: Sequence[int] = (1, 3, 7),
                        include_quality: bool = True) -> ForecastResponse:
-        """Serve deterministic AGMARKNET-direct MA3 modal-price forecasts."""
+        """Serve adaptive AGMARKNET-direct modal-price forecasts."""
         base = self._dataset(ident)
         quality = self._quality(ident, base) if include_quality else None
         fresh = self._freshness(ident)
@@ -711,7 +681,7 @@ class ForecastService:
         """Serve the full market outlook: price + pressure + freshness.
 
         AGMARKNET-direct is the source of truth for:
-        - modal_price forecasts using the deterministic causal MA3 baseline
+        - modal_price forecasts selected adaptively from Last Value, MA3, MA7, and GBT
         - Market Demand Pressure
         - current-series freshness and data quality
 

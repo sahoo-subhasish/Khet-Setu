@@ -25,7 +25,9 @@ if _DIR not in sys.path:
     sys.path.insert(0, _DIR)
 
 from forecasting.arrival_outlook import build_arrival_outlook  # noqa: E402
-from forecasting.dataset import GapConfig  # noqa: E402
+from forecasting.adaptive_forecasting import AdaptiveForecaster  # noqa: E402
+from forecasting.dataset import GapConfig, build_dataset  # noqa: E402
+from forecasting.series import SeriesConfig, SeriesKey  # noqa: E402
 from forecasting.service import (  # noqa: E402
     ForecastService,
     ModelNotAvailableError,
@@ -497,27 +499,68 @@ def _run_forecast(
     # This endpoint is deliberately summary-free.
     payload["summary"] = None
 
-    # Deterministic arrival outlook is part of the
-    # forecast response and does not involve Gemini.
+    # Adaptive arrival forecasting is deterministic and does not involve Gemini.
+    # If the adaptive layer cannot build a dataset, retain the legacy arrival
+    # outlook as a final non-ML safety net.
     try:
-        arrival_outlook = build_arrival_outlook(
-            DB_PATH,
-            commodity=ident.commodity,
-            state=ident.state,
-            district=ident.district,
-            market=ident.market,
-            horizon_days=max(horizons),
+        arrival_cfg = SeriesConfig(
+            key=SeriesKey(
+                commodity=ident.commodity,
+                state=ident.state,
+                district=ident.district,
+                market=ident.market,
+                variety=ident.variety,
+                grade=ident.grade,
+            ),
+            target="arrival_quantity",
+            horizons=horizons,
         )
+        arrival_base = build_dataset(
+            arrival_cfg,
+            db_path=DB_PATH,
+            gap_cfg=GapConfig(),
+        )
+        adaptive = AdaptiveForecaster(
+            os.path.join(os.path.dirname(DB_PATH), "adaptive_forecasting"),
+        )
+        arrival_items = adaptive.forecast(
+            arrival_base,
+            series_label=ident.label(),
+            target="arrival_quantity",
+            horizons=horizons,
+        )
+        payload["arrival_forecast"] = {
+            "method": "adaptive",
+            "latest_observed": {
+                "date": str(arrival_base.loc[arrival_base["value_status"] != "missing", "date"].iloc[-1].date()),
+                "quantity": float(arrival_base.loc[arrival_base["value_status"] != "missing", "target"].iloc[-1]),
+            },
+            "forecast": [
+                {
+                    "date": item["target_date"],
+                    "expected_quantity": round(max(0.0, item["predicted_value"]), 1),
+                    "horizon_days": item["horizon_days"],
+                    "model": item["model"],
+                    "mae": item["mae"],
+                }
+                for item in arrival_items
+            ],
+            "horizon_days": max(horizons),
+        }
     except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "arrival outlook failed: %s",
-            exc,
-        )
-        arrival_outlook = None
-
-    payload["arrival_forecast"] = (
-        arrival_outlook
-    )
+        logger.warning("adaptive arrival forecast failed; using legacy fallback: %s", exc)
+        try:
+            payload["arrival_forecast"] = build_arrival_outlook(
+                DB_PATH,
+                commodity=ident.commodity,
+                state=ident.state,
+                district=ident.district,
+                market=ident.market,
+                horizon_days=max(horizons),
+            )
+        except Exception as fallback_exc:  # noqa: BLE001
+            logger.warning("arrival fallback failed: %s", fallback_exc)
+            payload["arrival_forecast"] = None
 
     return _respond(
         payload

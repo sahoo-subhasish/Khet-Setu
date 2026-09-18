@@ -305,7 +305,7 @@ class TestFreshness(unittest.TestCase):
         )
         self.assertEqual(
             out.price_forecasts[0].model_path,
-            "deterministic:MA3",
+            "adaptive:ma3",
         )
 
     def test_dpi_current_when_arrivals_are_fresh(self):
@@ -407,7 +407,7 @@ class TestFreshness(unittest.TestCase):
             out.demand_pressure.unavailable_reason
         )
 
-    def test_price_forecast_is_deterministic_ma3(self):
+    def test_price_forecast_defaults_to_safe_ma3(self):
         _write_db(self.db)
 
         service = _service(self.db)
@@ -422,7 +422,7 @@ class TestFreshness(unittest.TestCase):
         )
         self.assertTrue(
             all(
-                point.model_path == "deterministic:MA3"
+                point.model_path == "adaptive:ma3"
                 for point in out.price_forecasts
             )
         )
