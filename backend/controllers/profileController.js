@@ -69,37 +69,6 @@ const autoAssignNearestHub = async (address) => {
 const autoAssignHubToUnassignedUsers = async (hub) => {
   try {
     if (!hub || hub.status !== 'active') return;
-
-    // Fetch all farmers and FPOs
-    const farmers = await Farmer.find({});
-    const fpos = await Fpo.find({});
-    const allUsers = [...farmers, ...fpos];
-
-    for (const entity of allUsers) {
-      if (!entity.address) continue;
-
-      // Re-evaluate the closest active Hub for this entity's address
-      const nearestHubId = await autoAssignNearestHub(entity.address);
-
-      if (nearestHubId && String(entity.assignedHub) !== String(nearestHubId)) {
-        entity.assignedHub = nearestHubId;
-        await entity.save();
-        console.log(`📌 Re-assigned nearest Hub (ID: ${nearestHubId}) to user ID: ${entity._id}`);
-        try {
-          const CropListing = require('../models/marketplace/CropListing');
-          const sellerUserId = entity.userId || entity._id;
-          const updateFields = { assignedHub: nearestHubId };
-          if (entity.address) updateFields.location = entity.address;
-          await CropListing.updateMany(
-            { sellerId: sellerUserId },
-            { $set: updateFields }
-          );
-          console.log(`🌾 Cascaded nearest Hub (ID: ${nearestHubId}) to crop listings of seller: ${sellerUserId}`);
-        } catch (cropErr) {
-          console.warn('⚠️ Error cascading nearest Hub to CropListings:', cropErr.message);
-        }
-      }
-    }
   } catch (err) {
     console.warn('⚠️ Error in autoAssignHubToUnassignedUsers:', err.message);
   }
@@ -110,18 +79,13 @@ const autoAssignHubToUnassignedUsers = async (hub) => {
 // @access  Private
 const createFarmerProfile = async (req, res, next) => {
   try {
-    const { fullName, address, farmSize, farmSizeUnit, aadhaarNumber, verification, assignedHub } = req.body;
+    const { fullName, address, farmSize, farmSizeUnit, aadhaarNumber, verification } = req.body;
 
     if (fullName) {
       await User.findByIdAndUpdate(req.user._id, { name: fullName });
     }
 
     const cleanAddress = sanitizeAddress(address);
-    // Always compute and assign the nearest active Hub for the farmer's location, even if an older hub exists
-    let finalAssignedHub = cleanAddress ? await autoAssignNearestHub(cleanAddress) : undefined;
-    if (!finalAssignedHub) {
-      finalAssignedHub = sanitizeObjectId(assignedHub);
-    }
 
     const profileData = {
       userId: req.user._id,
@@ -130,7 +94,6 @@ const createFarmerProfile = async (req, res, next) => {
       farmSize: Number(farmSize) || 0,
       farmSizeUnit: farmSizeUnit || 'acre',
       aadhaarNumber: aadhaarNumber || undefined,
-      assignedHub: finalAssignedHub,
     };
 
     if (verification) {
@@ -144,21 +107,6 @@ const createFarmerProfile = async (req, res, next) => {
     );
 
     console.log('✅ Farmer Document Saved Successfully in MongoDB Atlas:', farmer._id);
-    if (finalAssignedHub) {
-      console.log('📍 Auto-Assigned Nearest Hub ID to Farmer:', finalAssignedHub);
-      try {
-        const CropListing = require('../models/marketplace/CropListing');
-        const updateFields = { assignedHub: finalAssignedHub };
-        if (cleanAddress) updateFields.location = cleanAddress;
-        const cascadeRes = await CropListing.updateMany(
-          { sellerId: req.user._id },
-          { $set: updateFields }
-        );
-        console.log(`🌾 Cascade updated assignedHub to ${finalAssignedHub} on ${cascadeRes.modifiedCount} crop listing(s) for farmer ${req.user._id}`);
-      } catch (cropErr) {
-        console.warn('⚠️ Error cascading assignedHub to crop listings:', cropErr.message);
-      }
-    }
 
     res.status(200).json({
       success: true,
@@ -176,7 +124,7 @@ const createFarmerProfile = async (req, res, next) => {
 // @access  Private
 const createFpoProfile = async (req, res, next) => {
   try {
-    const { fpoName, registrationNumber, address, totalFarmersCount, gstin, contactPerson, aadhaarNumber, verification, assignedHub } = req.body;
+    const { fpoName, registrationNumber, address, totalFarmersCount, gstin, contactPerson, aadhaarNumber, verification } = req.body;
 
     const displayName = fpoName || (contactPerson && contactPerson.name);
     if (displayName) {
@@ -184,11 +132,6 @@ const createFpoProfile = async (req, res, next) => {
     }
 
     const cleanAddress = sanitizeAddress(address);
-    // Always compute and assign the nearest active Hub for the FPO's location, even if an older hub exists
-    let finalAssignedHub = cleanAddress ? await autoAssignNearestHub(cleanAddress) : undefined;
-    if (!finalAssignedHub) {
-      finalAssignedHub = sanitizeObjectId(assignedHub);
-    }
 
     const profileData = {
       userId: req.user._id,
@@ -197,7 +140,6 @@ const createFpoProfile = async (req, res, next) => {
       address: cleanAddress,
       totalFarmersCount: totalFarmersCount || 0,
       gstin: gstin || undefined,
-      assignedHub: finalAssignedHub,
     };
 
     if (contactPerson) {
@@ -225,21 +167,6 @@ const createFpoProfile = async (req, res, next) => {
     );
 
     console.log('✅ FPO Document Saved Successfully in MongoDB Atlas:', fpo._id);
-    if (finalAssignedHub) {
-      console.log('📍 Auto-Assigned Nearest Hub ID to FPO:', finalAssignedHub);
-      try {
-        const CropListing = require('../models/marketplace/CropListing');
-        const updateFields = { assignedHub: finalAssignedHub };
-        if (cleanAddress) updateFields.location = cleanAddress;
-        const cascadeRes = await CropListing.updateMany(
-          { sellerId: req.user._id },
-          { $set: updateFields }
-        );
-        console.log(`🌾 Cascade updated assignedHub to ${finalAssignedHub} on ${cascadeRes.modifiedCount} crop listing(s) for FPO ${req.user._id}`);
-      } catch (cropErr) {
-        console.warn('⚠️ Error cascading assignedHub to crop listings:', cropErr.message);
-      }
-    }
 
     res.status(200).json({
       success: true,
@@ -257,7 +184,7 @@ const createFpoProfile = async (req, res, next) => {
 // @access  Private
 const createIndustrialBuyerProfile = async (req, res, next) => {
   try {
-    const { companyName, registrationNumber, gstin, businessType, address, monthlyRequirementQuintals, verification, assignedHub } = req.body;
+    const { companyName, registrationNumber, gstin, businessType, address, monthlyRequirementQuintals, verification } = req.body;
 
     if (companyName) {
       await User.findByIdAndUpdate(req.user._id, { name: companyName });
@@ -271,7 +198,6 @@ const createIndustrialBuyerProfile = async (req, res, next) => {
       businessType: businessType || 'food_processing',
       address: sanitizeAddress(address),
       monthlyRequirementQuintals,
-      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (verification) {
@@ -339,7 +265,7 @@ const createIndividualBuyerProfile = async (req, res, next) => {
 // @access  Private
 const createDeliveryAgentProfile = async (req, res, next) => {
   try {
-    const { fullName, drivingLicenseNumber, aadhaarNumber, vehicleDetails, address, currentLocation, verification, assignedHub } = req.body;
+    const { fullName, drivingLicenseNumber, aadhaarNumber, vehicleDetails, address, currentLocation, verification } = req.body;
 
     if (fullName) {
       await User.findByIdAndUpdate(req.user._id, { name: fullName });
@@ -363,7 +289,6 @@ const createDeliveryAgentProfile = async (req, res, next) => {
         type: 'Point',
         coordinates: [Number(coords[0]) || 78.9629, Number(coords[1]) || 20.5937],
       },
-      assignedHub: sanitizeObjectId(assignedHub),
     };
 
     if (verification) {
@@ -477,36 +402,13 @@ const getMyFullProfile = async (req, res, next) => {
     let roleProfile = null;
 
     let [farmer, fpo, indBuyer, indvBuyer, delAgent, hub] = await Promise.all([
-      Farmer.findOne({ userId: user._id }).populate('assignedHub'),
-      Fpo.findOne({ userId: user._id }).populate('assignedHub'),
+      Farmer.findOne({ userId: user._id }),
+      Fpo.findOne({ userId: user._id }),
       IndustrialBuyer.findOne({ userId: user._id }),
       IndividualBuyer.findOne({ userId: user._id }),
-      DeliveryAgent.findOne({ userId: user._id }).populate('assignedHub'),
+      DeliveryAgent.findOne({ userId: user._id }),
       Hub.findOne({ $or: [{ managerId: user._id }, { userId: user._id }] }),
     ]);
-
-    // Auto-assign nearest active hub if profile address exists but assignedHub is missing
-    if (user.role === 'farmer' && farmer && farmer.address && (!farmer.assignedHub || !farmer.assignedHub._id)) {
-      const assignedHubDoc = await assignNearestHub(farmer.address.location, farmer.address);
-      if (assignedHubDoc) {
-        farmer.assignedHub = assignedHubDoc._id;
-        await farmer.save();
-        farmer = await Farmer.findOne({ userId: user._id }).populate('assignedHub');
-        try {
-          await CropListing.updateMany({ sellerId: user._id }, { $set: { assignedHub: assignedHubDoc._id, location: farmer.address } });
-        } catch (e) {}
-      }
-    } else if (user.role === 'fpo' && fpo && fpo.address && (!fpo.assignedHub || !fpo.assignedHub._id)) {
-      const assignedHubDoc = await assignNearestHub(fpo.address.location, fpo.address);
-      if (assignedHubDoc) {
-        fpo.assignedHub = assignedHubDoc._id;
-        await fpo.save();
-        fpo = await Fpo.findOne({ userId: user._id }).populate('assignedHub');
-        try {
-          await CropListing.updateMany({ sellerId: user._id }, { $set: { assignedHub: assignedHubDoc._id, location: fpo.address } });
-        } catch (e) {}
-      }
-    }
 
     if (user.role === 'farmer') roleProfile = farmer;
     else if (user.role === 'fpo') roleProfile = fpo;
@@ -632,6 +534,73 @@ const updateUserRole = async (req, res, next) => {
   }
 };
 
+// @desc    Permanently delete logged-in user account and all associated data from database
+// @route   DELETE /api/profile/delete-account
+// @access  Private
+const deleteAccount = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+    console.log(`🗑️ Initiating complete account purge for user ID: ${userId}`);
+
+    const Order = require('../models/marketplace/Order');
+    const Cart = require('../models/marketplace/Cart');
+
+    let Review = null;
+    try {
+      Review = require('../models/feedback/Review');
+    } catch (e) {}
+
+    // 1. Delete CropListings created by seller
+    const deletedCrops = await CropListing.deleteMany({ sellerId: userId });
+
+    // 2. Delete Orders associated with user (as buyer, seller, or driver)
+    const deletedOrders = await Order.deleteMany({
+      $or: [
+        { buyerId: userId },
+        { 'items.sellerId': userId },
+        { 'lastMileDeliveryAgent.agentId': userId },
+        { 'items.assignedDriver.agentId': userId },
+        { 'logisticsLegs.driverId': userId }
+      ]
+    });
+
+    // 3. Delete Cart & Reviews
+    await Cart.deleteMany({ buyerId: userId });
+    if (Review) {
+      await Review.deleteMany({
+        $or: [{ reviewerId: userId }, { sellerId: userId }]
+      }).catch(() => null);
+    }
+
+    // 4. Delete Role Profile Documents
+    await Farmer.deleteMany({ userId });
+    await Fpo.deleteMany({ userId });
+    await DeliveryAgent.deleteMany({ userId });
+    await IndustrialBuyer.deleteMany({ userId });
+    await IndividualBuyer.deleteMany({ userId });
+    await Hub.deleteMany({ userId });
+
+    // 5. Delete User account document
+    await User.findByIdAndDelete(userId);
+
+    // Clear authentication cookie if present
+    res.cookie('token', 'none', {
+      expires: new Date(Date.now() + 10 * 1000),
+      httpOnly: true,
+    });
+
+    console.log(`✅ User ${userId} purged cleanly (${deletedCrops.deletedCount} crops, ${deletedOrders.deletedCount} orders deleted).`);
+
+    res.status(200).json({
+      success: true,
+      message: 'Your account and all associated listings, orders, and data have been permanently deleted.',
+    });
+  } catch (error) {
+    console.error('❌ Account Deletion Error:', error.message);
+    next(error);
+  }
+};
+
 module.exports = {
   createFarmerProfile,
   createFpoProfile,
@@ -641,4 +610,5 @@ module.exports = {
   createHubProfile,
   getMyFullProfile,
   updateUserRole,
+  deleteAccount,
 };

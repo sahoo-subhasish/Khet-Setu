@@ -977,15 +977,15 @@ export default function OrderStatus() {
                         pickupAddressStr = 'Farmer Farm Location';
                       }
 
-                      const assignedHubObj = item?.originHubId || item?.cropListingId?.assignedHub || order?.originHubId || order?.destinationHubId;
+                      const assignedHubObj = order?.destinationHubId;
                       let assignedHubName = '';
                       if (typeof assignedHubObj === 'object' && assignedHubObj?.hubName) {
                         assignedHubName = assignedHubObj.hubName;
-                      } else if (typeof item?.originHub === 'string' && !item.originHub.toLowerCase().includes('agro') && !item.originHub.toLowerCase().includes('central mandi hub') && !item.originHub.toLowerCase().includes('regional wholesale hub')) {
-                        assignedHubName = item.originHub;
+                      } else if (typeof item?.originHub === 'string' && item.originHub.trim()) {
+                        assignedHubName = item.originHub.trim();
                       }
                       if (!assignedHubName) {
-                        assignedHubName = 'Assigned Regional Mandi Hub';
+                        assignedHubName = 'Bhubaneswar Central Mandi Hub';
                       }
 
                       return (
@@ -1032,7 +1032,7 @@ export default function OrderStatus() {
                                   <span className="text-slate-300">|</span>
                                   <span className="flex items-center gap-1">
                                     <Warehouse className="w-3.5 h-3.5 text-blue-600" />
-                                    <span>{lang === 'hi' ? 'आवंटित हब:' : 'Assigned Hub:'} <strong>{assignedHubName}</strong></span>
+                                    <span>{lang === 'hi' ? 'गंतव्य हब:' : 'Destination Hub:'} <strong>{assignedHubName}</strong></span>
                                   </span>
                                 </div>
                               </div>
@@ -1722,10 +1722,10 @@ export default function OrderStatus() {
                   <span className="font-bold text-slate-900 block truncate">{challanModalOrder.buyer?.name || 'Mandi Dealer'}</span>
                   <span className="text-slate-500 text-[10px] block truncate">
                     {(() => {
-                      const hubObj = challanModalOrder.items[0]?.originHubId || challanModalOrder.items[0]?.cropListingId?.assignedHub || challanModalOrder.destinationHubId;
+                      const hubObj = challanModalOrder.destinationHubId;
                       if (typeof hubObj === 'object' && hubObj?.hubName) return hubObj.hubName;
-                      if (typeof challanModalOrder.items[0]?.originHub === 'string' && !challanModalOrder.items[0].originHub.toLowerCase().includes('agro') && !challanModalOrder.items[0].originHub.toLowerCase().includes('central mandi hub')) return challanModalOrder.items[0].originHub;
-                      return 'Assigned Regional Mandi Hub';
+                      if (typeof challanModalOrder.items?.[0]?.originHub === 'string' && challanModalOrder.items[0].originHub.trim()) return challanModalOrder.items[0].originHub.trim();
+                      return 'Bhubaneswar Central Mandi Hub';
                     })()}
                   </span>
                 </div>
@@ -1879,11 +1879,11 @@ export default function OrderStatus() {
                 </div>
                 <div className="text-xs font-extrabold text-emerald-900 pl-5">
                   {(() => {
-                    const hubObj = farmerDispatchModalOrder.items?.[0]?.originHubId || farmerDispatchModalOrder.items?.[0]?.cropListingId?.assignedHub || farmerDispatchModalOrder.destinationHubId;
+                    const hubObj = farmerDispatchModalOrder.destinationHubId;
                     if (typeof hubObj === 'object' && hubObj?.hubName) return hubObj.hubName;
-                    if (typeof farmerDispatchModalOrder.destinationHub === 'string' && !farmerDispatchModalOrder.destinationHub.toLowerCase().includes('central mandi hub')) return farmerDispatchModalOrder.destinationHub;
-                    if (typeof farmerDispatchModalOrder.originHub === 'string' && !farmerDispatchModalOrder.originHub.toLowerCase().includes('central mandi hub')) return farmerDispatchModalOrder.originHub;
-                    return 'Assigned Regional Mandi Hub';
+                    if (typeof farmerDispatchModalOrder.destinationHub === 'string' && farmerDispatchModalOrder.destinationHub.trim()) return farmerDispatchModalOrder.destinationHub.trim();
+                    if (typeof farmerDispatchModalOrder.originHub === 'string' && farmerDispatchModalOrder.originHub.trim()) return farmerDispatchModalOrder.originHub.trim();
+                    return 'Bhubaneswar Central Mandi Hub';
                   })()}
                 </div>
               </div>

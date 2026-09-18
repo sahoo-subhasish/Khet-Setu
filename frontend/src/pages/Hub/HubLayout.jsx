@@ -91,9 +91,7 @@ export default function HubLayout() {
   const rawHubName = 
     actualRoleProfile?.hubName || 
     profileData?.profileData?.hubName || 
-    profileData?.hubName || 
-    actualUser?.assignedHub?.hubName || 
-    actualRoleProfile?.assignedHub?.hubName;
+    profileData?.hubName;
 
   const hubName = (rawHubName && rawHubName.trim())
     ? rawHubName.trim()
@@ -402,7 +400,7 @@ export default function HubLayout() {
                 {userName.charAt(0).toUpperCase()}
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">{userName}</span>
+                <span className="text-xs font-bold text-slate-800 truncate max-w-[180px] group-hover:text-emerald-800 transition-colors">{userName}</span>
                 <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{userPhone || (actualUser?.role ? actualUser.role.replace('_', ' ') : 'Hub Manager')}</span>
               </div>
             </button>

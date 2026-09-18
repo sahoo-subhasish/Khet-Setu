@@ -60,13 +60,17 @@ const createCropListing = async (req, res, next) => {
       status: 'active',
     });
 
-    // Mongoose pre('save') hook will auto-inherit seller's address, assignedHub, perishabilityLevel & maxDeliveryRadiusKm
+    // Mongoose pre('save') hook will auto-inherit seller's address, perishabilityLevel & maxDeliveryRadiusKm
     const savedCrop = await newListing.save();
+
+    const cropObj = savedCrop.toObject();
+    delete cropObj.assignedHub;
+    delete cropObj.originHub;
 
     res.status(201).json({
       success: true,
       message: 'Crop listing created successfully',
-      crop: savedCrop,
+      crop: cropObj,
     });
   } catch (error) {
     console.error('❌ Create Crop Listing Error:', error.message);
@@ -79,33 +83,20 @@ const createCropListing = async (req, res, next) => {
 // @access  Private
 const getMyCropListings = async (req, res, next) => {
   try {
-    // Sync active seller profile assignedHub to all owned crop listings
-    try {
-      const farmerProfile = await Farmer.findOne({ userId: req.user._id });
-      const fpoProfile = await Fpo.findOne({ userId: req.user._id });
-      const sellerProfile = farmerProfile || fpoProfile;
-
-      if (sellerProfile && sellerProfile.assignedHub) {
-        const updateFields = { assignedHub: sellerProfile.assignedHub };
-        if (sellerProfile.address) updateFields.location = sellerProfile.address;
-
-        await CropListing.updateMany(
-          { sellerId: req.user._id, assignedHub: { $ne: sellerProfile.assignedHub } },
-          { $set: updateFields }
-        );
-      }
-    } catch (syncErr) {
-      console.warn('⚠️ Error syncing seller assignedHub to CropListings:', syncErr.message);
-    }
-
     const crops = await CropListing.find({ sellerId: req.user._id })
-      .sort({ createdAt: -1 })
-      .populate('assignedHub', 'hubName hubCode address');
+      .sort({ createdAt: -1 });
+
+    const cleanCrops = crops.map((crop) => {
+      const doc = crop.toObject ? crop.toObject() : { ...crop };
+      delete doc.assignedHub;
+      delete doc.originHub;
+      return doc;
+    });
 
     res.status(200).json({
       success: true,
-      count: crops.length,
-      crops,
+      count: cleanCrops.length,
+      crops: cleanCrops,
     });
   } catch (error) {
     console.error('❌ Get My Crops Error:', error.message);
@@ -252,8 +243,7 @@ const getAllCropListings = async (req, res, next) => {
 
     let crops = await CropListing.find(query)
       .sort({ createdAt: -1 })
-      .populate('sellerId', 'name phone')
-      .populate('assignedHub', 'hubName hubCode address');
+      .populate('sellerId', 'name phone');
 
     // Auto-seed realistic MongoDB listings if collection has 0 items
     if (crops.length === 0 && !search && (!category || category === 'All' || category === 'all')) {
@@ -385,15 +375,14 @@ const getAllCropListings = async (req, res, next) => {
         await CropListing.insertMany(seedListings);
         crops = await CropListing.find(query)
           .sort({ createdAt: -1 })
-          .populate('sellerId', 'name phone')
-          .populate('assignedHub', 'hubName hubCode address');
+          .populate('sellerId', 'name phone');
       }
     }
 
     // Batch fetch active Farmer & FPO profiles for all unique sellers in the retrieved crops
     const sellerUserIds = [...new Set(crops.map((c) => String(c.sellerId?._id || c.sellerId)).filter(Boolean))];
-    const farmerProfiles = await Farmer.find({ userId: { $in: sellerUserIds } }).populate('assignedHub');
-    const fpoProfiles = await Fpo.find({ userId: { $in: sellerUserIds } }).populate('assignedHub');
+    const farmerProfiles = await Farmer.find({ userId: { $in: sellerUserIds } });
+    const fpoProfiles = await Fpo.find({ userId: { $in: sellerUserIds } });
 
     const profileMap = {};
     [...farmerProfiles, ...fpoProfiles].forEach((p) => {
@@ -437,17 +426,14 @@ const getAllCropListings = async (req, res, next) => {
       const sellerProfile = profileMap[sellerUserId];
       const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
       const maxRadius = crop.maxDeliveryRadiusKm || rule.maxRadiusKm;
-      const activeHub = (sellerProfile && sellerProfile.assignedHub) ? sellerProfile.assignedHub : crop.assignedHub;
-      const activeHubDoc = activeHub && typeof activeHub === 'object' ? (activeHub._doc || activeHub) : null;
-
-      // Extract coordinates from crop location, assigned hub, seller profile, or district map
-      let coords = crop.location?.location?.coordinates || activeHubDoc?.address?.location?.coordinates;
+      // Extract coordinates from crop location, seller profile, or district map
+      let coords = crop.location?.location?.coordinates;
       if (!Array.isArray(coords) || coords.length !== 2 || isNaN(coords[0]) || isNaN(coords[1])) {
-        const profileCoords = sellerProfile?.address?.location?.coordinates || sellerProfile?.assignedHub?.address?.location?.coordinates;
+        const profileCoords = sellerProfile?.address?.location?.coordinates;
         if (Array.isArray(profileCoords) && profileCoords.length === 2 && !isNaN(profileCoords[0]) && !isNaN(profileCoords[1])) {
           coords = profileCoords;
         } else {
-          const distStr = (crop.location?.district || activeHubDoc?.address?.district || sellerProfile?.address?.district || '').toLowerCase().trim();
+          const distStr = (crop.location?.district || sellerProfile?.address?.district || '').toLowerCase().trim();
           coords = DISTRICT_COORDINATES[distStr] || [85.8245, 20.2961];
         }
       }
@@ -483,43 +469,17 @@ const getAllCropListings = async (req, res, next) => {
       const doc = crop._doc || crop;
       const sellerUserId = String(doc.sellerId?._id || doc.sellerId);
       const sellerProfile = profileMap[sellerUserId];
-
-      // Always prioritize the seller's active assignedHub from their profile if available!
-      let activeHub = (sellerProfile && sellerProfile.assignedHub) ? sellerProfile.assignedHub : doc.assignedHub;
-
-      // Auto-sync crop listing document in background if outdated
-      if (sellerProfile && sellerProfile.assignedHub) {
-        const currentCropHubId = doc.assignedHub?._id ? String(doc.assignedHub._id) : (doc.assignedHub ? String(doc.assignedHub) : null);
-        const profileHubId = sellerProfile.assignedHub._id ? String(sellerProfile.assignedHub._id) : String(sellerProfile.assignedHub);
-        if (currentCropHubId !== profileHubId) {
-          CropListing.updateOne(
-            { _id: doc._id },
-            { $set: { assignedHub: sellerProfile.assignedHub._id || sellerProfile.assignedHub } }
-          ).catch((e) => console.warn('Crop assignedHub auto-sync notice:', e.message));
-        }
-      }
-
-      const activeHubDoc = activeHub && typeof activeHub === 'object' ? (activeHub._doc || activeHub) : null;
-      const hubDist = activeHubDoc?.address?.district || doc.location?.district;
-      const hubState = activeHubDoc?.address?.state || doc.location?.state;
-      const rawHubName = activeHubDoc?.hubName || doc.assignedHub?.hubName;
-
-      const d1 = sanitizeBackendText(doc.location?.district, null);
-      const d2 = sanitizeBackendText(hubDist, null);
-      const cleanDistrict = d1 || d2 || 'Khordha';
-
-      const s1 = sanitizeBackendText(doc.location?.state, null);
-      const s2 = sanitizeBackendText(hubState, null);
-      const cleanState = s1 || s2 || 'Odisha';
-
-      const hubFallback = `${cleanDistrict} Central Logistics Hub`;
-      const cleanHubName = sanitizeBackendText(rawHubName, hubFallback);
-
-      const rawSellerName = doc.sellerId?.name || sellerProfile?.fullName || sellerProfile?.fpoName;
+      const rawSellerName = sellerProfile?.fullName || sellerProfile?.farmName || sellerProfile?.fpoName || doc.sellerId?.fullName || doc.sellerId?.name;
       const sellerFallback = doc.sellerRole === 'fpo' ? 'Progressive Farmer Collective (FPO)' : 'KhetSetu Producer';
       const cleanSellerName = sanitizeBackendText(rawSellerName, sellerFallback);
 
       const cleanVariety = sanitizeBackendText(doc.variety, 'Standard Grade');
+
+      const d1 = sanitizeBackendText(doc.location?.district, null);
+      const cleanDistrict = d1 || 'Khordha';
+
+      const s1 = sanitizeBackendText(doc.location?.state, null);
+      const cleanState = s1 || 'Odisha';
 
       const cleanLoc = {
         ...(doc.location || {}),
@@ -530,17 +490,17 @@ const getAllCropListings = async (req, res, next) => {
       const cleanSellerObj = doc.sellerId ? {
         ...(doc.sellerId._doc || doc.sellerId),
         name: cleanSellerName,
-      } : { name: cleanSellerName };
+        fullName: cleanSellerName,
+      } : { name: cleanSellerName, fullName: cleanSellerName };
 
-      const cleanHubObj = activeHubDoc ? {
-        ...activeHubDoc,
-        hubName: cleanHubName,
-      } : { hubName: cleanHubName };
+      const returnedDoc = { ...doc };
+      delete returnedDoc.assignedHub;
+      delete returnedDoc.originHub;
 
       return {
-        ...doc,
+        ...returnedDoc,
         sellerId: cleanSellerObj,
-        assignedHub: cleanHubObj,
+        sellerName: cleanSellerName,
         variety: cleanVariety,
         location: cleanLoc,
         perishabilityLevel: doc.perishabilityLevel || rule.perishability,
@@ -565,22 +525,22 @@ const getAllCropListings = async (req, res, next) => {
 const getCropListingById = async (req, res, next) => {
   try {
     const crop = await CropListing.findById(req.params.id)
-      .populate('sellerId', 'name phone')
-      .populate('assignedHub', 'hubName hubCode address');
+      .populate('sellerId', 'name phone');
 
     if (!crop) {
       res.status(404);
       throw new Error('Crop listing not found');
     }
 
+    let realSellerName = crop.sellerId?.name || 'Verified Farmer';
     if (crop.sellerId) {
       const sellerUserId = crop.sellerId._id || crop.sellerId;
-      const farmerProfile = await Farmer.findOne({ userId: sellerUserId }).populate('assignedHub');
-      const fpoProfile = await Fpo.findOne({ userId: sellerUserId }).populate('assignedHub');
+      const farmerProfile = await Farmer.findOne({ userId: sellerUserId });
+      const fpoProfile = await Fpo.findOne({ userId: sellerUserId });
       const sellerProfile = farmerProfile || fpoProfile;
 
-      if (sellerProfile && sellerProfile.assignedHub) {
-        crop._doc.assignedHub = sellerProfile.assignedHub;
+      if (sellerProfile) {
+        realSellerName = sellerProfile.fullName || sellerProfile.farmName || sellerProfile.fpoName || crop.sellerId?.name || 'Verified Farmer';
       }
     }
 
@@ -588,9 +548,18 @@ const getCropListingById = async (req, res, next) => {
     crop.viewCount = (crop.viewCount || 0) + 1;
     await crop.save();
 
+    const returnedDoc = crop.toObject();
+    delete returnedDoc.assignedHub;
+    delete returnedDoc.originHub;
+    if (returnedDoc.sellerId && typeof returnedDoc.sellerId === 'object') {
+      returnedDoc.sellerId.fullName = realSellerName;
+      returnedDoc.sellerId.name = realSellerName;
+    }
+    returnedDoc.sellerName = realSellerName;
+
     res.status(200).json({
       success: true,
-      crop,
+      crop: returnedDoc,
     });
   } catch (error) {
     next(error);
@@ -625,15 +594,24 @@ const updateCropListing = async (req, res, next) => {
       }
     }
 
+    delete req.body.assignedHub;
+    delete req.body.originHub;
+
     crop = await CropListing.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
       runValidators: true,
     });
 
+    const cropObj = crop ? (crop.toObject ? crop.toObject() : { ...crop }) : null;
+    if (cropObj) {
+      delete cropObj.assignedHub;
+      delete cropObj.originHub;
+    }
+
     res.status(200).json({
       success: true,
       message: 'Crop listing updated successfully',
-      crop,
+      crop: cropObj,
     });
   } catch (error) {
     next(error);

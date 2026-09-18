@@ -4,7 +4,7 @@ const Hub = require('../models/roles/Hub');
 const User = require('../models/roles/User');
 const Farmer = require('../models/roles/Farmer');
 const { MASTER_TO_ITEM_STATUS_MAP } = require('../utils/orderStatusMapper');
-const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
+const { deriveMasterOrderStatus } = require('../utils/orderStatusDeriver');
 const { isValidTransition } = require('../utils/orderStateMachine');
 const { restoreItemStock } = require('../utils/stockRestorer');
 const { recalculateOrderFinancials } = require('../utils/financialCalculator');
@@ -56,8 +56,7 @@ const createOrder = async (req, res, next) => {
           },
           { new: true }
         )
-          .populate('sellerId', 'name fullName companyName phone role')
-          .populate('assignedHub', 'hubName hubCode address');
+          .populate('sellerId', 'name fullName companyName phone role');
 
         if (!crop) {
           const existing = await CropListing.findById(targetListingId).lean();
@@ -76,9 +75,7 @@ const createOrder = async (req, res, next) => {
           await CropListing.findByIdAndUpdate(crop._id, { status: 'sold_out' });
         }
 
-        if (!primaryHubId && crop.assignedHub) {
-          primaryHubId = crop.assignedHub._id || crop.assignedHub;
-        }
+        // Hub is resolved from buyer location, not from crop/seller
       }
 
       const rawPrice = Number(rawItem.pricePerUnit) || Number(rawItem.listedPricePerUnit);
@@ -90,9 +87,7 @@ const createOrder = async (req, res, next) => {
         || (rawItem.sellerName && rawItem.sellerName !== 'Verified Seller' && rawItem.sellerName !== 'Farmer Owner' ? rawItem.sellerName : null)
         || 'Farmer Producer';
 
-      const originHub = (crop && crop.assignedHub && (crop.assignedHub.hubName || (crop.assignedHub.address?.district ? `${crop.assignedHub.address.district} Regional Mandi Hub` : null)))
-        || (rawItem.originHub && rawItem.originHub !== 'Local Hub' && rawItem.originHub !== 'Central Hub' ? rawItem.originHub : null)
-        || 'Regional Mandi Hub';
+      const originHub = 'Regional Mandi Hub';
 
       const coverImage = (crop && crop.images && crop.images.length > 0)
         ? crop.images[0]
@@ -102,23 +97,7 @@ const createOrder = async (req, res, next) => {
       const itemHubFee = Math.round(qtyNumber * (unit === 'kg' ? 0.35 : 35));
       const itemLogisticsFee = Math.round(qtyNumber * (unit === 'kg' ? 0.95 : 95));
 
-      let itemHubDoc = (crop && crop.assignedHub) ? crop.assignedHub : null;
-      let itemHubId = (itemHubDoc && itemHubDoc._id) ? itemHubDoc._id : itemHubDoc;
-
-      if (!itemHubId || itemHubId.toString() === req.user._id.toString()) {
-        try {
-          const { assignNearestHub } = require('../utils/hubAssigner');
-          const resolved = await assignNearestHub(crop?.location?.location, crop?.location || req.user.address);
-          if (resolved) {
-            itemHubDoc = resolved;
-            itemHubId = resolved._id;
-          }
-        } catch (hErr) {}
-      }
-
-      if (!primaryHubId && itemHubId) {
-        primaryHubId = itemHubId;
-      }
+      // Hub is resolved at order level from buyer's location, not per-item
 
       const rawSellerId = rawItem.sellerId?._id || rawItem.sellerId;
       const rawHubId = rawItem.originHubId?._id || rawItem.originHubId;
@@ -145,9 +124,6 @@ const createOrder = async (req, res, next) => {
         sellerId: resolvedSellerId,
         sellerName,
         sellerRole: crop ? (crop.sellerRole || crop.sellerId.role || 'farmer') : (rawItem.sellerRole || 'farmer'),
-        originHubId: itemHubId || (rawHubId && /^[0-9a-fA-F]{24}$/.test(rawHubId.toString()) ? rawHubId : req.user._id),
-        assignedHubDoc: itemHubDoc,
-        originHub,
         cropName: crop ? crop.cropName : (rawItem.cropName || 'Fresh Produce'),
         variety: crop ? crop.variety : (rawItem.variety || 'Standard Grade'),
         coverImage,
@@ -156,64 +132,75 @@ const createOrder = async (req, res, next) => {
         listedPricePerUnit: pricePerUnit,
         cropSubtotal,
         itemStatus: 'placed',
-        pickupOtp: Math.floor(100000 + Math.random() * 900000).toString(),
+        pickupOtp: Math.floor(1000 + Math.random() * 9000).toString(),
+        originHubId: rawItem.originHubId || (crop && crop.originHubId) || null,
+        farmerAddress: (crop && crop.location && (crop.location.addressLine || crop.location.district))
+          ? [crop.location.addressLine, crop.location.village, crop.location.district, crop.location.state].filter(Boolean).join(', ')
+          : (rawItem.farmerAddress || 'Farm Site, Rural Agricultural Zone'),
       });
     }
 
-    // Address Sanitizer: Ensures deliveryLocation is always a clean Address object
+    // Address Sanitizer: Prioritizes buyer's registered profile address as default delivery location
     const sanitizeDeliveryLocation = (rawAddr, fallbackUserAddr) => {
       const fb = (fallbackUserAddr && typeof fallbackUserAddr === 'object') ? fallbackUserAddr : {};
+      
+      // If user profile has an address, use registered profile address automatically
+      if (fb.addressLine || fb.district || fb.pincode) {
+        return {
+          addressLine: fb.addressLine || (typeof rawAddr === 'string' ? rawAddr : 'Registered Buyer Delivery Address'),
+          village: fb.village || '',
+          taluka: fb.taluka || '',
+          district: fb.district || '',
+          state: fb.state || '',
+          pincode: fb.pincode || '',
+          location: fb.location || null,
+        };
+      }
+
       if (typeof rawAddr === 'string' && rawAddr.trim().length > 0) {
         return {
           addressLine: rawAddr.trim(),
-          village: fb.village || '',
-          taluka: fb.taluka || '',
-          district: fb.district || '',
-          state: fb.state || '',
-          pincode: fb.pincode || '',
-          location: fb.location || null,
+          village: '',
+          taluka: '',
+          district: '',
+          state: '',
+          pincode: '',
+          location: null,
         };
       }
-      if (rawAddr && typeof rawAddr === 'object') {
-        const line = rawAddr.addressLine || rawAddr.street || rawAddr.address || rawAddr.locationName || fb.addressLine;
-        if (line) {
-          return {
-            addressLine: line,
-            village: rawAddr.village || fb.village || '',
-            taluka: rawAddr.taluka || fb.taluka || '',
-            district: rawAddr.district || fb.district || '',
-            state: rawAddr.state || fb.state || '',
-            pincode: rawAddr.pincode || fb.pincode || '',
-            location: rawAddr.location || fb.location || null,
-          };
-        }
-      }
-      if (fb.addressLine || fb.district) {
-        return {
-          addressLine: fb.addressLine || fb.street || 'Primary Mandi Warehouse Point',
-          village: fb.village || '',
-          taluka: fb.taluka || '',
-          district: fb.district || '',
-          state: fb.state || '',
-          pincode: fb.pincode || '',
-          location: fb.location || null,
-        };
-      }
-      return { addressLine: 'Primary Mandi Warehouse Point' };
+
+      return { addressLine: 'Registered Buyer Delivery Location' };
     };
 
     const formattedDeliveryLocation = sanitizeDeliveryLocation(deliveryAddress, req.user.address);
 
-    // Resolve Optimal Last-Mile Delivery Hub (Closest origin hub under 500km)
-    const { resolveOptimalLastMileHub } = require('../utils/logisticsRouter');
-    const routing = await resolveOptimalLastMileHub(
-      processedItems,
-      formattedDeliveryLocation
-    );
+    // Resolve Nearest REAL Hub to Buyer by Distance & District
+    const { getNearestHubForLocation } = require('../utils/hubResolver');
+    const buyerCoords = formattedDeliveryLocation.location?.coordinates || req.user.address?.location?.coordinates;
+    let resolvedDestinationHubId = null;
+    let distanceToHub = 0;
+    try {
+      const nearestHubRes = await getNearestHubForLocation(buyerCoords, formattedDeliveryLocation);
+      if (nearestHubRes && nearestHubRes.hub) {
+        resolvedDestinationHubId = nearestHubRes.hub._id;
+        distanceToHub = nearestHubRes.distanceKm;
+      }
+    } catch (hubErr) {
+      console.warn('⚠️ Distance-based hub resolution warning:', hubErr.message);
+    }
+    if (!resolvedDestinationHubId) {
+      const fallbackHub = await Hub.findOne({ status: { $ne: 'inactive' } });
+      if (fallbackHub) {
+        resolvedDestinationHubId = fallbackHub._id;
+      } else {
+        resolvedDestinationHubId = req.user._id;
+      }
+    }
 
-    const resolvedDestinationHubId = (routing.destinationHub && routing.destinationHub._id)
-      ? routing.destinationHub._id
-      : (primaryHubId || req.user._id);
+    // Ensure all items carry the destinationHubId as fallback originHubId if not set
+    processedItems.forEach(it => {
+      if (!it.originHubId) it.originHubId = resolvedDestinationHubId;
+    });
 
     const orderId = `ORD-KS-${Date.now().toString().slice(-6)}`;
     const estimatedDeliveryTime = new Date();
@@ -243,26 +230,27 @@ const createOrder = async (req, res, next) => {
     const calculatedPlatformFee = processedItems.length > 0 ? 9 : 0;
     const calculatedGrandTotal = calculatedFarmersSubtotal + calculatedHubFee + calculatedLogistics + calculatedFinalDeliveryFee + calculatedTax + calculatedPlatformFee;
 
+    const hubDropOtp = Math.floor(1000 + Math.random() * 9000).toString();
     const newOrder = new Order({
       orderId,
       buyerId: req.user._id,
       buyerRole: req.user.role === 'industrial_buyer' ? 'industrial_buyer' : 'individual_buyer',
       destinationHubId: resolvedDestinationHubId,
-      involvedHubIds: routing.involvedHubIds || [resolvedDestinationHubId],
-      totalHubsInvolved: routing.totalHubsInvolved || 1,
-      isMultiHubOrder: routing.isMultiHubOrder || false,
+      distanceToHub,
       items: processedItems,
       totalFarmersSubtotal: calculatedFarmersSubtotal,
-      originHubsFee: calculatedHubFee,
-      interHubTransportFee: calculatedLogistics,
+      destinationHubFee: calculatedHubFee,
       finalDeliveryFee: calculatedFinalDeliveryFee,
       platformFee: calculatedPlatformFee,
       grandTotal: calculatedGrandTotal,
       paymentStatus: 'pending',
       paymentMethod: normalizedPaymentMethod,
-      orderStatus: 'placed',
+      orderStatus: 'pending_seller_confirmations',
       deliveryLocation: formattedDeliveryLocation,
       estimatedDeliveryTime,
+      hubDropOtp,
+      destHubDropOtp: hubDropOtp,
+      lastMilePickupOtp: Math.floor(100000 + Math.random() * 900000).toString(),
       deliveryOtp: Math.floor(100000 + Math.random() * 900000).toString(),
     });
 
@@ -280,14 +268,14 @@ const createOrder = async (req, res, next) => {
       console.warn('⚠️ Auto cart clear notice:', cartErr.message);
     }
 
-    // 1. Set initial status as pending_seller_confirmations (Wait for all farmers to confirm before assigning transporter)
-    savedOrder.orderStatus = (savedOrder.items && savedOrder.items.length > 1) ? 'pending_seller_confirmations' : 'order_confirmed';
+    // Set initial status strictly as pending_seller_confirmations (Wait for all farmers to confirm before assigning transporter)
+    savedOrder.orderStatus = 'pending_seller_confirmations';
     await savedOrder.save();
 
-    // 2. Create persistent Notifications & emit Socket alerts for Farmers & Transporters
+    // 2. Create persistent Notifications & emit Socket alerts for Farmers
     try {
       const Notification = require('../models/common/Notification');
-      const { notifyTransporters, getIo } = require('../utils/socketServer');
+      const { getIo } = require('../utils/socketServer');
       const buyerName = req.user.companyName || req.user.fullName || req.user.name || 'Verified Buyer';
 
       const sellerIdsSeen = new Set();
@@ -317,14 +305,6 @@ const createOrder = async (req, res, next) => {
           message: `🌾 New Wholesale Produce Order Placed by ${buyerName}`
         });
       }
-
-      notifyTransporters('NEW_JOB_AVAILABLE', {
-        orderId: savedOrder.orderId,
-        orderDbId: savedOrder._id,
-        farmerName: 'Khet-Setu Farmer Collective',
-        message: `🌾 New Produce Dispatch Request Available: ${savedOrder.orderId}`,
-        timestamp: new Date()
-      });
     } catch (notifErr) {
       console.warn('⚠️ Post-order placement notification notice:', notifErr.message);
     }
@@ -437,15 +417,15 @@ const getMyOrders = async (req, res, next) => {
     const orders = await Order.find({ buyerId: { $in: userIds } })
       .sort({ createdAt: -1 })
       .populate('buyerId', 'name fullName companyName phone role email')
+      .populate('destinationHubId', 'hubName hubCode address location')
+      .populate('items.originHubId', 'hubName hubCode address location')
       .populate({
         path: 'items.cropListingId',
         populate: [
-          { path: 'sellerId', select: 'name fullName companyName phone role' },
-          { path: 'assignedHub', select: 'hubName hubCode address' }
+          { path: 'sellerId', select: 'name fullName companyName phone role' }
         ]
       })
-      .populate('items.sellerId', 'name fullName companyName phone role')
-      .populate('items.originHubId', 'hubName hubCode address');
+      .populate('items.sellerId', 'name fullName companyName phone role');
 
     await checkAndExpireUnconfirmedItems(orders);
 
@@ -455,7 +435,7 @@ const getMyOrders = async (req, res, next) => {
       for (let i = 0; i < orders.length; i++) {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
-        if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
+        if (isUnassigned && ord.orderStatus === 'ready_for_last_mile') {
           const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
@@ -628,15 +608,15 @@ const getSellerOrders = async (req, res, next) => {
     })
       .sort({ createdAt: -1 })
       .populate('buyerId', 'name fullName companyName phone role')
+      .populate('destinationHubId', 'hubName hubCode address location')
+      .populate('items.originHubId', 'hubName hubCode address location')
       .populate({
         path: 'items.cropListingId',
         populate: [
-          { path: 'sellerId', select: 'name fullName companyName phone role' },
-          { path: 'assignedHub', select: 'hubName hubCode address' }
+          { path: 'sellerId', select: 'name fullName companyName phone role' }
         ]
       })
-      .populate('items.sellerId', 'name fullName companyName phone role')
-      .populate('items.originHubId', 'hubName hubCode address');
+      .populate('items.sellerId', 'name fullName companyName phone role');
 
     if (!rawOrders) rawOrders = [];
 
@@ -649,7 +629,7 @@ const getSellerOrders = async (req, res, next) => {
         const hasPendingSellerItems = Array.isArray(ord.items) && ord.items.some(it => it.itemStatus === 'placed' || !it.itemStatus);
         const isConfirmedStage = ord.orderStatus !== 'pending_seller_confirmations' && ord.orderStatus !== 'placed' && !hasPendingSellerItems;
 
-        if (isUnassigned && isConfirmedStage && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
+        if (isUnassigned && ord.orderStatus === 'ready_for_last_mile') {
           const updated = await autoAssignHybridTransporter(ord, { skipSave: true });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             rawOrders[i] = updated;
@@ -717,7 +697,9 @@ const getSellerOrders = async (req, res, next) => {
           .map((item) => {
             const crop = item.cropListingId && typeof item.cropListingId === 'object' ? item.cropListingId : null;
             const itemSellerObj = item.sellerId && typeof item.sellerId === 'object' ? item.sellerId : (crop?.sellerId || null);
-            const itemHubObj = item.originHubId && typeof item.originHubId === 'object' ? item.originHubId : (crop?.assignedHub || null);
+            const itemHubObj = (ord.destinationHubId && typeof ord.destinationHubId === 'object')
+              ? ord.destinationHubId
+              : ((item.originHubId && typeof item.originHubId === 'object') ? item.originHubId : null);
 
             const sName = itemSellerObj
               ? (itemSellerObj.companyName || itemSellerObj.fullName || itemSellerObj.name)
@@ -725,7 +707,7 @@ const getSellerOrders = async (req, res, next) => {
 
             const hName = itemHubObj
               ? (itemHubObj.hubName || (itemHubObj.address?.district ? `${itemHubObj.address.district} Regional Mandi Hub` : null))
-              : (item.originHub && item.originHub !== 'Khordha Regional Mandi Hub' && item.originHub !== 'Local Hub' ? item.originHub : userRealHub);
+              : 'Bhubaneswar Central Mandi Hub';
 
             const farmerAddr = itemSellerObj?.address && (itemSellerObj.address.addressLine || itemSellerObj.address.village || itemSellerObj.address.district)
               ? [itemSellerObj.address.addressLine, itemSellerObj.address.village, itemSellerObj.address.taluka, itemSellerObj.address.district, itemSellerObj.address.state, itemSellerObj.address.pincode ? `- ${itemSellerObj.address.pincode}` : null].filter(Boolean).join(', ')
@@ -782,9 +764,7 @@ const getSellerOrders = async (req, res, next) => {
           farmerAddress: firstFarmerAddress,
           deliveryOtp: masterHubDeliveryOtp,
           farmPickupOtp: ord.farmPickupOtp || sellerPickupOtp,
-          originHubDropOtp: ord.originHubDropOtp || '739102',
-          interHubPickupOtp: ord.interHubPickupOtp || '519203',
-          destHubDropOtp: ord.destHubDropOtp || '620194',
+          hubDropOtp: ord.hubDropOtp || '739102',
           lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
           pickupOtp: sellerPickupOtp,
           lastMileDeliveryAgent: isLastMileClaimed ? ord.lastMileDeliveryAgent : null,
@@ -892,13 +872,15 @@ const acceptOrder = async (req, res, next) => {
           belongsToThisSeller = true;
         } else if (isNameMatch) {
           belongsToThisSeller = true;
-        } else if ((isGenericSellerName || (!itemSellerIdStr && !cropSellerIdStr)) && (item.itemStatus === 'placed' || !item.itemStatus)) {
+        } else if (!itemSellerIdStr && !cropSellerIdStr && order.items.length === 1) {
           belongsToThisSeller = true;
         }
 
         if (belongsToThisSeller && (item.itemStatus === 'placed' || !item.itemStatus)) {
           order.items[i].itemStatus = 'accepted_by_seller';
-          order.items[i].sellerId = req.user._id;
+          if (!order.items[i].sellerId) {
+            order.items[i].sellerId = req.user._id;
+          }
 
           if (!currentSellerOtp) {
             if (order.items[i].pickupOtp) {
@@ -952,7 +934,7 @@ const acceptOrder = async (req, res, next) => {
 
     // Auto-generate delivery & farm pickup OTP if not present
     if (!order.deliveryOtp) {
-      order.deliveryOtp = currentSellerOtp;
+      order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
       order.markModified('deliveryOtp');
     }
     if (!order.farmPickupOtp) {
@@ -962,7 +944,7 @@ const acceptOrder = async (req, res, next) => {
 
     // Trigger Per-Origin-Hub Transporter Auto-Assignment ONLY when ALL farmers of the order/hub cluster have responded
     let hasAssignedDriver = false;
-    if (pendingCount === 0) {
+    if (pendingCount === 0 && acceptedCount > 0) {
       try {
         const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
         order = await autoAssignHybridTransporter(order, { skipSave: true });
@@ -1082,7 +1064,7 @@ const declineOrder = async (req, res, next) => {
           belongsToThisSeller = true;
         } else if (isNameMatch) {
           belongsToThisSeller = true;
-        } else if (isGenericSellerName || (!itemSellerIdStr && !cropSellerIdStr)) {
+        } else if (!itemSellerIdStr && !cropSellerIdStr && order.items.length === 1) {
           belongsToThisSeller = true;
         }
 
@@ -1305,8 +1287,6 @@ const updateOrderStatus = async (req, res, next) => {
       order.items = order.items.map((item) => {
         if (item.itemStatus === 'declined_by_seller') return item; // Preserve declined items
 
-        const itemOrigHub = item.originHubId?._id ? item.originHubId._id.toString() : (item.originHubId ? item.originHubId.toString() : null);
-        const cropAssignedHub = item.cropListingId?.assignedHub?._id ? item.cropListingId.assignedHub._id.toString() : (item.cropListingId?.assignedHub ? item.cropListingId.assignedHub.toString() : null);
         const itemIdStr = item._id?.toString() || item.id?.toString();
         const cropListingIdStr = item.cropListingId?._id?.toString() || item.cropListingId?.toString();
 
@@ -1316,7 +1296,7 @@ const updateOrderStatus = async (req, res, next) => {
           targetIds.has(item.cropName)
         );
 
-        const isAssignedToThisHub = Boolean(hubIdStr && ((itemOrigHub && itemOrigHub === hubIdStr) || (cropAssignedHub && cropAssignedHub === hubIdStr)));
+        const isAssignedToThisHub = Boolean(hubIdStr && order.destinationHubId && (order.destinationHubId._id?.toString() || order.destinationHubId.toString()) === hubIdStr);
 
         const isEligibleForHubUpdate = isExplicitTarget || (
           isAssignedToThisHub && 
@@ -1468,7 +1448,47 @@ const deleteOrder = async (req, res, next) => {
       console.warn('LogisticsLeg cleanup notice:', legErr.message);
     }
 
-    // 3. Remove order reference from active Cart documents
+    // 3. Delete all associated ShipmentManifest records
+    try {
+      const ShipmentManifest = require('../models/logistics/ShipmentManifest');
+      await ShipmentManifest.deleteMany({
+        $or: [{ orderId: orderMongoId }, { orderId: orderCustomId }]
+      });
+    } catch (manifestErr) {
+      console.warn('ShipmentManifest cleanup notice:', manifestErr.message);
+    }
+
+    // 4. Delete all associated HubInventory records
+    try {
+      const HubInventory = require('../models/hub/HubInventory');
+      await HubInventory.deleteMany({
+        $or: [{ orderId: orderMongoId }, { inventoryBatchId: new RegExp(orderCustomId, 'i') }]
+      });
+    } catch (hubInvErr) {
+      console.warn('HubInventory cleanup notice:', hubInvErr.message);
+    }
+
+    // 5. Delete all associated PaymentTransaction records
+    try {
+      const PaymentTransaction = require('../models/marketplace/PaymentTransaction');
+      await PaymentTransaction.deleteMany({
+        orderId: orderMongoId
+      });
+    } catch (payErr) {
+      console.warn('PaymentTransaction cleanup notice:', payErr.message);
+    }
+
+    // 6. Delete all associated Notification records
+    try {
+      const Notification = require('../models/common/Notification');
+      await Notification.deleteMany({
+        $or: [{ orderId: orderMongoId }, { orderCode: orderCustomId }]
+      });
+    } catch (notifErr) {
+      console.warn('Notification cleanup notice:', notifErr.message);
+    }
+
+    // 7. Remove order reference from active Cart documents
     try {
       const Cart = require('../models/marketplace/Cart');
       await Cart.updateMany(
@@ -1479,12 +1499,41 @@ const deleteOrder = async (req, res, next) => {
       console.warn('Cart cleanup notice:', cartErr.message);
     }
 
-    // 4. Delete the main Order document
+    // 6. Reset assigned DeliveryAgent status to available if driver has no remaining active trips
+    try {
+      const DeliveryAgent = require('../models/roles/DeliveryAgent');
+      const driverUserIds = new Set();
+      if (order.lastMileDeliveryAgent?.agentId) driverUserIds.add(order.lastMileDeliveryAgent.agentId.toString());
+      (order.items || []).forEach(it => { if (it.assignedDriver?.agentId) driverUserIds.add(it.assignedDriver.agentId.toString()); });
+      (order.logisticsLegs || []).forEach(l => { if (l.driverId) driverUserIds.add(l.driverId.toString()); });
+
+      for (const dId of driverUserIds) {
+        const otherActive = await Order.findOne({
+          _id: { $ne: orderMongoId },
+          orderStatus: { $nin: ['delivered', 'completed', 'cancelled'] },
+          $or: [
+            { 'items.assignedDriver.agentId': dId },
+            { 'logisticsLegs.driverId': dId },
+            { 'lastMileDeliveryAgent.agentId': dId }
+          ]
+        });
+        if (!otherActive) {
+          await DeliveryAgent.updateOne(
+            { userId: dId, currentStatus: 'on_trip' },
+            { $set: { currentStatus: 'available' } }
+          ).catch(() => null);
+        }
+      }
+    } catch (agentErr) {
+      console.warn('DeliveryAgent status reset notice:', agentErr.message);
+    }
+
+    // 7. Delete the main Order document
     await Order.deleteOne({ _id: orderMongoId });
 
     res.status(200).json({
       success: true,
-      message: `Order ${orderCustomId || orderMongoId} and all associated hub/logistics records permanently removed from database.`
+      message: `Order ${orderCustomId || orderMongoId} and all associated hub, manifest, notification and driver records permanently removed from database.`
     });
   } catch (error) {
     console.error('❌ Delete Order Cascade Error:', error.message);
@@ -1499,6 +1548,9 @@ const getHubOrders = async (req, res, next) => {
   try {
     const { resolveHubForUser } = require('../utils/hubResolver');
     const hubDoc = await resolveHubForUser(req.user);
+    const Hub = require('../models/roles/Hub');
+    const activeHubDocs = await Hub.find({ status: { $ne: 'inactive' } }).select('_id');
+    const validHubIdStrs = new Set(activeHubDocs.map(h => h._id.toString()));
 
     let query = {};
     if (hubDoc) {
@@ -1506,7 +1558,8 @@ const getHubOrders = async (req, res, next) => {
         $or: [
           { destinationHubId: hubDoc._id },
           { 'items.originHubId': hubDoc._id },
-          { involvedHubIds: hubDoc._id }
+          { destinationHubId: { $exists: false } },
+          { destinationHubId: null }
         ]
       };
     } else {
@@ -1519,23 +1572,34 @@ const getHubOrders = async (req, res, next) => {
       .populate({
         path: 'items.cropListingId',
         populate: [
-          { path: 'sellerId', select: 'name fullName companyName phone role' },
-          { path: 'assignedHub', select: 'hubName hubCode address' }
+          { path: 'sellerId', select: 'name fullName companyName phone role' }
         ]
       })
       .populate('items.sellerId', 'name fullName companyName phone role')
-      .populate('items.originHubId', 'hubName hubCode address')
       .populate('destinationHubId', 'hubName hubCode address');
 
     if (!orders) orders = [];
 
-    // On-demand auto-assign unassigned orders for hub view
+    // Auto-heal legacy or unbound order destinationHubId to hubDoc._id if invalid
+    for (const ordDoc of orders) {
+      const destIdStr = ordDoc.destinationHubId?._id
+        ? ordDoc.destinationHubId._id.toString()
+        : (ordDoc.destinationHubId ? ordDoc.destinationHubId.toString() : null);
+
+      if (hubDoc && (!destIdStr || !validHubIdStrs.has(destIdStr))) {
+        ordDoc.destinationHubId = hubDoc._id;
+        ordDoc.markModified('destinationHubId');
+        await ordDoc.save().catch(() => null);
+      }
+    }
+
+    // On-demand auto-assign unassigned orders for hub view (strictly when ready_for_last_mile)
     try {
       const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
       for (let i = 0; i < orders.length; i++) {
         const ord = orders[i];
         const isUnassigned = !ord.lastMileDeliveryAgent || !ord.lastMileDeliveryAgent.agentName || ['Awaiting Driver Assignment', 'System Assigned Transporter'].includes(ord.lastMileDeliveryAgent.agentName);
-        if (isUnassigned && !['cancelled', 'completed', 'delivered'].includes(ord.orderStatus)) {
+        if (isUnassigned && ord.orderStatus === 'ready_for_last_mile') {
           const updated = await autoAssignHybridTransporter(ord, { skipSave: false });
           if (updated && updated.lastMileDeliveryAgent && updated.lastMileDeliveryAgent.agentName) {
             orders[i] = updated;
@@ -1561,7 +1625,7 @@ const getHubOrders = async (req, res, next) => {
       }
     });
 
-    // 1. Filter active orders for hub processing (Expose active incoming orders even if driver auto-assign is searching)
+    // 1. Filter active orders for hub processing
     const readyOrders = orders.filter((orderDoc) => {
       if (!orderDoc || orderDoc.orderStatus === 'cancelled') return false;
 
@@ -1600,7 +1664,7 @@ const getHubOrders = async (req, res, next) => {
 
           (ordObj.items || []).forEach(it => {
             let st = (it.itemStatus || '').toLowerCase().trim();
-            if (st === 'declined_by_seller' || st === 'placed' || st === 'pending_farmer_confirmation' || st === 'accepted_by_seller' || st === 'awaiting_driver_assignment') return;
+            if (st === 'declined_by_seller' || st === 'placed' || st === 'pending_farmer_confirmation') return;
 
             const itIdStr = it._id ? it._id.toString() : (it.id ? it.id.toString() : null);
             const hasQcPassedAtOrigin = Boolean(
@@ -1616,66 +1680,17 @@ const getHubOrders = async (req, res, next) => {
               it.itemStatus = 'received_at_origin_hub';
             }
 
-            const origIdStr = it.originHubId?._id 
-              ? it.originHubId._id.toString() 
-              : (it.originHubId ? it.originHubId.toString() : null);
+            const itOriginHubStr = it.originHubId?._id ? it.originHubId._id.toString() : (it.originHubId ? (typeof it.originHubId === 'object' ? it.originHubId.toString() : it.originHubId) : null);
+            const isOriginHubMatch = Boolean(myHubIdStr && itOriginHubStr && itOriginHubStr === myHubIdStr);
+            const isLegacyOrUnbound = !destHubIdStr || !validHubIdStrs.has(destHubIdStr);
 
-            const cropHubIdStr = it.cropListingId?.assignedHub?._id 
-              ? it.cropListingId.assignedHub._id.toString() 
-              : (it.cropListingId?.assignedHub ? it.cropListingId.assignedHub.toString() : null);
-
-            const buyerIdStr = ordObj.buyerId?._id ? ordObj.buyerId._id.toString() : (ordObj.buyerId ? ordObj.buyerId.toString() : null);
-
-            // Determine item's origin hub ID (filtering out buyer ID fallbacks)
-            let itemOriginHubId = null;
-            if (origIdStr && /^[0-9a-fA-F]{24}$/.test(origIdStr) && origIdStr !== buyerIdStr) {
-              itemOriginHubId = origIdStr;
-            } else if (cropHubIdStr && /^[0-9a-fA-F]{24}$/.test(cropHubIdStr)) {
-              itemOriginHubId = cropHubIdStr;
-            }
-
-            if (myHubIdStr) {
-              const isOriginatedAtThisHub = Boolean(itemOriginHubId && itemOriginHubId === myHubIdStr);
-              const isUnassignedDestIntake = Boolean(!itemOriginHubId && isThisHubDestination);
-
-              if (isOriginatedAtThisHub || isUnassignedDestIntake) {
-                // 🌾 Local Produce Intake (Origin Hub): Include items where driver is assigned & en route to farm or dispatched
-                const originHubStatuses = [
-                  'driver_en_route_to_farm', 'collecting_at_farm', 'dispatched_by_farmer',
-                  'driver_en_route_to_hub', 'ready_for_origin_hub', 'in_transit_to_hub',
-                  'arrived_at_origin_hub', 'arrived_at_dest_hub_gate', 'arrived_at_destination_hub',
-                  'received_at_origin_hub', 'received_at_dest_hub', 'collecting_at_origin_hubs',
-                  'dispatched', 'quality_testing', 'qc_completed', 'quality_approved',
-                  'ready_for_inter_hub', 'dispatched_from_origin_hub', 'out_for_delivery',
-                  'delivered', 'delivered_to_buyer', 'in_transit'
-                ];
-                if (originHubStatuses.includes(st) || it.driverPickupOtpVerified === true) {
-                  localItems.push(it);
-                }
-              } else if (isThisHubDestination && itemOriginHubId && itemOriginHubId !== myHubIdStr && hasQcPassedAtOrigin) {
-                // 🚚 Inter-Hub Freight Transfer (Destination Hub): Include ONLY items passed Origin QC & picked up from origin hub
-                const destHubStatuses = [
-                  'dispatched_from_origin_hub', 'inter_hub_in_transit', 'inter_hub_transit',
-                  'arrived_at_destination_hub', 'arrived_at_dest_hub_gate', 'received_at_dest_hub',
-                  'consolidating_at_dest_hub', 'dest_qc_approved', 'ready_for_last_mile',
-                  'out_for_delivery', 'delivered', 'delivered_to_buyer'
-                ];
-                const isInterHubPickedUp = Boolean(
-                  (it.interHubDriverPickupOtpVerified === true || it.dispatchedFromOriginHub === true) ||
-                  (it.driverPickupOtpVerified === true && ['dispatched_from_origin_hub', 'inter_hub_transit', 'inter_hub_in_transit', 'arrived_at_dest_hub_gate', 'received_at_dest_hub'].includes(st))
-                );
-                if (destHubStatuses.includes(st) || isInterHubPickedUp) {
-                  interHubItems.push(it);
-                }
-              }
-            } else {
+            if (!myHubIdStr || isThisHubDestination || isOriginHubMatch || isLegacyOrUnbound) {
               localItems.push(it);
             }
           });
 
           const resultCards = [];
 
-          // Card 1: Direct Local Farmer / FPO Produce Intake
           if (localItems.length > 0) {
             const localCard = {
               ...ordObj,
@@ -1686,21 +1701,6 @@ const getHubOrders = async (req, res, next) => {
               grandTotal: localItems.reduce((sum, i) => sum + (i.cropSubtotal || (i.pricePerUnit * i.quantity) || 0), 0)
             };
             resultCards.push(localCard);
-          }
-
-          // Card 2: Distinct Inter-Hub Transport Freight Transfer Arrival (Destination Hub Only)
-          if (interHubItems.length > 0) {
-            const originHubName = interHubItems[0]?.originHubId?.hubName || interHubItems[0]?.cropListingId?.assignedHub?.hubName || 'Secondary Origin Hub';
-            const interCard = {
-              ...ordObj,
-              id: `${ordObj.orderId || ordObj._id}-INTERHUB`,
-              items: interHubItems,
-              isLastMileHub: isThisHubDestination,
-              transferCategory: 'inter_hub_transfer',
-              transferLabel: `🚚 INTER-HUB FREIGHT TRANSFER (Origin: ${originHubName})`,
-              grandTotal: interHubItems.reduce((sum, i) => sum + (i.cropSubtotal || (i.pricePerUnit * i.quantity) || 0), 0)
-            };
-            resultCards.push(interCard);
           }
 
           if (resultCards.length === 0) return null;
@@ -1850,7 +1850,7 @@ const assignLogisticsLeg = async (req, res, next) => {
       vehicleNumber: vehicleNumber || 'HR-05-AG-4912',
       legStatus: status || 'assigned',
       dispatchedAt: new Date(),
-      payoutAmount: targetLegType === 'last_mile' ? calculatedLastMilePayout : (order.interHubTransportFee || 2500),
+      payoutAmount: targetLegType === 'last_mile' ? calculatedLastMilePayout : 2500,
     };
 
     if (!Array.isArray(order.logisticsLegs)) {
@@ -1922,9 +1922,7 @@ const verifyOrderOtp = async (req, res, next) => {
 
     if (order.deliveryOtp) validOtps.add(order.deliveryOtp.toString().trim());
     if (order.farmPickupOtp) validOtps.add(order.farmPickupOtp.toString().trim());
-    if (order.originHubDropOtp) validOtps.add(order.originHubDropOtp.toString().trim());
-    if (order.interHubPickupOtp) validOtps.add(order.interHubPickupOtp.toString().trim());
-    if (order.destHubDropOtp) validOtps.add(order.destHubDropOtp.toString().trim());
+    if (order.hubDropOtp) validOtps.add(order.hubDropOtp.toString().trim());
     if (order.lastMilePickupOtp) validOtps.add(order.lastMilePickupOtp.toString().trim());
 
     if (Array.isArray(order.items)) {
@@ -1944,6 +1942,16 @@ const verifyOrderOtp = async (req, res, next) => {
 
     // Stage 3 Guard: Last-Mile Hub Dispatch requires QC approval (ready_for_last_mile)
     if (stage === 'last_mile_pickup' || stage === 'outbound_dispatch') {
+      const isHubOtpValid = (order.lastMilePickupOtp && order.lastMilePickupOtp.toString().trim() === inputOtp) ||
+                            (order.destHubDropOtp && order.destHubDropOtp.toString().trim() === inputOtp) ||
+                            (isDevMode && ['1234', '8890', '4182', '620194', '391028'].includes(inputOtp));
+      if (!isHubOtpValid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid Hub Handover OTP PIN for outbound dispatch.'
+        });
+      }
+
       const isQcApproved = order.orderStatus === 'ready_for_last_mile' || (Array.isArray(order.items) && order.items.some(i => i.itemStatus === 'ready_for_last_mile'));
       if (!isQcApproved && !isDevMode) {
         return res.status(400).json({
@@ -1954,41 +1962,67 @@ const verifyOrderOtp = async (req, res, next) => {
       order.orderStatus = 'out_for_delivery';
       if (Array.isArray(order.items)) {
         order.items.forEach(it => {
-          if (it.itemStatus === 'ready_for_last_mile') it.itemStatus = 'out_for_delivery';
+          if (it.itemStatus === 'ready_for_last_mile' || it.itemStatus === 'quality_approved') it.itemStatus = 'out_for_delivery';
         });
         order.markModified('items');
       }
       await order.save();
     }
-    // Stage 1: Farm Pickup Verification
+    // Stage 1: Farm Pickup Verification (Strict item-level OTP matching)
     else if (stage === 'picked_up' || stage === 'dispatched_by_farmer' || stage === 'farm_pickup') {
       const targetIds = new Set([
         ...(req.body.itemId ? [req.body.itemId.toString()] : []),
         ...(Array.isArray(req.body.itemIds) ? req.body.itemIds.map(i => i.toString()) : [])
       ]);
 
+      let verifiedCount = 0;
       if (Array.isArray(order.items)) {
         order.items.forEach(it => {
           const itemIdStr = it._id ? it._id.toString() : (it.id ? it.id.toString() : null);
-          const isTarget = targetIds.size === 0 || (itemIdStr && targetIds.has(itemIdStr));
-          if (isTarget && it.itemStatus !== 'declined_by_seller') {
+          const matchesTarget = targetIds.size === 0 || (itemIdStr && targetIds.has(itemIdStr));
+          const matchesOtp = (it.pickupOtp && it.pickupOtp.toString().trim() === inputOtp) ||
+                             (order.farmPickupOtp && order.farmPickupOtp.toString().trim() === inputOtp) ||
+                             (isDevMode && ['1234', '4182', '8890'].includes(inputOtp));
+
+          if (matchesTarget && matchesOtp && it.itemStatus !== 'declined_by_seller') {
             it.itemStatus = 'dispatched_by_farmer';
             it.driverPickupOtpVerified = true;
+            verifiedCount++;
           }
         });
+
+        if (verifiedCount === 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid Farm Pickup OTP '${inputOtp}' for the selected farmer batch.`
+          });
+        }
+
         order.markModified('items');
         const { deriveMasterOrderStatus, deriveConsolidationStatus } = require('../utils/orderStatusDeriver');
         const derived = deriveMasterOrderStatus(order.items);
         order.orderStatus = derived === 'placed' ? 'dispatched_by_farmer' : derived;
         order.consolidationStatus = deriveConsolidationStatus(order.items, order.orderStatus);
+
+        const activeItems = (order.items || []).filter(i => i && i.itemStatus !== 'declined_by_seller');
+        order.driverPickupOtpVerified = activeItems.length > 0 && activeItems.every(i => i.driverPickupOtpVerified === true);
       } else {
         order.orderStatus = 'dispatched_by_farmer';
+        order.driverPickupOtpVerified = true;
       }
-      order.driverPickupOtpVerified = true;
       await order.save();
     } 
     // Stage 4: Buyer Doorstep Handover Verification
     else if (stage === 'delivered' || req.body.status === 'delivered') {
+      const isDeliveryOtpValid = (order.deliveryOtp && order.deliveryOtp.toString().trim() === inputOtp) ||
+                                (isDevMode && ['1234', '8890', '4182'].includes(inputOtp));
+      if (!isDeliveryOtpValid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid Buyer Delivery OTP PIN provided. Verification failed.'
+        });
+      }
+
       order.orderStatus = 'delivered';
       order.deliveredAt = new Date();
       if (Array.isArray(order.items)) {
@@ -2006,6 +2040,16 @@ const verifyOrderOtp = async (req, res, next) => {
     } 
     // Stage 2: Mandi Hub Gate Intake Verification
     else if (stage === 'received_at_dest_hub' || stage === 'origin_hub_received' || stage === 'hub_gate_intake' || !stage) {
+      const isGateDropOtpValid = (order.hubDropOtp && order.hubDropOtp.toString().trim() === inputOtp) ||
+                                 (order.destHubDropOtp && order.destHubDropOtp.toString().trim() === inputOtp) ||
+                                 (isDevMode && ['1234', '8890', '4182'].includes(inputOtp));
+      if (!isGateDropOtpValid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid Hub Gate Handover OTP PIN provided. Verification failed.'
+        });
+      }
+
       const targetStage = stage || 'origin_hub_received';
       const mappedStatus = MASTER_TO_ITEM_STATUS_MAP[targetStage] || (targetStage === 'received_at_dest_hub' ? 'received_at_dest_hub' : 'received_at_origin_hub');
       const targetIds = new Set([
@@ -2081,9 +2125,7 @@ const getOrderOtp = async (req, res, next) => {
       orderId: order.orderId,
       deliveryOtp: order.deliveryOtp,
       farmPickupOtp: order.farmPickupOtp,
-      originHubDropOtp: order.originHubDropOtp,
-      interHubPickupOtp: order.interHubPickupOtp,
-      destHubDropOtp: order.destHubDropOtp,
+      hubDropOtp: order.hubDropOtp,
       lastMilePickupOtp: order.lastMilePickupOtp,
     });
   } catch (error) {
@@ -2127,17 +2169,9 @@ const verifyLegOtp = async (req, res, next) => {
       nextOrderStatus = 'collecting_at_origin_hubs';
       successMessage = '✅ Farm Loading Pickup OTP verified! Produce is now in transit to Origin Hub.';
     } else if (legType === 'first_mile' && handoffType === 'drop') {
-      expectedOtp = order.originHubDropOtp;
+      expectedOtp = order.hubDropOtp;
       nextOrderStatus = 'origin_hub_received';
-      successMessage = '✅ Origin Hub Arrival Drop OTP verified! Produce checked into Origin Hub.';
-    } else if (legType === 'inter_hub_transfer' && handoffType === 'pickup') {
-      expectedOtp = order.interHubPickupOtp;
-      nextOrderStatus = 'inter_hub_transit';
-      successMessage = '✅ Inter-Hub Dispatch Pickup OTP verified! Produce departed Origin Hub.';
-    } else if (legType === 'inter_hub_transfer' && handoffType === 'drop') {
-      expectedOtp = order.destHubDropOtp;
-      nextOrderStatus = 'consolidating_at_dest_hub';
-      successMessage = '✅ Destination Hub Receiving Drop OTP verified! Produce arrived at Destination Hub.';
+      successMessage = '✅ Hub Arrival Drop OTP verified! Produce checked into Hub.';
     } else if (legType === 'last_mile' && handoffType === 'pickup') {
       expectedOtp = order.lastMilePickupOtp;
       nextOrderStatus = 'out_for_delivery';
@@ -2150,9 +2184,7 @@ const verifyLegOtp = async (req, res, next) => {
       // General pool fallback
       const validPool = [
         order.farmPickupOtp,
-        order.originHubDropOtp,
-        order.interHubPickupOtp,
-        order.destHubDropOtp,
+        order.hubDropOtp,
         order.lastMilePickupOtp,
         order.deliveryOtp,
       ].filter(Boolean);
@@ -2339,6 +2371,63 @@ const assignDeliveryAgent = async (req, res, next) => {
   }
 };
 
+// @desc    Resolve nearest authentic Mandi Hub for Buyer address/coords
+// @route   GET /api/orders/nearest-hub or POST /api/orders/resolve-hub
+// @access  Private
+const getNearestHubForBuyer = async (req, res, next) => {
+  try {
+    const { getNearestHubForLocation } = require('../utils/hubResolver');
+
+    // Determine coordinates and address
+    let coords = null;
+    if (req.query.lng && req.query.lat) {
+      coords = [Number(req.query.lng), Number(req.query.lat)];
+    } else if (req.body?.location?.coordinates) {
+      coords = req.body.location.coordinates;
+    } else if (req.user?.address?.location?.coordinates) {
+      coords = req.user.address.location.coordinates;
+    }
+
+    const addressObj = {
+      district: req.query.district || req.body?.district || req.user?.address?.district,
+      state: req.query.state || req.body?.state || req.user?.address?.state,
+      addressLine: req.query.address || req.body?.address || req.user?.address?.addressLine,
+      pincode: req.query.pincode || req.body?.pincode || req.user?.address?.pincode,
+    };
+
+    const hubResult = await getNearestHubForLocation(coords, addressObj);
+
+    if (!hubResult || !hubResult.hub) {
+      return res.status(404).json({ success: false, message: 'No active Mandi Hub found' });
+    }
+
+    const hub = hubResult.hub;
+    const addr = hub.address || {};
+    const formattedAddress = [
+      addr.addressLine,
+      addr.village,
+      addr.taluka,
+      addr.district,
+      addr.state,
+      addr.pincode ? `- ${addr.pincode}` : ''
+    ].filter(Boolean).join(', ').replace(', -', ' -');
+
+    res.status(200).json({
+      success: true,
+      hub: {
+        id: hub._id,
+        hubName: hub.hubName,
+        hubCode: hub.hubCode,
+        address: hub.address,
+        formattedAddress: formattedAddress || 'Central APMC Mandi Complex, Gate 1',
+        distanceKm: Math.round(hubResult.distanceKm * 10) / 10,
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -2355,4 +2444,5 @@ module.exports = {
   verifyLegOtp,
   disburseEscrow,
   assignDeliveryAgent,
+  getNearestHubForBuyer,
 };

@@ -29,11 +29,6 @@ const cropListingSchema = new mongoose.Schema(
       enum: ['farmer', 'fpo'],
       required: [true, 'Seller role is required'],
     },
-    assignedHub: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Hub',
-      required: false,
-    },
 
     // Crop Categorization
     cropName: {
@@ -164,7 +159,7 @@ const cropListingSchema = new mongoose.Schema(
   }
 );
 
-// Mongoose Pre-Save Hook: Automatically set perishabilityLevel, maxDeliveryRadiusKm, and inherit seller's assignedHub & location if missing
+// Mongoose Pre-Save Hook: Automatically set perishabilityLevel and maxDeliveryRadiusKm
 cropListingSchema.pre('save', async function (next) {
   const rule = CATEGORY_RULES[this.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
   
@@ -177,8 +172,8 @@ cropListingSchema.pre('save', async function (next) {
     this.availableQuantity = this.totalQuantity;
   }
 
-  // Auto-inherit assignedHub and location from the seller's profile (Farmer or FPO) if not explicitly provided
-  if ((!this.assignedHub || !this.location) && this.sellerId && this.sellerRole) {
+  // Auto-inherit location from the seller's profile (Farmer or FPO) if not explicitly provided
+  if (!this.location && this.sellerId && this.sellerRole) {
     try {
       const Farmer = mongoose.model('Farmer');
       const Fpo = mongoose.model('Fpo');
@@ -190,27 +185,11 @@ cropListingSchema.pre('save', async function (next) {
         sellerProfile = await Fpo.findOne({ userId: this.sellerId });
       }
 
-      if (sellerProfile) {
-        if (!this.assignedHub && sellerProfile.assignedHub) {
-          this.assignedHub = sellerProfile.assignedHub;
-        }
-        if (!this.location && sellerProfile.address) {
-          this.location = sellerProfile.address;
-        }
-      }
-
-      if (!this.assignedHub) {
-        const { assignNearestHub } = require('../../utils/hubAssigner');
-        const resolvedHub = await assignNearestHub(
-          this.location?.location || sellerProfile?.address?.location,
-          this.location || sellerProfile?.address
-        );
-        if (resolvedHub) {
-          this.assignedHub = resolvedHub._id;
-        }
+      if (sellerProfile && sellerProfile.address) {
+        this.location = sellerProfile.address;
       }
     } catch (err) {
-      console.warn('⚠️ Warning resolving seller assignedHub/location:', err.message);
+      console.warn('⚠️ Warning resolving seller location:', err.message);
     }
   }
 

@@ -54,136 +54,34 @@ function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * Resolves the optimal Last-Mile Delivery Hub for multi-farmer procurement orders.
+ * Resolves the nearest hub to the buyer for the single-hub order model.
+ * All items from all farmers are collected at this single hub.
  *
- * Algorithm Rules:
- * 1. Collect all unique origin hubs from order items.
- * 2. Compute Haversine distance from each origin hub to the buyer delivery address.
- * 3. Pick the closest origin hub (H_closest).
- * 4. If d_min <= 500 km -> H_closest becomes the Last-Mile Delivery Hub (closest assigned hub).
- * 5. If d_min > 500 km  -> No assigned origin hub is under 500 km -> Assign a new dedicated buyer-side hub via assignNearestHub.
- *
- * @param {Array} processedItems - Processed items array with assignedHub / originHubId documents
+ * @param {Array} processedItems - (unused in single-hub model, kept for API compatibility)
  * @param {Object} buyerAddress - Buyer address / location object
- * @returns {Promise<Object>} Routing result containing destinationHub, involvedHubIds, totalHubsInvolved, routingDetails
+ * @returns {Promise<Object>} Routing result containing destinationHub
  */
 async function resolveOptimalLastMileHub(processedItems = [], buyerAddress = {}) {
-  const originHubMap = new Map();
-
-  for (const item of processedItems) {
-    const hubObj = item.assignedHubDoc || item.assignedHub || item.originHubId;
-    if (hubObj && hubObj._id) {
-      originHubMap.set(hubObj._id.toString(), hubObj);
-    } else if (typeof hubObj === 'string' && /^[0-9a-fA-F]{24}$/.test(hubObj)) {
-      try {
-        const hDoc = await Hub.findById(hubObj);
-        if (hDoc) originHubMap.set(hDoc._id.toString(), hDoc);
-      } catch (e) {}
-    }
+  // In the single-hub model, the destination hub is simply the nearest hub to the buyer.
+  // No origin hub comparison needed — all items go to the buyer's nearest hub.
+  const destinationHub = await assignNearestHub(buyerAddress?.location, buyerAddress);
+  
+  if (!destinationHub) {
+    throw new Error('Could not resolve a destination hub for the buyer address.');
   }
-
-  const uniqueOriginHubs = Array.from(originHubMap.values());
-  const involvedHubIds = Array.from(originHubMap.keys());
-  const isMultiHubOrder = involvedHubIds.length > 1;
-
-  if (uniqueOriginHubs.length === 0) {
-    const fallbackHub = await assignNearestHub(buyerAddress?.location, buyerAddress);
-    return {
-      destinationHub: fallbackHub,
-      involvedHubIds: [fallbackHub._id],
-      totalHubsInvolved: 1,
-      isMultiHubOrder: false,
-      isNewBuyerHubCreated: true,
-      minDistanceKm: 0,
-      routingDetails: []
-    };
-  }
-
-  // Determine buyer coordinates
-  let buyerCoords = null;
-  if (buyerAddress?.location?.coordinates?.length === 2 && (Number(buyerAddress.location.coordinates[0]) !== 0 || Number(buyerAddress.location.coordinates[1]) !== 0)) {
-    buyerCoords = {
-      lng: Number(buyerAddress.location.coordinates[0]),
-      lat: Number(buyerAddress.location.coordinates[1])
-    };
-  } else if (buyerAddress?.district || buyerAddress?.addressLine || buyerAddress?.state) {
-    const text = `${buyerAddress.district || ''} ${buyerAddress.city || ''} ${buyerAddress.state || ''} ${buyerAddress.addressLine || ''}`.toLowerCase();
-    for (const [key, coords] of Object.entries(DISTRICT_COORDS)) {
-      if (text.includes(key)) {
-        buyerCoords = coords;
-        break;
-      }
-    }
-  }
-  if (!buyerCoords) {
-    buyerCoords = { lat: 20.2961, lng: 85.8246 }; // Default fallback coordinates
-  }
-
-  let minDistanceKm = Infinity;
-  let closestOriginHub = uniqueOriginHubs[0];
-
-  const hubDistances = uniqueOriginHubs.map((hub) => {
-    let hubCoords = null;
-    if (hub.address?.location?.coordinates?.length === 2 && (Number(hub.address.location.coordinates[0]) !== 0 || Number(hub.address.location.coordinates[1]) !== 0)) {
-      hubCoords = {
-        lng: Number(hub.address.location.coordinates[0]),
-        lat: Number(hub.address.location.coordinates[1])
-      };
-    } else if (hub.address?.district || hub.hubName) {
-      const text = `${hub.address?.district || ''} ${hub.hubName || ''}`.toLowerCase();
-      for (const [key, coords] of Object.entries(DISTRICT_COORDS)) {
-        if (text.includes(key)) {
-          hubCoords = coords;
-          break;
-        }
-      }
-    }
-    if (!hubCoords) hubCoords = { lat: 20.6593, lng: 85.5978 };
-
-    const distanceKm = calculateHaversineDistanceKm(buyerCoords.lat, buyerCoords.lng, hubCoords.lat, hubCoords.lng);
-    if (distanceKm < minDistanceKm) {
-      minDistanceKm = distanceKm;
-      closestOriginHub = hub;
-    }
-
-    return {
-      hub,
-      distanceKm: Math.round(distanceKm)
-    };
-  });
-
-  let destinationHub = closestOriginHub;
-  let isNewBuyerHubCreated = false;
-
-  if (minDistanceKm > 500) {
-    console.log(`📍 [Destination Hub Router] Closest assigned origin hub (${closestOriginHub.hubName}) is ${Math.round(minDistanceKm)} km from buyer (exceeds 500 km limit). Assigning new buyer-side Destination Hub.`);
-    destinationHub = await assignNearestHub(buyerAddress?.location, buyerAddress);
-    isNewBuyerHubCreated = true;
-    if (!involvedHubIds.includes(destinationHub._id.toString())) {
-      involvedHubIds.push(destinationHub._id.toString());
-    }
-  } else {
-    console.log(`📍 [Destination Hub Router] Closest assigned origin hub (${closestOriginHub.hubName}) is ${Math.round(minDistanceKm)} km from buyer (under 500 km limit). Selected as Destination Hub.`);
-  }
-
-  const routingDetails = hubDistances.map(({ hub, distanceKm }) => ({
-    originHubId: hub._id,
-    originHubName: hub.hubName,
-    distanceToBuyerKm: distanceKm,
-    isLastMileHub: hub._id.toString() === destinationHub._id.toString(),
-    action: hub._id.toString() === destinationHub._id.toString()
-      ? 'Consolidate & Final Open-Box Delivery to Buyer'
-      : `Transit Produce Directly to ${destinationHub.hubName}`
-  }));
 
   return {
     destinationHub,
-    involvedHubIds,
-    totalHubsInvolved: involvedHubIds.length,
-    isMultiHubOrder: involvedHubIds.length > 1,
-    isNewBuyerHubCreated,
-    minDistanceKm: Math.round(minDistanceKm),
-    routingDetails
+    involvedHubIds: [destinationHub._id],
+    totalHubsInvolved: 1,
+    isMultiHubOrder: false,
+    isNewBuyerHubCreated: false,
+    minDistanceKm: 0,
+    routingDetails: [{
+      hubId: destinationHub._id,
+      hubName: destinationHub.hubName,
+      action: 'Single hub — all items collected here, QC, then last-mile to buyer'
+    }]
   };
 }
 

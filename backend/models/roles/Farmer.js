@@ -44,11 +44,6 @@ const farmerSchema = new mongoose.Schema(
       },
       rejectionReason: { type: String, trim: true },
     },
-    assignedHub: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Hub',
-      required: false,
-    },
   },
   {
     timestamps: true,

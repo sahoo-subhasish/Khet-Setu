@@ -129,15 +129,15 @@ export default function TransporterDashboard() {
     }
   };
 
-  // Hydrate completedFarmerIds from backend activeTrip & localStorage across page refreshes
+  // Hydrate completedFarmerIds from backend activeTrip verified state and localStorage across page refreshes
   useEffect(() => {
     if (activeTrip) {
-      const tripId = activeTrip.orderId || activeTrip.id || 'default';
-      const stored = localStorage.getItem(`khet_setu_completed_farmers_${tripId}`);
-      let localCompleted = [];
-      if (stored) {
-        try { localCompleted = JSON.parse(stored); } catch (e) {}
-      }
+      const tripId = activeTrip?.orderId || activeTrip?.id || 'default';
+      let localSaved = [];
+      try {
+        const stored = localStorage.getItem(`khet_setu_completed_farmers_${tripId}`);
+        if (stored) localSaved = JSON.parse(stored);
+      } catch (e) {}
 
       const backendVerified = Array.isArray(activeTrip.farmerPickups)
         ? activeTrip.farmerPickups
@@ -146,12 +146,12 @@ export default function TransporterDashboard() {
             .filter(Boolean)
         : [];
 
-      const merged = Array.from(new Set([...localCompleted, ...backendVerified]));
-      if (merged.length > 0) {
-        setCompletedFarmerIds(prev => Array.from(new Set([...prev, ...merged])));
-      }
+      const combined = Array.from(new Set([...backendVerified, ...localSaved]));
+      setCompletedFarmerIds(combined);
+    } else {
+      setCompletedFarmerIds([]);
     }
-  }, [activeTrip]);
+  }, [activeTrip?.id, activeTrip?.orderId, JSON.stringify(activeTrip?.farmerPickups)]);
 
   const isLastMileTrip = activeTrip?.legType === 'last_mile' || activeTrip?.jobMode === 'delivery';
   const isPickupJob = activeTrip?.jobMode === 'pickup' && !isLastMileTrip;
@@ -210,17 +210,36 @@ export default function TransporterDashboard() {
       } else {
         effectiveStatus = activeTrip?.legStatus || 'assigned'; // Farmers remaining -> Stay in farm collection stage!
       }
-    }
 
-    if (effectiveStatus === 'completed' || effectiveStatus === 'arrived_at_destination') {
-      setActiveTrip(null);
-      setCompletedFarmerIds([]);
-      setTimeout(fetchTransporterData, 500);
+      // Update activeTrip.farmerPickups locally so state immediately marks farmer as collected
+      setActiveTrip(prev => {
+        if (!prev) return prev;
+        const updatedPickups = (prev.farmerPickups || []).map(f => {
+          if (f.id === verifiedFarmer.id || f.itemId === verifiedFarmer.itemId) {
+            return { ...f, isCollected: true, driverPickupOtpVerified: true, itemStatus: 'dispatched_by_farmer' };
+          }
+          return f;
+        });
+        return {
+          ...prev,
+          legStatus: effectiveStatus,
+          farmerPickups: updatedPickups,
+        };
+      });
+
+      // Refetch active trip data from server to ensure 100% database synchronization
+      setTimeout(fetchTransporterData, 400);
     } else {
-      setActiveTrip((prev) => ({
-        ...prev,
-        legStatus: effectiveStatus,
-      }));
+      if (effectiveStatus === 'completed' || effectiveStatus === 'arrived_at_destination') {
+        setActiveTrip(null);
+        setCompletedFarmerIds([]);
+        setTimeout(fetchTransporterData, 500);
+      } else {
+        setActiveTrip((prev) => ({
+          ...prev,
+          legStatus: effectiveStatus,
+        }));
+      }
     }
 
     apiFetch(`/api/transporter/trip/${activeTrip?.legId || 'leg_694829104'}/milestone`, {
@@ -239,7 +258,13 @@ export default function TransporterDashboard() {
     { key: 'completed', label: lang === 'hi' ? 'पूर्ण' : 'Completed' },
   ];
 
-  const currentStatusIdx = statusSteps.findIndex((s) => s.key === activeTrip?.legStatus);
+  let calculatedIdx = statusSteps.findIndex((s) => s.key === activeTrip?.legStatus);
+  if (calculatedIdx < 0) {
+    calculatedIdx = (isPickupJob && areAllPickupsCompleted) ? 1 : 0;
+  } else if (isPickupJob && areAllPickupsCompleted && calculatedIdx === 0) {
+    calculatedIdx = 1;
+  }
+  const currentStatusIdx = calculatedIdx;
 
   // Last-Mile 2-Stage Handover check: Stage 1 = Mandi Hub Pickup, Stage 2 = Buyer Doorstep Delivery
   const isHubPickupPendingForLastMile = isLastMileTrip && (activeTrip?.legStatus === 'assigned' || !['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip?.legStatus));
@@ -248,7 +273,7 @@ export default function TransporterDashboard() {
   const nextTarget = isLastMileTrip
     ? (isHubPickupPendingForLastMile ? activeTrip?.origin : activeTrip?.destination)
     : ((isPickupJob && !areAllPickupsCompleted)
-        ? (pendingFarmerPickups[0] ? { title: pendingFarmerPickups[0].address, phone: pendingFarmerPickups[0].farmerPhone, contactPerson: pendingFarmerPickups[0].farmerName, type: 'farm' } : activeTrip?.origin)
+        ? (pendingFarmerPickups[0] ? { title: `${pendingFarmerPickups[0].farmerName}'s Farm Site`, address: pendingFarmerPickups[0].address, phone: pendingFarmerPickups[0].farmerPhone, contactPerson: pendingFarmerPickups[0].farmerName, type: 'farm' } : activeTrip?.origin)
         : activeTrip?.destination);
 
   const isNextTargetOrigin = isLastMileTrip ? isHubPickupPendingForLastMile : (isPickupJob && !areAllPickupsCompleted);
@@ -327,7 +352,9 @@ export default function TransporterDashboard() {
               <Truck className="w-3.5 h-3.5" />
               <span>
                 {isPickupJob 
-                  ? (lang === 'hi' ? 'सौंपा गया खेत पिकअप (Pickup)' : 'System Assigned: Farmer Farm Pickup') 
+                  ? ((areAllPickupsCompleted || activeTrip?.legStatus === 'picked_up' || activeTrip?.legStatus === 'in_transit')
+                      ? (lang === 'hi' ? 'खेत पिकअप पूर्ण ➔ मंडी हब मार्ग में 🚚' : 'All Pickups Verified ➔ En-Route to Mandi Hub 🚚')
+                      : (lang === 'hi' ? 'सौंपा गया खेत पिकअप (Pickup)' : 'System Assigned: Farmer Farm Pickup')) 
                   : (lang === 'hi' ? 'सौंपी गई खरीदार डिलीवरी (Buyer Delivery)' : 'System Assigned: Buyer Doorstep Delivery')}
               </span>
             </span>
@@ -382,6 +409,11 @@ export default function TransporterDashboard() {
             completedFarmerIds={completedFarmerIds}
             lang={lang}
             onMilestoneUpdate={handleMilestoneUpdate}
+            onOpenOtpModal={(farmer) => {
+              setSelectedFarmerForModal(farmer);
+              setModalActionType('verify_pickup');
+              setIsActionModalOpen(true);
+            }}
           />
 
           {/* MULTI-FARMER BATCH PICKUPS SELECTOR PANEL */}
@@ -507,7 +539,26 @@ export default function TransporterDashboard() {
             </div>
 
             <div className="flex items-center gap-2">
-              {activeTrip.legStatus === 'assigned' && !isPickupJob && (
+              {/* Stage 1: First-Mile Farmer Farm Pickup OTP */}
+              {isPickupJob && !areAllPickupsCompleted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFarmerForModal(pendingFarmerPickups[0] || null);
+                    setModalActionType('verify_pickup');
+                    setIsActionModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95 animate-pulse"
+                >
+                  <Package className="w-4 h-4" />
+                  <span>
+                    {lang === 'hi' ? '1. किसान खेत पिकअप OTP दर्ज करें' : '1. Enter Farmer Farm Pickup OTP'}
+                  </span>
+                </button>
+              )}
+
+              {/* Stage 1: Last-Mile Hub Pickup OTP (Locked until Hub Pickup OTP is entered) */}
+              {isLastMileTrip && isHubPickupPendingForLastMile && (
                 <button
                   type="button"
                   onClick={() => {
@@ -524,7 +575,9 @@ export default function TransporterDashboard() {
                 </button>
               )}
 
-              {(areAllPickupsCompleted || ['picked_up', 'in_transit', 'arrived_at_destination'].includes(activeTrip.legStatus)) && (
+              {/* Stage 2: Destination Drop OTP (Hub Drop for 1st mile, OR Buyer Doorstep for Last mile AFTER Hub pickup) */}
+              {((isPickupJob && (areAllPickupsCompleted || ['picked_up', 'in_transit', 'arrived_at_destination'].includes(activeTrip.legStatus))) ||
+                (isLastMileTrip && !isHubPickupPendingForLastMile && ['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip.legStatus))) && (
                 <button
                   type="button"
                   onClick={() => {

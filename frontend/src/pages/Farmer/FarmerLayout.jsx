@@ -429,7 +429,7 @@ export default function FarmerLayout() {
                 {userName.charAt(0).toUpperCase()}
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">{userName}</span>
+                <span className="text-xs font-bold text-slate-800 truncate max-w-[180px] group-hover:text-emerald-800 transition-colors">{userName}</span>
                 <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{lang === 'hi' ? 'प्रोफ़ाइल संपादित करें' : 'Edit Profile'}</span>
               </div>
             </button>

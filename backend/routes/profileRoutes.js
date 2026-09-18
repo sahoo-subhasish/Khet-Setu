@@ -10,6 +10,7 @@ const {
   createHubProfile,
   getMyFullProfile,
   updateUserRole,
+  deleteAccount,
 } = require('../controllers/profileController');
 
 router.post('/farmer', protect, createFarmerProfile);
@@ -20,5 +21,6 @@ router.post('/delivery-agent', protect, createDeliveryAgentProfile);
 router.post('/hub', protect, createHubProfile);
 router.put('/role', protect, updateUserRole);
 router.get('/me', protect, getMyFullProfile);
+router.delete('/delete-account', protect, deleteAccount);
 
 module.exports = router;

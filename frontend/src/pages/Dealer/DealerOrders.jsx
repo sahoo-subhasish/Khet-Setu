@@ -169,7 +169,7 @@ export default function DealerOrders() {
               const totalAmt = o.grandTotal || (subtotal + hubFee + logFee + taxFee + platFee);
 
               const listingSellerObj = (typeof cropListing.sellerId === 'object' ? cropListing.sellerId : {}) || (typeof item0.sellerId === 'object' ? item0.sellerId : {});
-              const listingHubObj = (typeof cropListing.assignedHub === 'object' ? cropListing.assignedHub : {}) || (typeof item0.originHubId === 'object' ? item0.originHubId : {});
+              const listingHubObj = typeof item0.originHubId === 'object' ? item0.originHubId : {};
 
               const rawSellerName = item0.sellerName || listingSellerObj.companyName || listingSellerObj.fullName || listingSellerObj.name || o.seller?.name;
               const rawOriginHub = item0.originHub || listingHubObj.hubName || (listingHubObj.address?.district ? `${listingHubObj.address.district} Regional Mandi Hub` : null) || o.seller?.originHub;

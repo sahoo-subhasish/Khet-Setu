@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { 
@@ -16,7 +16,8 @@ import {
   ArrowUp, 
   Volume2,
   VolumeX,
-  Radio
+  Radio,
+  Phone
 } from 'lucide-react';
 
 // Leaflet default asset fallback fix
@@ -175,6 +176,7 @@ export default function TransporterNavMap({
   completedFarmerIds = [],
   lang = 'en',
   onMilestoneUpdate,
+  onOpenOtpModal,
 }) {
   const rawWaypoints = activeTrip?.waypoints || [];
 
@@ -212,13 +214,31 @@ export default function TransporterNavMap({
   const rawOptStops = optRoute?.stops || [];
 
   // Filter out farmer pickup locations whose OTP PIN has already been verified
-  const optStops = rawOptStops.filter(st => st.type === 'hub' || (!completedFarmerIds.includes(st.id) && !completedFarmerIds.includes(st.itemId)));
-  const farmerOptStops = optStops.filter(st => st.type !== 'depot' && st.id !== 'TRANSPORTER_START');
+  const optStops = rawOptStops.filter(st => (!completedFarmerIds.includes(st.id) && !completedFarmerIds.includes(st.itemId)));
+  const farmerOptStops = optStops.filter(st => st.type !== 'depot' && st.type !== 'hub' && st.id !== 'TRANSPORTER_START');
 
-  const hasPendingFarmerPickups = !isDeliveryJobMode && (
-    farmerOptStops.some(st => st.type !== 'hub') ||
-    (activeTrip?.farmerPickups || []).some(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId))
-  );
+  const pendingFarmerPickupsList = (activeTrip?.farmerPickups || [])
+    .filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId));
+
+  // Build interactive farmer map pins with authentic coordinates
+  const farmerMapPins = (farmerOptStops.length > 0 ? farmerOptStops : pendingFarmerPickupsList).map((f, i) => {
+    const coords = resolveGeoCoordinates(f, originLng + 0.008 * (i + 1), originLat + 0.008 * (i + 1));
+    return {
+      id: f.itemId || f.id || `farmer_${i + 1}`,
+      itemId: f.itemId || f.id,
+      farmerName: f.farmerName || f.name?.replace(/\([^)]*\)/, '').trim() || `Farmer #${i + 1}`,
+      farmerPhone: f.farmerPhone || '9876543210',
+      address: f.address || f.farmerAddress || f.name || `Farm Site #${i + 1}`,
+      cropName: f.cropName || 'Fresh Produce',
+      quantityKg: f.quantityKg || f.demand || 100,
+      pickupOtp: f.pickupOtp || activeTrip?.farmPickupOtp || '4182',
+      lat: Number(f.lat) || coords.lat,
+      lng: Number(f.lon) || Number(f.lng) || coords.lng,
+      rawObj: f,
+    };
+  });
+
+  const hasPendingFarmerPickups = !isDeliveryJobMode && farmerMapPins.length > 0;
 
   const isHubPickupPendingForLastMile = isDeliveryJobMode && (activeTrip?.legStatus === 'assigned' || !['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip?.legStatus));
 
@@ -255,7 +275,7 @@ export default function TransporterNavMap({
           street: activeTrip?.destination?.title || 'Buyer Doorstep Commercial Location' 
         }
       ])
-    : (hasPendingFarmerPickups && farmerOptStops && farmerOptStops.length >= 1)
+    : (hasPendingFarmerPickups)
       ? [
           {
             lat: startLat,
@@ -264,13 +284,24 @@ export default function TransporterNavMap({
             instruction: 'Depart Transporter Location towards First Farmer Pickup Stop',
             street: activeTrip?.transporterLocation?.title || 'Transporter Base Operations Garage'
           },
-          ...farmerOptStops.map((st, i) => ({
-            lat: Number(st.lat) || (originLat + (destLat - originLat) * ((i + 1) / (farmerOptStops.length || 1))),
-            lng: Number(st.lon) || (originLng + (destLng - originLng) * ((i + 1) / (farmerOptStops.length || 1))),
-            maneuver: st.type === 'hub' ? 'Mandi Hub' : `Stop #${i + 1}: Pickup`,
-            instruction: st.type === 'hub' ? `Arrive at Destination ${st.name}` : `Collect ${st.demand || 100} kg at ${st.name}`,
-            street: st.name
-          }))
+          ...((farmerOptStops && farmerOptStops.length > 0)
+            ? farmerOptStops.map((st, i) => ({
+                lat: Number(st.lat) || (originLat + (destLat - originLat) * ((i + 1) / (farmerOptStops.length || 1))),
+                lng: Number(st.lon) || (originLng + (destLng - originLng) * ((i + 1) / (farmerOptStops.length || 1))),
+                maneuver: st.type === 'hub' ? 'Mandi Hub' : `Stop #${i + 1}: Pickup`,
+                instruction: st.type === 'hub' ? `Arrive at Destination ${st.name}` : `Collect ${st.demand || 100} kg from ${st.farmerName || st.name}`,
+                street: st.address || st.name
+              }))
+            : (activeTrip?.farmerPickups || []).filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId)).map((f, i) => {
+                const coords = resolveGeoCoordinates(f, originLng + 0.005 * (i + 1), originLat + 0.005 * (i + 1));
+                return {
+                  lat: coords.lat,
+                  lng: coords.lng,
+                  maneuver: `Stop #${i + 1}: Pickup`,
+                  instruction: `Collect ${f.quantityKg || 100} kg from ${f.farmerName}`,
+                  street: f.address || f.farmerName
+                };
+              }))
         ]
       : (!hasPendingFarmerPickups && !isDeliveryJobMode ? [
           { 
@@ -528,17 +559,53 @@ export default function TransporterNavMap({
           {(isDeliveryJobMode && isHubPickupPendingForLastMile) && (
             <Marker
               position={[originLat, originLng]}
-              icon={createCustomIcon('pickup', 'Mandi Hub Outbound Gate')}
+              icon={createCustomIcon('pickup', activeTrip?.origin?.title || activeTrip?.origin?.name || 'Mandi Hub Outbound Gate')}
             />
           )}
 
           {/* OR-Tools Multi-Stop Intermediate Pickup Markers (Strictly for First-Mile Farm Pickups Only) */}
-          {!isDeliveryJobMode && hasPendingFarmerPickups && optStops && Array.isArray(optStops) && optStops.length > 2 && optStops.slice(1, -1).map((st, idx) => (
+          {!isDeliveryJobMode && hasPendingFarmerPickups && farmerMapPins.map((fp, idx) => (
             <Marker
-              key={st.id || idx}
-              position={[Number(st.lat) || (originLat + (idx + 1) * 0.02), Number(st.lon) || (originLng + (idx + 1) * 0.02)]}
-              icon={createCustomIcon('pickup', `[Stop ${idx + 1}] ${st.name.replace(/\([^)]*\)/, '').trim().slice(0, 16)} (${st.demand || 100}kg)`)}
-            />
+              key={fp.itemId || fp.id || idx}
+              position={[fp.lat, fp.lng]}
+              icon={createCustomIcon('pickup', `[Stop #${idx + 1}] ${fp.farmerName}`)}
+            >
+              <Popup className="farmer-map-popup">
+                <div className="p-2 space-y-2 min-w-[220px]">
+                  <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-950 px-2 py-0.5 rounded-md border border-emerald-300">
+                      Stop #{idx + 1}: Farm Pickup
+                    </span>
+                    <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                      {fp.quantityKg || 100} kg
+                    </span>
+                  </div>
+                  <div>
+                    <h5 className="font-extrabold text-sm text-slate-900">{fp.farmerName}</h5>
+                    <p className="text-xs text-slate-600 font-medium leading-snug mt-0.5">{fp.address}</p>
+                    <p className="text-[10px] font-semibold text-slate-400 mt-0.5">Crop: {fp.cropName}</p>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                    {fp.farmerPhone && (
+                      <a
+                        href={`tel:${fp.farmerPhone}`}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1"
+                      >
+                        <Phone className="w-3 h-3 text-slate-500" />
+                        <span>Call</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenOtpModal && onOpenOtpModal(fp)}
+                      className="flex-1 py-1.5 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shadow-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                    >
+                      <span>Enter OTP</span>
+                    </button>
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
           ))}
 
           {/* Destination Delivery Hub or Buyer Pin */}

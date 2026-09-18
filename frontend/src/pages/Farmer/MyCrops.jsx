@@ -706,7 +706,7 @@ export default function MyCrops() {
                 harvestDate: c.harvestDate ? c.harvestDate.split('T')[0] : '',
                 image: (c.images && c.images[0]) || c.image || 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
                 status: c.status || 'active',
-                assignedHub: c.assignedHub,
+
                 perishabilityLevel: c.perishabilityLevel,
                 maxDeliveryRadiusKm: c.maxDeliveryRadiusKm,
               };
@@ -1141,7 +1141,7 @@ export default function MyCrops() {
           image: finalImage,
           certificateFileName: formData.certificateFileName,
           grade: isOrganicBool ? '100% Organic Grade' : 'Grade A Standard',
-          assignedHub: savedCropDoc?.assignedHub,
+
           perishabilityLevel: savedCropDoc?.perishabilityLevel,
           maxDeliveryRadiusKm: savedCropDoc?.maxDeliveryRadiusKm,
         };
@@ -1187,7 +1187,7 @@ export default function MyCrops() {
                 moisturePercentage: moistureNum,
                 image: finalImage,
                 certificateFileName: formData.certificateFileName || item.certificateFileName,
-                assignedHub: updatedCropDoc?.assignedHub || item.assignedHub,
+
               }
               : item
           )

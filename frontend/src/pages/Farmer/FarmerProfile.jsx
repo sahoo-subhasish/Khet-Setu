@@ -129,38 +129,6 @@ export default function FarmerProfile() {
 
   const isFpo = profileData?.frontendRole === 'fpo' || profileData?.role === 'fpo' || profileData?.user?.role === 'fpo';
 
-  // Assigned Hub & Location Distance Details
-  const assignedHubObj = profileData?.profileData?.assignedHub;
-  const farmerAddress = profileData?.profileData?.address || profileData?.savedFields?.address;
-  const isValidHubObj = Boolean(assignedHubObj && typeof assignedHubObj === 'object' && (assignedHubObj.hubName || assignedHubObj._id));
-
-  const isDemoHubAssigned = Boolean(assignedHubObj?.isDemoHub);
-
-  const assignedHubName = (isValidHubObj && assignedHubObj.hubName)
-    ? assignedHubObj.hubName
-    : resolveOriginHub(null, '', farmerAddress);
-
-  const assignedHubCode = (isValidHubObj && assignedHubObj.hubCode)
-    ? assignedHubObj.hubCode
-    : 'HUB-AUTO';
-
-  const assignedHubPhone = (isValidHubObj && assignedHubObj.contactPhone)
-    ? assignedHubObj.contactPhone
-    : '+91 98765 00000';
-
-  const assignedHubManager = (isValidHubObj && assignedHubObj.managerId?.name)
-    ? (typeof assignedHubObj.managerId === 'object' ? assignedHubObj.managerId.name : 'Hub Manager')
-    : (isDemoHubAssigned ? (lang === 'hi' ? 'डेमो हब प्रबंधक' : 'Demo Hub Manager') : (lang === 'hi' ? 'मंडी प्रभारी' : 'Regional Mandi Incharge'));
-
-  const assignedHubAddress = resolveHubAddress(
-    assignedHubName,
-    '',
-    isValidHubObj ? assignedHubObj : null
-  );
-
-  const hubDistance = (isValidHubObj && assignedHubObj.distanceKm !== undefined && assignedHubObj.distanceKm !== null)
-    ? `${assignedHubObj.distanceKm} km`
-    : resolveHubDistance(farmerAddress, assignedHubName);
 
   // Translations / strings mapped cleanly
   const content = {
@@ -226,78 +194,7 @@ export default function FarmerProfile() {
         </button>
       </div>
 
-      {/* ASSIGNED REGIONAL MANDI HUB & LOCATION DISTANCE BANNER */}
-      <div className="bg-gradient-to-r from-emerald-900 via-emerald-850 to-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-emerald-800 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-800/80 pb-3.5">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-700/60 text-emerald-200 border border-emerald-500/30">
-              <Warehouse className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/30">
-                  {lang === 'hi' ? 'संबद्ध कृषि मंडी हब' : 'Assigned Regional Mandi Hub'}
-                </span>
-                {isDemoHubAssigned ? (
-                  <span className="text-[10px] font-extrabold bg-indigo-500/30 text-indigo-200 px-2 py-0.5 rounded border border-indigo-400/40">
-                    {lang === 'hi' ? 'डेमो हब (>500km)' : 'Demo Hub (>500km)'}
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-extrabold bg-emerald-500/30 text-emerald-200 px-2 py-0.5 rounded border border-emerald-400/40">
-                    {lang === 'hi' ? 'वास्तविक हब (<500km)' : 'Real Hub (<500km)'}
-                  </span>
-                )}
-                {hubDistance && (
-                  <span className="text-[10px] font-extrabold bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded border border-amber-400/30 flex items-center gap-1">
-                    <Navigation className="w-3 h-3 text-amber-400" />
-                    <span>{hubDistance} {lang === 'hi' ? 'खेत से दूर' : 'from your farm'}</span>
-                  </span>
-                )}
-              </div>
-              <h3 className="text-lg font-extrabold text-white mt-1">
-                {assignedHubName}
-              </h3>
-            </div>
-          </div>
 
-          <div className="font-mono text-xs bg-emerald-950/80 px-3 py-1.5 rounded-xl text-emerald-300 border border-emerald-800 self-start sm:self-auto">
-            Code: <strong className="text-white">{assignedHubCode}</strong>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          {/* Box 1: Hub Address & Location */}
-          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
-            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>{lang === 'hi' ? 'हब का पता' : 'Assigned Hub Address'}</span>
-            </span>
-            <div className="font-bold text-slate-100 leading-snug">
-              {assignedHubAddress}
-            </div>
-          </div>
-
-          {/* Box 2: Hub Contact & Helplines */}
-          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
-            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
-              <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>{lang === 'hi' ? 'हब संपर्क एवं प्रबंधक' : 'Hub Phone & Manager'}</span>
-            </span>
-            <div className="font-bold text-slate-100">{assignedHubPhone}</div>
-            <div className="text-[11px] text-emerald-200/80">Incharge: {assignedHubManager}</div>
-          </div>
-
-          {/* Box 3: Distance & Logistics Slot */}
-          <div className="bg-white/10 backdrop-blur-xs p-3.5 rounded-xl border border-white/10 space-y-1">
-            <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider flex items-center gap-1">
-              <Truck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>{lang === 'hi' ? 'खेत से दूरी व लॉजिस्टिक्स' : 'Farm Proximity & Logistics'}</span>
-            </span>
-            <div className="font-bold text-amber-300 text-sm">{hubDistance} {lang === 'hi' ? 'दूरी' : 'Distance'}</div>
-            <div className="text-[11px] text-emerald-200/80">First-Mile Farmgate Pickup Active</div>
-          </div>
-        </div>
-      </div>
 
       {/* 4 STATS METRIC CARDS ROW */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">

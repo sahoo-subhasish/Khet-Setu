@@ -27,12 +27,16 @@ const recalculateOrderFinancials = (order) => {
 
   const tax = Math.round(activeSubtotal * 0.025);
   const platformFee = activeSubtotal > 0 ? 9 : 0;
+  const deliveryFee = Math.max(350, logisticsFeeSum);
 
   order.totalFarmersSubtotal = activeSubtotal;
+  order.destinationHubFee = hubFeeSum;
+  order.finalDeliveryFee = deliveryFee;
+  // Backwards compatibility aliases
   order.originHubsFee = hubFeeSum;
   order.interHubTransportFee = logisticsFeeSum;
   order.platformFee = platformFee;
-  order.grandTotal = activeSubtotal > 0 ? (activeSubtotal + hubFeeSum + logisticsFeeSum + tax + platformFee) : 0;
+  order.grandTotal = activeSubtotal > 0 ? (activeSubtotal + hubFeeSum + deliveryFee + tax + platformFee) : 0;
 };
 
 module.exports = { recalculateOrderFinancials };

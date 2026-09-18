@@ -29,7 +29,7 @@ export default function TransporterProfile() {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [currentStatus, setCurrentStatus] = useState('available');
-  const [selectedHubId, setSelectedHubId] = useState('');
+
 
   useEffect(() => {
     fetchDriverProfile();
@@ -44,7 +44,7 @@ export default function TransporterProfile() {
         if (data.success && data.profile) {
           setProfile(data.profile);
           setCurrentStatus(data.profile.currentStatus || 'available');
-          setSelectedHubId(data.profile.assignedHub?.id || '');
+
         }
       }
     } catch (err) {
@@ -66,17 +66,7 @@ export default function TransporterProfile() {
     }
   };
 
-  const handleHubChange = async (hubId) => {
-    setSelectedHubId(hubId);
-    try {
-      await apiFetch('/api/transporter/status', {
-        method: 'PUT',
-        body: JSON.stringify({ assignedHubId: hubId }),
-      });
-    } catch (e) {
-      console.warn('Hub update error:', e.message);
-    }
-  };
+
 
   if (loading) {
     return (
@@ -112,7 +102,7 @@ export default function TransporterProfile() {
       taluka: '',
       location: { coordinates: [85.8245, 20.2961] }
     },
-    assignedHub: { hubName: 'Unassigned Hub' },
+
     metrics: {
       totalRides: 0,
       totalPickups: 0,
@@ -170,23 +160,7 @@ export default function TransporterProfile() {
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 px-1 border-t sm:border-t-0 sm:border-l border-slate-200 pt-1.5 sm:pt-0 sm:pl-2">
-            <span className="text-xs font-bold text-slate-500">
-              🏢 {lang === 'hi' ? 'मुख्य हब:' : 'Primary Hub:'}
-            </span>
-            <select
-              value={selectedHubId}
-              onChange={(e) => handleHubChange(e.target.value)}
-              className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer max-w-[200px] truncate"
-            >
-              <option value="">{lang === 'hi' ? 'कोई हब नहीं (ऑटो-प्रोक्सिमिटी)' : 'Auto (Closest GPS Hub)'}</option>
-              {Array.isArray(driver.availableHubs) && driver.availableHubs.map((h) => (
-                <option key={h._id} value={h._id}>
-                  {h.hubName} ({h.hubCode})
-                </option>
-              ))}
-            </select>
-          </div>
+
         </div>
       </div>
 
@@ -346,12 +320,7 @@ export default function TransporterProfile() {
               </span>
             </div>
 
-            <div className="flex justify-between py-1.5">
-              <span className="text-slate-400 font-bold">{tr.baseHub || 'Allocated Base Hub'}</span>
-              <span className="font-extrabold text-slate-900 text-right max-w-[200px] truncate">
-                {driver.assignedHub?.hubName || 'Unassigned Hub'}
-              </span>
-            </div>
+
           </div>
         </div>
 
