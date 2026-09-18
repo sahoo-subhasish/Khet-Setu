@@ -12,11 +12,9 @@ exports.getCart = async (req, res, next) => {
         path: 'items.cropListingId',
         model: 'CropListing',
         populate: [
-          { path: 'sellerId', select: 'name fullName companyName phone role' },
-          { path: 'assignedHub', select: 'hubName hubCode address' }
+          { path: 'sellerId', select: 'name fullName companyName phone role' }
         ]
       })
-      .populate('items.originHubId', 'hubName hubCode address')
       .populate('items.sellerId', 'name fullName companyName phone role');
 
     if (!cart) {
@@ -81,7 +79,6 @@ exports.addToCart = async (req, res, next) => {
       pricePerUnit,
       sellerId,
       sellerRole,
-      originHub,
       packingType
     } = req.body;
 
@@ -151,7 +148,6 @@ exports.addToCart = async (req, res, next) => {
         cropListingId: cropListingId.toString(),
         sellerId: listing ? listing.sellerId : (sellerId || req.user._id),
         sellerRole: listing ? listing.sellerRole : (sellerRole || 'farmer'),
-        originHubId: listing ? listing.assignedHub : null,
         cropName: itemCropName,
         variety: itemVariety,
         coverImage: itemImage,
@@ -361,7 +357,6 @@ exports.syncCart = async (req, res, next) => {
           cropListingId: listing._id,
           sellerId: listing.sellerId,
           sellerRole: listing.sellerRole,
-          originHubId: listing.assignedHub,
           cropName: listing.cropName,
           variety: listing.variety || '',
           coverImage: coverImage,

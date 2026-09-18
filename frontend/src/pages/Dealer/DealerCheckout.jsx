@@ -50,6 +50,8 @@ export default function DealerCheckout() {
   const [userEmail, setUserEmail] = useState('');
   const [addressTag, setAddressTag] = useState('PRIMARY');
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
+  const [assignedHub, setAssignedHub] = useState(null);
+  const [isLoadingHub, setIsLoadingHub] = useState(false);
 
   // Modal & Form States
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
@@ -133,7 +135,7 @@ export default function DealerCheckout() {
         (items || []).map((i) => {
           const listing = typeof i.cropListingId === 'object' && i.cropListingId !== null ? i.cropListingId : null;
           const sellerObj = listing && listing.sellerId ? listing.sellerId : (typeof i.sellerId === 'object' ? i.sellerId : null);
-          const hubObj = listing && listing.assignedHub ? listing.assignedHub : (typeof i.originHubId === 'object' ? i.originHubId : null);
+          const hubObj = typeof i.originHubId === 'object' ? i.originHubId : null;
 
           const realSellerName = sellerObj
             ? (sellerObj.companyName || sellerObj.fullName || sellerObj.name)
@@ -168,10 +170,12 @@ export default function DealerCheckout() {
           const isInsufficient = !isSoldOut && qty > availQty;
           const itemUnit = ((i.unit || (listing && listing.unit) || 'quintal').toString()).toLowerCase().trim();
           const targetId = listing ? listing._id : (i.id || i.cropListingId || i._id);
+          const resolvedSellerId = (sellerObj && (sellerObj._id || sellerObj)) || (listing && (listing.sellerId?._id || listing.sellerId)) || (typeof i.sellerId === 'object' ? i.sellerId?._id : i.sellerId) || null;
 
           return {
             id: targetId,
             cropListingId: targetId,
+            sellerId: resolvedSellerId,
             cropName: cleanCropName,
             cropNameHi: i.cropNameHi || cleanCropName,
             variety: extractedVariety,
@@ -183,8 +187,7 @@ export default function DealerCheckout() {
             sellerName: realSellerName || resolveSellerName(i.sellerName, cleanCropName, i.sellerRole),
             sellerRole: (listing && listing.sellerRole) || i.sellerRole || 'farmer',
             originHub: realOriginHub || resolveOriginHub(i.originHub, cleanCropName),
-            assignedHub: hubObj || i.assignedHub || i.originHubId,
-            originHubId: hubObj || i.originHubId || i.assignedHub,
+            originHubId: hubObj || i.originHubId,
             qualityGrade: (listing && listing.qualityGrade) || i.qualityGrade || 'Grade A Verified',
             availableQuantity: availQty,
             isInsufficient,
@@ -199,6 +202,7 @@ export default function DealerCheckout() {
         const singleItem = {
           id: stateData.seller.sellerListingId || stateData.product.id,
           cropListingId: stateData.seller.sellerListingId || stateData.product.id,
+          sellerId: stateData.seller.sellerId || stateData.seller.userId || stateData.product.sellerId || null,
           cropName,
           cropNameHi: stateData.product.nameHi || stateData.product.name,
           variety: stateData.seller.variety || 'Grade A Standard',
@@ -241,6 +245,32 @@ export default function DealerCheckout() {
 
     loadData();
   }, [location.state, context.cart]);
+
+  // Dynamically Resolve Authentic Mandi Hub from MongoDB for Buyer's Delivery Address
+  useEffect(() => {
+    let isCancelled = false;
+    async function resolveHub() {
+      if (!deliveryAddress || typeof deliveryAddress !== 'string' || deliveryAddress.trim().length === 0) return;
+      setIsLoadingHub(true);
+      try {
+        const res = await apiFetch(`/api/orders/nearest-hub?address=${encodeURIComponent(deliveryAddress.trim())}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.hub && !isCancelled) {
+            setAssignedHub(data.hub);
+          }
+        }
+      } catch (err) {
+        console.warn('Real Mandi Hub resolution failed:', err.message);
+      } finally {
+        if (!isCancelled) setIsLoadingHub(false);
+      }
+    }
+    resolveHub();
+    return () => {
+      isCancelled = true;
+    };
+  }, [deliveryAddress]);
 
   // Global Stock Status Check
   const stockErrors = checkoutItems.filter((i) => i.isInsufficient || i.isSoldOut);
@@ -361,7 +391,7 @@ export default function DealerCheckout() {
           sellerName: item.sellerName,
           sellerRole: item.sellerRole || 'farmer',
           originHub: item.originHub,
-          originHubId: item.originHubId || item.assignedHub,
+          originHubId: item.originHubId,
           pricePerUnit: item.pricePerUnit,
           cropName: item.cropName,
           variety: item.variety,
@@ -370,6 +400,7 @@ export default function DealerCheckout() {
         quantity: firstItem.quantity,
         unit: firstItem.unit,
         deliveryAddress: { addressLine: deliveryAddress },
+        destinationHubId: assignedHub?.id || undefined,
         paymentMethod: paymentMethod,
       });
     } catch (apiErr) {
@@ -720,20 +751,16 @@ export default function DealerCheckout() {
                           </button>
                         </div>
 
-                        {/* Assigned Hub & Full Address */}
+                        {/* Farm Origin Location */}
                         <div className="bg-white/80 p-2.5 rounded-xl border border-slate-200/80 space-y-1 text-xs">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-1.5 font-bold text-slate-800">
-                              <Warehouse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
-                              <span>Assigned Mandi Hub: <strong className="text-purple-900 font-extrabold">{resolveOriginHub(item.originHub || (typeof item.originHubId === 'object' ? item.originHubId?.hubName : null) || (typeof item.assignedHub === 'object' ? item.assignedHub?.hubName : null), item.cropName)}</strong></span>
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>Farm Origin: <strong className="text-slate-900 font-extrabold">{item.sellerName || 'Local Farmer Producer'}</strong></span>
                             </div>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
                               {item.variety || 'Grade A'}
                             </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-medium flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
-                            <span>Hub Address: <strong className="text-slate-700">{resolveHubAddress(item.originHub || (typeof item.originHubId === 'object' ? item.originHubId?.hubName : null) || (typeof item.assignedHub === 'object' ? item.assignedHub?.hubName : null), item.cropName, item.assignedHub || item.originHubId)}</strong></span>
                           </div>
                         </div>
 
@@ -799,6 +826,43 @@ export default function DealerCheckout() {
                   </span>
                 </div>
               )}
+
+              {/* Buyer's Assigned Fulfillment Hub Card (Authentic MongoDB APMC Mandi Hub) */}
+              <div className="bg-gradient-to-r from-emerald-900 to-slate-900 text-white rounded-2xl p-4 shadow-sm space-y-2 border border-emerald-800">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Warehouse className="w-4 h-4 text-emerald-300" />
+                    <span className="text-[11px] font-extrabold text-emerald-300 uppercase tracking-wider">
+                      {lang === 'hi' ? 'क्रेता गंतव्य मंडी हब (Fulfillment Hub)' : 'Buyer Fulfillment Hub'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-extrabold bg-emerald-400/20 text-emerald-300 px-2 py-0.5 rounded border border-emerald-400/30">
+                    {assignedHub?.distanceKm != null
+                      ? `${assignedHub.distanceKm} km away`
+                      : (lang === 'hi' ? 'दूरी आधारित' : 'Distance-Assigned')}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-xs font-black text-white flex items-center gap-2">
+                    <span>{assignedHub?.hubName || 'Bhubaneswar Central Mandi Hub'}</span>
+                    {assignedHub?.hubCode && (
+                      <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-800/80 text-emerald-200 border border-emerald-700/60">
+                        {assignedHub.hubCode}
+                      </span>
+                    )}
+                  </p>
+                  {assignedHub?.formattedAddress && (
+                    <p className="text-[10px] text-emerald-300/90 font-medium mt-0.5">
+                      📍 {assignedHub.formattedAddress}
+                    </p>
+                  )}
+                </div>
+                <p className="text-[11px] text-emerald-200/80 leading-snug">
+                  {lang === 'hi'
+                    ? 'सभी किसान उपज इस वास्तविक मंडी हब पर एकत्रित और गुणवत्ता जांच (QC) के बाद आपके पते पर भेजी जाएंगी।'
+                    : 'All farmer items in this order will consolidate at your assigned nearest Mandi Hub for single-pass delivery.'}
+                </p>
+              </div>
             </div>
           </div>
 

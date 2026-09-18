@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const logisticsLegSchema = new mongoose.Schema({
   legType: {
     type: String,
-    enum: ['first_mile', 'inter_hub_transfer', 'last_mile'],
+    enum: ['first_mile', 'last_mile'],
     required: true,
   },
   fromHubId: { type: mongoose.Schema.Types.ObjectId, ref: 'Hub' },

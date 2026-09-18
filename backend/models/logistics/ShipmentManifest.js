@@ -52,7 +52,7 @@ const shipmentManifestSchema = new mongoose.Schema(
     originHubId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hub',
-      required: [true, 'Origin Hub is required'],
+      required: false,
     },
     destinationHubId: {
       type: mongoose.Schema.Types.ObjectId,

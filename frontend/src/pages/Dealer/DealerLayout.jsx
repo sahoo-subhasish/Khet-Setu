@@ -75,7 +75,7 @@ export default function DealerLayout() {
             const cropName = i.cropName || i.name || 'Crop';
             const listingObj = typeof i.cropListingId === 'object' ? i.cropListingId : null;
             const sellerObj = (typeof i.sellerId === 'object' && i.sellerId) || listingObj?.sellerId || {};
-            const hubObj = (typeof i.originHubId === 'object' && i.originHubId) || listingObj?.assignedHub || {};
+            const hubObj = (typeof i.originHubId === 'object' && i.originHubId) || {};
 
             const realSellerName = sellerObj.companyName || sellerObj.fullName || sellerObj.name || i.sellerName;
             const realHubName = hubObj.hubName || i.originHub;
@@ -95,7 +95,7 @@ export default function DealerLayout() {
               sellerName: resolveSellerName(realSellerName, cropName, i.sellerRole || sellerObj.role),
               sellerRole: i.sellerRole || sellerObj.role || 'farmer',
               originHub: resolveOriginHub(realHubName, cropName),
-              assignedHub: hubObj,
+
               originHubId: hubObj._id || i.originHubId
             };
           });
@@ -656,7 +656,7 @@ export default function DealerLayout() {
                 {userName.charAt(0).toUpperCase()}
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">{userName}</span>
+                <span className="text-xs font-bold text-slate-800 truncate max-w-[180px] group-hover:text-emerald-800 transition-colors">{userName}</span>
                 <span className="text-[10px] text-emerald-700 font-semibold leading-none mt-0.5">{lang === 'hi' ? 'प्रोफ़ाइल संपादित करें' : 'Edit Profile'}</span>
               </div>
             </button>
@@ -765,12 +765,8 @@ export default function DealerLayout() {
                             <span>Owner: <strong className="text-slate-900">{resolveSellerName(item.sellerName, item.cropName)}</strong></span>
                           </div>
                           <div className="flex items-center gap-1 font-semibold truncate">
-                            <Warehouse className="w-3 h-3 text-purple-700 shrink-0" />
-                            <span>Hub: <strong className="text-purple-900 font-extrabold">{resolveOriginHub(item.originHub, item.cropName)}</strong></span>
-                          </div>
-                          <div className="flex items-center gap-1 text-[10px] text-slate-500 font-medium truncate">
-                            <MapPin className="w-3 h-3 text-emerald-600 shrink-0" />
-                            <span className="truncate">{resolveHubAddress(item.originHub, item.cropName, item.assignedHub || item.originHubId)}</span>
+                            <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
+                            <span>Location: <strong className="text-slate-800">{item.location?.district || item.district || 'Farmgate Origin'}</strong></span>
                           </div>
                         </div>
 

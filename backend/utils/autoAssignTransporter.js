@@ -58,18 +58,13 @@ async function resolveDriverForHub(hubIdToSearch, cargoWeightKg = 0) {
 
     const hubAgents = await DeliveryAgent.find({
       currentStatus: activeStatusQuery,
-      $or: [
-        ...(hubIdToSearch ? [{ assignedHub: hubIdToSearch }] : []),
-        { assignedHub: null },
-        { assignedHub: { $exists: false } },
-        ...(hubDistrict ? [{ 'address.district': new RegExp(`^${hubDistrict}$`, 'i') }] : [])
-      ]
+      ...(hubDistrict ? { 'address.district': new RegExp(`^${hubDistrict}$`, 'i') } : {})
     }).populate('userId');
 
     if (hubAgents.length > 0) {
       hubAgents.sort((a, b) => {
-        const aHubMatch = hubIdToSearch && a.assignedHub && a.assignedHub.toString() === hubIdToSearch.toString() ? 2 : (hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
-        const bHubMatch = hubIdToSearch && b.assignedHub && b.assignedHub.toString() === hubIdToSearch.toString() ? 2 : (hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
+        const aHubMatch = hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
+        const bHubMatch = hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
         if (bHubMatch !== aHubMatch) return bHubMatch - aHubMatch;
 
         const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
@@ -252,19 +247,14 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
       const hubDistrict = targetHub?.address?.district ? targetHub.address.district.trim().toLowerCase() : null;
       const hubAgents = await DeliveryAgent.find({
         currentStatus: activeStatusQuery,
-        $or: [
-          ...(targetHubId ? [{ assignedHub: targetHubId }] : []),
-          { assignedHub: null },
-          { assignedHub: { $exists: false } },
-          ...(hubDistrict ? [{ 'address.district': new RegExp(`^${hubDistrict}$`, 'i') }] : [])
-        ]
+        ...(hubDistrict ? { 'address.district': new RegExp(`^${hubDistrict}$`, 'i') } : {})
       }).populate('userId');
 
       if (hubAgents.length > 0) {
-        // Sort drivers: Hub-linked first, district matching second, unlinked third, then by proximity
+        // Sort drivers: District matching first, then by proximity
         hubAgents.sort((a, b) => {
-          const aHubMatch = targetHubId && a.assignedHub && a.assignedHub.toString() === targetHubId.toString() ? 2 : (hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
-          const bHubMatch = targetHubId && b.assignedHub && b.assignedHub.toString() === targetHubId.toString() ? 2 : (hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0);
+          const aHubMatch = hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
+          const bHubMatch = hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
           if (bHubMatch !== aHubMatch) return bHubMatch - aHubMatch;
 
           const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
@@ -373,8 +363,8 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
 
     const isAllItemsQcApproved = activeItems.length > 0 && activeItems.every(isItemDestQcDone);
 
-    if (isAllItemsQcApproved || ['ready_for_last_mile', 'out_for_delivery'].includes(order.orderStatus)) {
-      if (isAllItemsQcApproved && order.orderStatus !== 'out_for_delivery' && order.orderStatus !== 'delivered') {
+    if (isAllItemsQcApproved) {
+      if (order.orderStatus !== 'out_for_delivery' && order.orderStatus !== 'delivered') {
         order.orderStatus = 'ready_for_last_mile';
       }
 
@@ -388,8 +378,10 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
         };
       }
     } else {
-      if (!order.lastMileDeliveryAgent || !order.lastMileDeliveryAgent.agentName) {
-        order.lastMileDeliveryAgent = null;
+      order.lastMileDeliveryAgent = null;
+      if (['ready_for_last_mile', 'out_for_delivery'].includes(order.orderStatus)) {
+        const { deriveMasterOrderStatus } = require('./orderStatusDeriver');
+        order.orderStatus = deriveMasterOrderStatus(order.items);
       }
     }
 
@@ -403,11 +395,7 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
           ? it.originHubId._id.toString()
           : (it.originHubId
             ? (typeof it.originHubId === 'object' ? it.originHubId.toString() : it.originHubId)
-            : (it.cropListingId?.assignedHub?._id
-              ? it.cropListingId.assignedHub._id.toString()
-              : (it.cropListingId?.assignedHub
-                ? it.cropListingId.assignedHub.toString()
-                : defaultHubIdStr)));
+            : defaultHubIdStr);
 
         if (!hubIdStr || hubIdStr === '[object Object]') {
           hubIdStr = defaultHubIdStr;
@@ -439,7 +427,6 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
           if (existingDriverItem) {
             // Reuse existing assigned 1st-mile driver across ALL items in this origin hub group
             const ed = existingDriverItem.assignedDriver;
-            const sharedOtp = existingDriverItem.pickupOtp || (Math.floor(1000 + Math.random() * 9000)).toString();
             itemsInHub.forEach(it => {
               if (it.itemStatus !== 'declined_by_seller') {
                 it.assignedDriver = {
@@ -449,8 +436,8 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
                   vehicleNumber: ed.vehicleNumber,
                   assignedAt: ed.assignedAt || new Date()
                 };
-                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
-                  it.pickupOtp = sharedOtp;
+                if (!it.pickupOtp) {
+                  it.pickupOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
                 }
               }
               if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
@@ -483,26 +470,47 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
               vehicleNumber: hubVehicleNumber,
               assignedAt: new Date(),
             };
-            const sharedOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
 
             itemsInHub.forEach(it => {
               if (it.itemStatus !== 'declined_by_seller') {
                 it.assignedDriver = { ...sharedDriverObj };
-                if (!it.pickupOtp || !it.driverPickupOtpVerified) {
-                  it.pickupOtp = sharedOtp;
+                if (!it.pickupOtp) {
+                  it.pickupOtp = (Math.floor(1000 + Math.random() * 9000)).toString();
                 }
               }
               if (isAllItemsQcApproved && ['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
                 it.itemStatus = 'ready_for_last_mile';
               }
             });
+
+            if (!Array.isArray(order.logisticsLegs)) {
+              order.logisticsLegs = [];
+            }
+            const hasFirstMile = order.logisticsLegs.some(l => l.legType === 'first_mile');
+            if (!hasFirstMile && (sharedDriverObj.agentId || sharedDriverObj.agentName)) {
+              order.logisticsLegs.push({
+                legType: 'first_mile',
+                driverId: sharedDriverObj.agentId,
+                driverName: sharedDriverObj.agentName,
+                driverPhone: sharedDriverObj.agentPhone,
+                vehicleNumber: sharedDriverObj.vehicleNumber,
+                legStatus: 'assigned',
+                dispatchedAt: new Date(),
+                payoutAmount: 850,
+              });
+              order.markModified('logisticsLegs');
+            }
           }
         }
       }
       order.markModified('items');
     }
 
-    if (!order.orderStatus || order.orderStatus === 'placed') {
+    // Progression Rule: Once 1st mile transporter is assigned, advance orderStatus from order_confirmed to driver_en_route_to_farm
+    const hasFirstMileAssigned = Array.isArray(order.logisticsLegs) && order.logisticsLegs.some(l => l.legType === 'first_mile' && (l.driverId || l.driverName));
+    if (hasFirstMileAssigned && ['order_confirmed', 'seller_accepted', 'placed', 'awaiting_driver_assignment'].includes(order.orderStatus)) {
+      order.orderStatus = 'driver_en_route_to_farm';
+    } else if (!order.orderStatus || order.orderStatus === 'placed') {
       order.orderStatus = 'order_confirmed';
     }
 

@@ -17,11 +17,18 @@ const {
   verifyLegOtp,
   disburseEscrow,
   assignDeliveryAgent,
+  getNearestHubForBuyer,
 } = require('../controllers/orderController');
 
 router.route('/')
   .post(protect, requireCompleteProfile, createOrder)
   .get(protect, getMyOrders);
+
+router.route('/nearest-hub')
+  .get(protect, getNearestHubForBuyer);
+
+router.route('/resolve-hub')
+  .post(protect, getNearestHubForBuyer);
 
 router.route('/seller')
   .get(protect, getSellerOrders);

@@ -97,7 +97,7 @@ export function sanitizeOrder(order) {
       ? rawHub
       : resolveOriginHub(rawHub || order.seller?.originHub, cropName);
 
-    const hubAddress = resolveHubAddress(originHub, cropName, item.originHubId || item.assignedHub);
+    const hubAddress = resolveHubAddress(originHub, cropName, item.originHubId);
 
     return {
       ...item,

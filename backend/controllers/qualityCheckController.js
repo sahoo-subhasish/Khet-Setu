@@ -39,7 +39,7 @@ const createQualityCheck = async (req, res, next) => {
       query.orderId = orderId;
     }
 
-    const orderDoc = await Order.findOne(query);
+    let orderDoc = await Order.findOne(query);
     if (!orderDoc) {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
@@ -122,12 +122,8 @@ const createQualityCheck = async (req, res, next) => {
     const isApproved = savedQc.overallStatus === 'passed';
     const inspectingHubId = savedQc.hubId ? savedQc.hubId.toString() : null;
     const destinationHubId = orderDoc.destinationHubId ? orderDoc.destinationHubId.toString() : null;
-    const isDestHub = Boolean(inspectingHubId && destinationHubId && inspectingHubId === destinationHubId) ||
-      orderDoc.orderStatus === 'arrived_at_dest_hub_gate' ||
-      orderDoc.orderStatus === 'received_at_dest_hub' ||
-      orderDoc.orderStatus === 'dest_qc_approved' ||
-      orderDoc.orderStatus === 'consolidating_at_dest_hub';
-    const newItemStatus = isApproved ? (isDestHub ? 'dest_qc_approved' : 'quality_approved') : 'quality_rejected';
+    const isDestHub = true; // Single-hub model: QC always happens at the destination hub
+    const newItemStatus = isApproved ? 'quality_approved' : 'quality_rejected';
 
     if (!isApproved && !savedQc.qcReturnOtp) {
       savedQc.qcReturnOtp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -153,6 +149,10 @@ const createQualityCheck = async (req, res, next) => {
           const finalQty = (acceptedQty > 0 && isApproved) ? acceptedQty : (isApproved ? item.quantity : 0);
           const updatedSubtotal = finalQty * unitPrice;
 
+          const payoutStatus = isApproved ? 'released' : 'refunded';
+          const payoutAt = isApproved ? new Date() : item.sellerPayoutAt;
+          const payoutTxnId = isApproved ? (item.sellerPayoutTxnId || `TXN-FARMER-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`) : item.sellerPayoutTxnId;
+
           return {
             ...item,
             quantity: finalQty,
@@ -160,6 +160,9 @@ const createQualityCheck = async (req, res, next) => {
             declaredQuantity: declaredQty,
             cropSubtotal: updatedSubtotal,
             itemStatus: newItemStatus,
+            sellerPayoutStatus: payoutStatus,
+            sellerPayoutAt: payoutAt,
+            sellerPayoutTxnId: payoutTxnId,
           };
         }
         return item;
@@ -187,56 +190,20 @@ const createQualityCheck = async (req, res, next) => {
       orderDoc.paymentStatus = 'partially_refunded';
     }
 
-    // Evaluate Hub QC Completion per Origin Hub and Destination Hub
+    // Evaluate Hub QC Completion
     const activeItems = (orderDoc.items || []).filter(i => i.itemStatus !== 'declined_by_seller');
     const destIdStr = orderDoc.destinationHubId?._id ? orderDoc.destinationHubId._id.toString() : (orderDoc.destinationHubId ? orderDoc.destinationHubId.toString() : null);
 
-    const targetItemOrigHubId = targetItem?.originHubId?._id 
-      ? targetItem.originHubId._id.toString() 
-      : (targetItem?.originHubId ? targetItem.originHubId.toString() : ((targetItem?.cropListingId?.assignedHub?._id || targetItem?.cropListingId?.assignedHub)?.toString() || inspectingHubId));
+    const targetItemOrigHubId = inspectingHubId;
 
-    const isTargetItemInterHub = Boolean((inspectingHubId && destIdStr && inspectingHubId !== destIdStr) || (targetItemOrigHubId && destIdStr && targetItemOrigHubId !== destIdStr));
-
-    // 1. If QC was done at Origin Hub for an Inter-Hub shipment (Origin Hub A -> Destination Hub B):
-    if (isApproved && isTargetItemInterHub) {
-      const hubOriginItems = activeItems.filter(i => {
-        const origId = i.originHubId?._id ? i.originHubId._id.toString() : (i.originHubId ? i.originHubId.toString() : null);
-        return !targetItemOrigHubId || origId === targetItemOrigHubId;
-      });
-
-      const allHubOriginQcDone = hubOriginItems.length > 0 && hubOriginItems.every(i => ['quality_approved', 'in_transit_to_dest_hub', 'inter_hub_transit', 'dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus));
-
-      if (allHubOriginQcDone) {
-        // Auto-assign Inter-Hub Transporter for Origin Hub -> Destination Hub leg
-        try {
-          const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
-          orderDoc = await autoAssignHybridTransporter(orderDoc, { targetHubId: targetItemOrigHubId, skipSave: true });
-
-          // Transition Hub Origin items to in_transit_to_dest_hub so inter-hub driver is assigned automatically
-          orderDoc.items = (orderDoc.items || []).map(it => {
-            const origId = it.originHubId?._id ? it.originHubId._id.toString() : (it.originHubId ? it.originHubId.toString() : null);
-            if (!targetItemOrigHubId || origId === targetItemOrigHubId) {
-              if (it.itemStatus === 'quality_approved' || !it.itemStatus) {
-                return { ...it, itemStatus: 'in_transit_to_dest_hub' };
-              }
-            }
-            return it;
-          });
-          orderDoc.markModified('items');
-        } catch (interHubErr) {
-          console.warn('⚠️ Auto-assign inter-hub transporter notice:', interHubErr.message);
-        }
-      }
-    }
-
-    // 2. Evaluate Destination Hub QC completion for Last-Mile Driver assignment
+    // Evaluate Hub QC completion for Last-Mile Driver assignment
     const isItemDestQcDone = (i) => {
-      if (['dest_qc_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
+      if (['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered_to_buyer', 'delivered'].includes(i.itemStatus)) return true;
       return false;
     };
 
     const allItemsQcCompleted = activeItems.length > 0 && activeItems.every(isItemDestQcDone);
-    const anyItemApproved = activeItems.some(i => ['dest_qc_approved', 'ready_for_last_mile'].includes(i.itemStatus));
+    const anyItemApproved = activeItems.some(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile'].includes(i.itemStatus));
 
     if (allItemsQcCompleted) {
       if (anyItemApproved) {
@@ -245,7 +212,7 @@ const createQualityCheck = async (req, res, next) => {
         orderDoc.markModified('driverHubDeliveryOtpVerified');
 
         orderDoc.items = (orderDoc.items || []).map(it => {
-          if (['dest_qc_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
+          if (['dest_qc_approved', 'quality_approved', 'ready_for_last_mile'].includes(it.itemStatus)) {
             return { ...it, itemStatus: 'ready_for_last_mile' };
           }
           return it;

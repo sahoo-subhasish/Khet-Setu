@@ -46,6 +46,8 @@ export default function TransporterLayout() {
     console.warn(e);
   }
 
+  const [liveProfile, setLiveProfile] = useState(null);
+
   useEffect(() => {
     apiFetch('/api/transporter/profile')
       .then((res) => res.json())
@@ -56,11 +58,34 @@ export default function TransporterLayout() {
         }
       })
       .catch((err) => console.warn('Layout profile fetch warning:', err.message));
+
+    apiFetch('/api/profile/me')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.user || data.roleProfile) setLiveProfile(data);
+      })
+      .catch((err) => console.warn('Live profile fetch warning:', err.message));
   }, []);
 
   // Active translation dictionary
   const t = transporterTranslations[lang] || transporterTranslations.en;
-  const userName = driverProfile?.fullName || profileData?.name || profileData?.profileData?.fullName || 'Certified Transporter';
+
+  const actualUser = liveProfile?.user || profileData?.user || profileData;
+  const actualRoleProfile = liveProfile?.roleProfile || profileData?.roleProfile || profileData?.profileData;
+
+  const rawTransporterName = 
+    driverProfile?.fullName || 
+    actualRoleProfile?.fullName || 
+    actualUser?.fullName || 
+    actualUser?.name || 
+    actualUser?.companyName || 
+    profileData?.fullName || 
+    profileData?.name;
+
+  const userName = (rawTransporterName && typeof rawTransporterName === 'string' && rawTransporterName.trim())
+    ? rawTransporterName.trim()
+    : 'Certified Transporter';
+
   const vehicleNumber = driverProfile?.vehicleDetails?.vehicleNumber || profileData?.profileData?.vehicleDetails?.vehicleNumber || 'Unregistered Vehicle';
 
   // Navigation Items
@@ -355,7 +380,7 @@ export default function TransporterLayout() {
                 {userName.charAt(0)}
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-800 truncate max-w-[120px] group-hover:text-emerald-800 transition-colors">
+                <span className="text-xs font-bold text-slate-800 truncate max-w-[180px] group-hover:text-emerald-800 transition-colors">
                   {userName}
                 </span>
                 <span className="text-[10px] text-slate-500 font-mono leading-none mt-0.5">

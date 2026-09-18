@@ -17,7 +17,9 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
-  ExternalLink
+  ExternalLink,
+  Trash2,
+  AlertTriangle
 } from 'lucide-react';
 import LanguageSelect from '../../components/LanguageSelect';
 import FarmerForm from '../../components/forms/FarmerForm';
@@ -52,6 +54,30 @@ export default function ProfileCompletion({
   const [submittedPayload, setSubmittedPayload] = useState(null);
   const [redirectCountdown, setRedirectCountdown] = useState(3);
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  const handleDeleteAccount = async () => {
+    setIsDeletingAccount(true);
+    setSubmitError('');
+    try {
+      const res = await apiFetch('/api/profile/delete-account', { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        localStorage.clear();
+        sessionStorage.clear();
+        alert(lang === 'hi' ? 'आपका खाता एवं समस्त डेटाबेस रिकॉर्ड (फसलें, ऑर्डर) सफलतापूर्वक हटा दिया गया है।' : 'Your account and all associated listings, orders, and database records have been permanently deleted.');
+        navigate('/login', { replace: true });
+      } else {
+        setSubmitError(data.message || 'Failed to delete account from database.');
+      }
+    } catch (err) {
+      setSubmitError(err.message || 'Account deletion failed.');
+    } finally {
+      setIsDeletingAccount(false);
+      setIsDeleteModalOpen(false);
+    }
+  };
 
   // Unified form state with 100% field coverage across all backend Mongoose schemas
   const [formData, setFormData] = useState({
@@ -714,7 +740,16 @@ export default function ProfileCompletion({
                 <span>{lang === 'hi' ? 'सभी विवरण भारतीय कृषि डिजिटल सुरक्षा मानकों के अनुसार सुरक्षित हैं।' : 'All information is encrypted and secured under AgriStack standards.'}</span>
               </div>
 
-              <div className="flex items-center gap-3 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setIsDeleteModalOpen(true)}
+                  className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs border border-red-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-red-600" />
+                  <span>{lang === 'hi' ? 'खाता हटाएं' : 'Delete Account'}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setCurrentStep(1)}
@@ -837,6 +872,56 @@ export default function ProfileCompletion({
             )}
           </div>
         </main>
+      )}
+
+      {/* DELETE ACCOUNT CONFIRMATION MODAL */}
+      {isDeleteModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-center space-y-4">
+            <div className="w-14 h-14 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <div>
+              <h3 className="text-lg font-black text-slate-900">
+                {lang === 'hi' ? 'खाता एवं समस्त डेटा स्थायी रूप से हटाएं?' : 'Delete Account & Purge All Data?'}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed mt-1.5">
+                {lang === 'hi'
+                  ? 'चेतावनी: यह क्रिया स्थायी है। आपकी सभी फसल सूचियां, ऑर्डर इतिहास, प्रोफाइल डेटा एवं डेटाबेस रिकॉर्ड हमेशा के लिए मिटा दिए जाएंगे।'
+                  : 'Warning: This action is permanent and cannot be undone. All your crop listings, order history, profile data, and database records will be permanently purged from all databases.'}
+              </p>
+            </div>
+
+            <div className="pt-2 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setIsDeleteModalOpen(false)}
+                disabled={isDeletingAccount}
+                className="flex-1 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+              >
+                {lang === 'hi' ? 'रद्द करें (Cancel)' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={isDeletingAccount}
+                className="flex-1 py-3 px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white font-extrabold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {isDeletingAccount ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{lang === 'hi' ? 'मिटाया जा रहा है...' : 'Deleting...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    <span>{lang === 'hi' ? 'हां, सब मिटाएं' : 'Yes, Delete Everything'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Global Footer */}

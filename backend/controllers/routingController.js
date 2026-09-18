@@ -31,7 +31,7 @@ function runRoutingOptimizer(mode, scenario = {}) {
     const timeout = setTimeout(() => {
       child.kill();
       reject(new Error('Routing optimizer timed out.'));
-    }, 120000);
+    }, 3000);
 
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();

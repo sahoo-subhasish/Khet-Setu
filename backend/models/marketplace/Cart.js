@@ -14,10 +14,6 @@ const cartItemSchema = new mongoose.Schema({
     enum: ['farmer', 'fpo'],
     required: [true, 'Seller role is required']
   },
-  originHubId: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'Hub'
-  },
 
   // Produce Snapshot (for fast rendering without excessive populates)
   cropName: {

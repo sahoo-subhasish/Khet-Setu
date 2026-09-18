@@ -280,22 +280,24 @@ export default function DealerProductDetail() {
             {/* DETAILED SPECIFICATIONS GRID */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
               
-              {/* 1. Hub Name */}
+              {/* 1. Farm Origin Location */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                  <Warehouse className="w-3.5 h-3.5 text-emerald-600" />
-                  {lang === 'hi' ? 'मूल हब' : 'Origin Hub Name'}
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                  {lang === 'hi' ? 'खेत का स्थान' : 'Farm Location'}
                 </span>
-                <p className="font-extrabold text-xs sm:text-sm text-slate-900">{seller.originHub || 'Central Agro Terminal'}</p>
+                <p className="font-extrabold text-xs sm:text-sm text-slate-900">
+                  {seller.location?.district ? `${seller.location.district}, ${seller.location.state || 'Odisha'}` : 'Agricultural Zone'}
+                </p>
               </div>
 
-              {/* 2. Hub Distance */}
+              {/* 2. Packing & Storage */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                  <Truck className="w-3.5 h-3.5 text-emerald-600" />
-                  {lang === 'hi' ? 'हब दूरी' : 'Hub Distance'}
+                  <Package className="w-3.5 h-3.5 text-emerald-600" />
+                  {lang === 'hi' ? 'पैकिंग प्रकार' : 'Packing Standard'}
                 </span>
-                <p className="font-extrabold text-xs sm:text-sm text-slate-900">{hubDistance}</p>
+                <p className="font-extrabold text-xs sm:text-sm text-slate-900">{seller.packingType || 'Gunny Bag'}</p>
               </div>
 
               {/* 3. Crop Category */}

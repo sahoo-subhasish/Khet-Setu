@@ -46,6 +46,9 @@ router.route('/trip/:legId/milestone')
 router.route('/trip/:legId/verify-otp')
   .post(protect, verifyTripOtp);
 
+router.route('/verify-otp')
+  .post(protect, verifyTripOtp);
+
 router.route('/trips/history')
   .get(protect, getTripHistory);
 
