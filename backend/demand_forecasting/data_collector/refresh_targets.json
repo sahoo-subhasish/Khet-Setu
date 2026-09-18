@@ -1,0 +1,28 @@
+{
+  "targets": [
+    {
+      "name": "pune_pimpri_onion",
+      "commodity": "Onion",
+      "state": "Maharashtra",
+      "district": "Pune",
+      "market": "Pune(Pimpri)",
+      "enabled": true
+    },
+    {
+      "name": "hindol_potato",
+      "commodity": "Potato",
+      "state": "Odisha",
+      "district": "Dhenkanal",
+      "market": "Hindol APMC",
+      "enabled": true
+    },
+    {
+      "name": "kolar_tomato",
+      "commodity": "Tomato",
+      "state": "Karnataka",
+      "district": "Kolar",
+      "market": "Kolar",
+      "enabled": true
+    }
+  ]
+}

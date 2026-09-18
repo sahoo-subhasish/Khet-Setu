@@ -118,6 +118,38 @@ Example:
 }
 ```
 
+## Incremental data refresh
+
+Production AGMARKNET data refresh targets are configured in:
+
+```text
+data_collector/refresh_targets.json
+```
+
+The configuration stores only human-readable commodity/state/district/market
+selections. AGMARKNET IDs are resolved dynamically from the official catalog,
+so adding another market does not require hard-coded IDs or new updater logic.
+
+Refresh all enabled targets (current month + previous month by default):
+
+```bash
+python -m data_collector.direct_update --all
+```
+
+Refresh one explicit series, as before:
+
+```bash
+python -m data_collector.direct_update \
+  --commodity Onion \
+  --state Maharashtra \
+  --district Pune \
+  --market "Pune(Pimpri)"
+```
+
+For the multi-series mode, one failing market/month is reported without
+preventing the remaining configured series from being attempted. Dates for
+rolling refresh decisions use Asia/Kolkata explicitly.
+
 ## Useful commands
 
 Run the test suite:

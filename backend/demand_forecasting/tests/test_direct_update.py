@@ -10,6 +10,8 @@ from data_collector.agmarknet_scope import (
     PUNE_PIMPRI_ONION,
 )
 from data_collector.direct_update import (
+    resolve_refresh_targets,
+    run_updates,
     _month_years_back,
     months_to_refresh,
     _parse_force_month,
@@ -158,6 +160,88 @@ class TestRunUpdate(unittest.TestCase):
         )
 
         mock_update.assert_called_once()
+
+
+class TestRunUpdates(unittest.TestCase):
+    def test_run_updates_keeps_processing_other_scopes(self):
+        first_scope = PUNE_PIMPRI_ONION
+
+        second_scope = type(first_scope)(
+            commodity="Potato",
+            state="Odisha",
+            district="Dhenkanal",
+            market="Hindol APMC",
+            commodity_id=1,
+            state_id=2,
+            district_id=3,
+            market_id=4,
+        )
+
+        with mock.patch(
+            "data_collector.direct_update.StorageEngine"
+        ), mock.patch(
+            "data_collector.direct_update.update_month",
+            side_effect=[
+                {
+                    "year": 2026,
+                    "month": 8,
+                    "n_raw_fetched": 1,
+                    "n_market": 1,
+                    "n_canonical": 1,
+                    "n_saved": 1,
+                },
+                RuntimeError("second scope failed"),
+            ],
+        ) as mock_update:
+
+            report = run_updates(
+                [first_scope, second_scope],
+                months_back=0,
+            )
+
+        self.assertEqual(report["n_series"], 2)
+        self.assertEqual(report["n_succeeded"], 1)
+        self.assertEqual(report["n_failed"], 1)
+        self.assertEqual(report["status"], "PARTIAL")
+        self.assertEqual(mock_update.call_count, 2)
+
+
+class TestResolveRefreshTargets(unittest.TestCase):
+    def test_resolves_targets_and_reports_bad_target(self):
+        class FakeCatalog:
+            def resolve_scope(self, commodity, state, district, market):
+                if market == "Bad Market":
+                    raise ValueError("not found")
+                return PUNE_PIMPRI_ONION
+
+        from data_collector.refresh_config import RefreshTarget
+
+        targets = [
+            RefreshTarget(
+                name="ok",
+                commodity="Onion",
+                state="Maharashtra",
+                district="Pune",
+                market="Pune(Pimpri)",
+            ),
+            RefreshTarget(
+                name="bad",
+                commodity="Onion",
+                state="Maharashtra",
+                district="Pune",
+                market="Bad Market",
+            ),
+        ]
+
+        scopes, errors = resolve_refresh_targets(
+            FakeCatalog(),
+            targets,
+        )
+
+        self.assertEqual(scopes, [PUNE_PIMPRI_ONION])
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["target"]["name"], "bad")
+
 
 
 if __name__ == "__main__":
