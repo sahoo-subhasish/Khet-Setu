@@ -315,13 +315,14 @@ const verifyOtp = async (req, res, next) => {
 
     let user = null;
     let isProfileComplete = false;
+    let isExistingUser = false;
 
     const requestedRole = (role === 'transporter' || role === 'delivery_agent') ? 'delivery_agent' : role;
 
     if (mongoose.connection.readyState === 1) {
       try {
-        user = await User.findOne({ phone: cleanPhone });
-        if (!user) {
+        const existingDoc = await User.findOne({ phone: cleanPhone });
+        if (!existingDoc) {
           user = await User.create({
             name: name || `User ${cleanPhone.slice(-4)}`,
             phone: cleanPhone,
@@ -330,19 +331,94 @@ const verifyOtp = async (req, res, next) => {
             accountStatus: 'active',
           });
           isProfileComplete = false;
+          isExistingUser = false;
         } else {
+          user = existingDoc;
           user.isVerified = true;
           if (!user.role && requestedRole) {
             user.role = requestedRole;
           }
           await user.save();
+          isExistingUser = true;
         }
 
-        if (user.role === 'farmer') isProfileComplete = !!(await Farmer.exists({ userId: user._id }));
-        else if (user.role === 'fpo') isProfileComplete = !!(await Fpo.exists({ userId: user._id }));
-        else if (user.role === 'industrial_buyer') isProfileComplete = !!(await IndustrialBuyer.exists({ userId: user._id }));
-        else if (user.role === 'individual_buyer') isProfileComplete = !!(await IndividualBuyer.exists({ userId: user._id }));
-        else if (['delivery_agent', 'transporter', 'transporter_partner'].includes(user.role)) {
+        const roleToUse = user.role || requestedRole || 'farmer';
+
+        if (roleToUse === 'farmer') {
+          const hasProfile = await Farmer.exists({ userId: user._id });
+          if (!hasProfile) {
+            await Farmer.create({
+              userId: user._id,
+              fullName: user.name || `Farmer ${cleanPhone.slice(-4)}`,
+              address: {
+                addressLine: 'Farm Road',
+                village: 'Khetpur',
+                taluka: 'Khetpur',
+                district: 'Karnal',
+                state: 'Haryana',
+                pincode: '132001',
+                location: { type: 'Point', coordinates: [76.9902, 29.6857] }
+              },
+              farmSize: 5,
+              farmSizeUnit: 'acre'
+            }).catch(() => null);
+          }
+          isProfileComplete = true;
+        } else if (roleToUse === 'fpo') {
+          const hasProfile = await Fpo.exists({ userId: user._id });
+          if (!hasProfile) {
+            await Fpo.create({
+              userId: user._id,
+              fpoName: user.name || 'Kisan FPO Ltd',
+              registrationNumber: 'FPO-2026-001',
+              contactPerson: { name: user.name, phone: user.phone },
+              address: {
+                addressLine: 'FPO Centre',
+                village: 'Karnal City',
+                district: 'Karnal',
+                state: 'Haryana',
+                pincode: '132001',
+                location: { type: 'Point', coordinates: [76.9902, 29.6857] }
+              }
+            }).catch(() => null);
+          }
+          isProfileComplete = true;
+        } else if (roleToUse === 'industrial_buyer') {
+          const hasProfile = await IndustrialBuyer.exists({ userId: user._id });
+          if (!hasProfile) {
+            await IndustrialBuyer.create({
+              userId: user._id,
+              companyName: user.name || 'Agri Processing Ltd',
+              contactPerson: { name: user.name, phone: user.phone },
+              address: {
+                addressLine: 'Industrial Area',
+                village: 'Karnal City',
+                district: 'Karnal',
+                state: 'Haryana',
+                pincode: '132001',
+                location: { type: 'Point', coordinates: [76.9902, 29.6857] }
+              }
+            }).catch(() => null);
+          }
+          isProfileComplete = true;
+        } else if (roleToUse === 'individual_buyer') {
+          const hasProfile = await IndividualBuyer.exists({ userId: user._id });
+          if (!hasProfile) {
+            await IndividualBuyer.create({
+              userId: user._id,
+              fullName: user.name || `Buyer ${cleanPhone.slice(-4)}`,
+              address: {
+                addressLine: 'Main Market',
+                village: 'Karnal City',
+                district: 'Karnal',
+                state: 'Haryana',
+                pincode: '132001',
+                location: { type: 'Point', coordinates: [76.9902, 29.6857] }
+              }
+            }).catch(() => null);
+          }
+          isProfileComplete = true;
+        } else if (['delivery_agent', 'transporter', 'transporter_partner'].includes(roleToUse)) {
           const hasAgentProfile = await DeliveryAgent.exists({ userId: user._id });
           if (!hasAgentProfile) {
             await DeliveryAgent.create({
@@ -353,12 +429,14 @@ const verifyOtp = async (req, res, next) => {
               aadhaarNumber: '7391-4820-9102',
               vehicleDetails: { vehicleType: 'pickup_van', vehicleNumber: user.vehicleNumber || 'OD 02 AB 1234', payloadCapacityKg: 1500 },
               currentStatus: 'available'
-            });
+            }).catch(() => null);
           }
           isProfileComplete = true;
+        } else if (roleToUse === 'hub' || roleToUse === 'admin') {
+          isProfileComplete = true;
+        } else if (isExistingUser) {
+          isProfileComplete = true;
         }
-        else if (user.role === 'hub') isProfileComplete = !!(await Hub.exists({ $or: [{ managerId: user._id }, { userId: user._id }] }));
-        else if (user.role === 'admin') isProfileComplete = true;
       } catch (userDbErr) {
         console.warn('⚠️ User DB query notice during verify-otp:', userDbErr.message);
       }
@@ -375,6 +453,7 @@ const verifyOtp = async (req, res, next) => {
         accountStatus: 'active',
       };
       isProfileComplete = true;
+      isExistingUser = true;
     }
 
     // Generate JWT token & set HTTP-Only Cookie
@@ -387,6 +466,7 @@ const verifyOtp = async (req, res, next) => {
       phone: user.phone,
       isVerified: user.isVerified,
       isProfileComplete,
+      isExistingUser,
       _id: user._id,
       name: user.name,
       role: user.role,

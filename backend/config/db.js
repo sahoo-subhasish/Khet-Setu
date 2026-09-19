@@ -8,13 +8,22 @@ try {
   console.warn('Could not set custom DNS servers:', e.message);
 }
 
-// Disable Mongoose command buffering so queries don't hang for 10 seconds when DB is connecting or offline
-mongoose.set('bufferCommands', false);
+// Enable standard Mongoose buffering so queries wait for connection instead of throwing bufferCommands error
+mongoose.set('bufferCommands', true);
+
+// Set up connection event listeners for auto-reconnect notice
+mongoose.connection.on('disconnected', () => {
+  console.warn('⚠️ MongoDB Disconnected. Re-attempting connection...');
+});
+mongoose.connection.on('reconnected', () => {
+  console.log('✅ MongoDB Reconnected successfully.');
+});
 
 const connectDB = async () => {
   try {
-    const conn = await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/khet-setu', {
-      serverSelectionTimeoutMS: 3000,
+    const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/khet-setu';
+    const conn = await mongoose.connect(mongoUri, {
+      serverSelectionTimeoutMS: 8000,
     });
     console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
   } catch (error) {

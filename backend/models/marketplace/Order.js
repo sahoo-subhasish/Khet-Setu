@@ -189,14 +189,30 @@ const orderSchema = new mongoose.Schema(
     // FINANCIAL BREAKDOWN (INR ₹)
     totalFarmersSubtotal: {
       type: Number,
-      required: true, // Sum of cropSubtotals for accepted items
+      required: true, // Sum of cropSubtotals for accepted items (100% Farmer Crop Fee)
     },
-    destinationHubFee: { type: Number, default: 0 },
-    finalDeliveryFee: { type: Number, default: 0 },
+    hubManagementFee: { type: Number, default: 0 }, // Additional ₹30 fee if order subtotal < ₹500
+    destinationHubFee: { type: Number, default: 0 }, // Quality Inspection & Hub Fee (+ hubManagementFee)
+    finalDeliveryFee: { type: Number, default: 0 }, // Distance-based delivery price
+    firstMileDeliveryShare: { type: Number, default: 0 }, // Transporter 1st mile share
+    lastMileDeliveryShare: { type: Number, default: 0 }, // Transporter last mile share
     platformFee: { type: Number, default: 0 },
     grandTotal: {
       type: Number,
       required: true, // Paid by Buyer to Destination Hub
+    },
+
+    // EXACT STATUS TIMESTAMPS FOR TRACKING ACROSS ALL ROLES
+    statusTimestamps: {
+      placedAt: { type: Date, default: Date.now },
+      sellerAcceptedAt: { type: Date },
+      dispatchedByFarmerAt: { type: Date },
+      originHubReceivedAt: { type: Date },
+      qualityApprovedAt: { type: Date },
+      interHubDispatchedAt: { type: Date },
+      destHubReceivedAt: { type: Date },
+      outForDeliveryAt: { type: Date },
+      deliveredAt: { type: Date },
     },
 
     // HUB ESCROW & PAYMENT
@@ -339,7 +355,7 @@ orderSchema.pre('save', function (next) {
   if (!this.deliveryOtp) this.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
 
   let farmersSum = 0;
-  let hubFeeSum = 0;
+  let baseHubFeeSum = 0;
   let logisticsFeeSum = 0;
 
   // Iterate items: calculate subtotals for active/accepted items
@@ -349,23 +365,39 @@ orderSchema.pre('save', function (next) {
     // Exclude declined items from totals
     if (item.itemStatus !== 'declined_by_seller') {
       farmersSum += item.cropSubtotal;
-      hubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
+      baseHubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
       logisticsFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.95 : 95));
     }
   });
 
-  // Set Financial Totals
-  this.totalFarmersSubtotal = farmersSum;
-  this.destinationHubFee = hubFeeSum;
-  if (!this.finalDeliveryFee || this.finalDeliveryFee < logisticsFeeSum) {
-    this.finalDeliveryFee = Math.max(350, logisticsFeeSum);
-  }
+  // Small order rule: orders with crop subtotal < ₹500 get an additional ₹30 Hub Management Fee
+  const hubMgmtFee = (farmersSum > 0 && farmersSum < 500) ? 30 : 0;
+  this.hubManagementFee = hubMgmtFee;
+
+  // Hub Quality Inspection & Hub Fee (+ hubMgmtFee)
+  this.destinationHubFee = baseHubFeeSum + hubMgmtFee;
+
+  // Distance-based delivery price calculation
+  const distKm = Number(this.distanceToHub) || 12.5;
+  const distanceBasedDeliveryFee = Math.max(150, Math.round(distKm * 15));
+  this.finalDeliveryFee = Math.max(distanceBasedDeliveryFee, logisticsFeeSum, 150);
+
+  // Transporter 1st mile (40%) & last mile (60%) delivery fee shares
+  this.firstMileDeliveryShare = Math.round(this.finalDeliveryFee * 0.4);
+  this.lastMileDeliveryShare = this.finalDeliveryFee - this.firstMileDeliveryShare;
+
   this.platformFee = this.items.length > 0 ? 9 : 0;
   const tax = Math.round(farmersSum * 0.025);
 
   this.grandTotal = farmersSum > 0
-    ? (farmersSum + hubFeeSum + this.finalDeliveryFee + tax + this.platformFee)
+    ? (farmersSum + this.destinationHubFee + this.finalDeliveryFee + tax + this.platformFee)
     : 0;
+
+  if (!this.statusTimestamps) {
+    this.statusTimestamps = { placedAt: this.createdAt || new Date() };
+  } else if (!this.statusTimestamps.placedAt) {
+    this.statusTimestamps.placedAt = this.createdAt || new Date();
+  }
 
   next();
 });

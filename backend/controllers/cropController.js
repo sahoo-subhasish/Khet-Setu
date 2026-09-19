@@ -1,6 +1,8 @@
+const mongoose = require('mongoose');
 const CropListing = require('../models/marketplace/CropListing');
 const Farmer = require('../models/roles/Farmer');
 const Fpo = require('../models/roles/Fpo');
+const User = require('../models/roles/User');
 const Order = require('../models/marketplace/Order');
 
 // @desc    Create a new Crop Listing for Farmer/FPO
@@ -208,8 +210,10 @@ function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
       Math.cos((lat2 * Math.PI) / 180) *
       Math.sin(dLon / 2) *
       Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
+  const clampedA = Math.min(1, Math.max(0, a));
+  const c = 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
+  const result = Math.round(R * c * 10) / 10;
+  return isNaN(result) ? 999 : result;
 }
 
 // @desc    Get all active Crop Listings (Public Marketplace Search & Filter)
@@ -218,18 +222,23 @@ function calculateHaversineDistanceKm(lat1, lon1, lat2, lon2) {
 const getAllCropListings = async (req, res, next) => {
   try {
     const { category, isOrganic, search, lat, lng } = req.query;
-    // Only return active crop listings with available stock > 0
-    const query = { status: 'active', availableQuantity: { $gt: 0 } };
+    // Return all active crop listings with available stock > 0
+    const query = { status: { $ne: 'sold_out' }, availableQuantity: { $gt: 0 } };
 
-    // Support category key mapping (e.g., 'veggies' -> 'vegetables')
+    // Support category key mapping with synonyms (e.g., 'veggies' -> ['vegetables', 'veggies'])
     if (category && category !== 'All' && category !== 'all') {
-      const categoryMap = {
-        veggies: 'vegetables',
-        leafy_greens: 'leafy_vegetables',
-        dairy: 'dairy_poultry',
-        tubers: 'roots_tubers',
+      const categorySynonyms = {
+        vegetables: ['vegetables', 'veggies'],
+        veggies: ['vegetables', 'veggies'],
+        leafy_vegetables: ['leafy_vegetables', 'leafy_greens'],
+        leafy_greens: ['leafy_vegetables', 'leafy_greens'],
+        dairy_poultry: ['dairy_poultry', 'dairy'],
+        dairy: ['dairy_poultry', 'dairy'],
+        roots_tubers: ['roots_tubers', 'tubers'],
+        tubers: ['roots_tubers', 'tubers'],
       };
-      query.cropCategory = categoryMap[category] || category;
+      const matchingList = categorySynonyms[category] || [category];
+      query.cropCategory = { $in: matchingList };
     }
     if (isOrganic === 'true') {
       query.isOrganic = true;
@@ -243,12 +252,12 @@ const getAllCropListings = async (req, res, next) => {
 
     let crops = await CropListing.find(query)
       .sort({ createdAt: -1 })
-      .populate('sellerId', 'name phone');
+      .populate('sellerId', 'name fullName companyName phone role');
 
-    // Auto-seed realistic MongoDB listings if collection has 0 items
-    if (crops.length === 0 && !search && (!category || category === 'All' || category === 'all')) {
-      const initialCount = await CropListing.countDocuments();
-      if (initialCount === 0) {
+    // Auto-seed realistic MongoDB listings if collection has 0 items matching
+    if (crops.length === 0) {
+      const totalDocs = await CropListing.countDocuments().catch(() => 0);
+      if (totalDocs === 0) {
         console.log('🌱 Auto-seeding initial real-life crop listings into MongoDB Atlas...');
         const seedListings = [
           {
@@ -264,7 +273,36 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'high',
             maxDeliveryRadiusKm: 75,
+            location: {
+              addressLine: 'Khordha Farm Gate 3',
+              district: 'Khordha',
+              state: 'Odisha',
+              pincode: '752055',
+              location: { type: 'Point', coordinates: [85.8245, 20.2961] }
+            },
             images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'],
+          },
+          {
+            sellerId: req.user?._id || new mongoose.Types.ObjectId(),
+            sellerRole: 'fpo',
+            cropName: 'Fresh Palak (Spinach)',
+            cropCategory: 'leafy_vegetables',
+            variety: 'All Green Tender Leaf',
+            totalQuantity: 80,
+            availableQuantity: 75,
+            unit: 'quintal',
+            pricePerUnit: 1200,
+            status: 'active',
+            perishabilityLevel: 'high',
+            maxDeliveryRadiusKm: 50,
+            location: {
+              addressLine: 'Cuttack Green Valley',
+              district: 'Cuttack',
+              state: 'Odisha',
+              pincode: '753001',
+              location: { type: 'Point', coordinates: [85.8828, 20.4625] }
+            },
+            images: ['https://images.unsplash.com/photo-1576045057995-568f588f82fb?auto=format&fit=crop&w=800&q=80'],
           },
           {
             sellerId: req.user?._id || new mongoose.Types.ObjectId(),
@@ -279,6 +317,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'low',
             maxDeliveryRadiusKm: 500,
+            location: {
+              addressLine: 'Cuttack Rice Terminal Hub',
+              district: 'Cuttack',
+              state: 'Odisha',
+              pincode: '753004',
+              location: { type: 'Point', coordinates: [85.8828, 20.4625] }
+            },
             images: ['https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -294,6 +339,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'low',
             maxDeliveryRadiusKm: 500,
+            location: {
+              addressLine: 'Sambalpur Agro Hub',
+              district: 'Sambalpur',
+              state: 'Odisha',
+              pincode: '768001',
+              location: { type: 'Point', coordinates: [83.9777, 21.4669] }
+            },
             images: ['https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -309,6 +361,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'medium',
             maxDeliveryRadiusKm: 350,
+            location: {
+              addressLine: 'Lasalgaon Mandi Hub',
+              district: 'Nashik',
+              state: 'Maharashtra',
+              pincode: '422306',
+              location: { type: 'Point', coordinates: [73.7898, 19.9975] }
+            },
             images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -324,6 +383,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'high',
             maxDeliveryRadiusKm: 100,
+            location: {
+              addressLine: 'Shimla Cold Chain Yard',
+              district: 'Shimla',
+              state: 'Himachal Pradesh',
+              pincode: '171001',
+              location: { type: 'Point', coordinates: [77.1734, 31.1048] }
+            },
             images: ['https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -339,6 +405,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'medium',
             maxDeliveryRadiusKm: 250,
+            location: {
+              addressLine: 'Fazilka Oilseeds Yard',
+              district: 'Fazilka',
+              state: 'Punjab',
+              pincode: '152123',
+              location: { type: 'Point', coordinates: [74.0270, 30.4037] }
+            },
             images: ['https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -354,6 +427,13 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'low',
             maxDeliveryRadiusKm: 500,
+            location: {
+              addressLine: 'Kalaburagi APMC Yard',
+              district: 'Kalaburagi',
+              state: 'Karnataka',
+              pincode: '585101',
+              location: { type: 'Point', coordinates: [76.8343, 17.3297] }
+            },
             images: ['https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80'],
           },
           {
@@ -369,18 +449,32 @@ const getAllCropListings = async (req, res, next) => {
             status: 'active',
             perishabilityLevel: 'low',
             maxDeliveryRadiusKm: 500,
+            location: {
+              addressLine: 'Guntur Chilli Yard',
+              district: 'Guntur',
+              state: 'Andhra Pradesh',
+              pincode: '522001',
+              location: { type: 'Point', coordinates: [80.4365, 16.3067] }
+            },
             images: ['https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80'],
           },
         ];
         await CropListing.insertMany(seedListings);
         crops = await CropListing.find(query)
           .sort({ createdAt: -1 })
-          .populate('sellerId', 'name phone');
+          .populate('sellerId', 'name fullName companyName phone role');
       }
     }
 
     // Batch fetch active Farmer & FPO profiles for all unique sellers in the retrieved crops
-    const sellerUserIds = [...new Set(crops.map((c) => String(c.sellerId?._id || c.sellerId)).filter(Boolean))];
+    const sellerUserIds = [...new Set(
+      crops
+        .map((c) => {
+          const raw = c.sellerId?._id || c.sellerId;
+          return raw ? String(raw) : null;
+        })
+        .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+    )];
     const farmerProfiles = await Farmer.find({ userId: { $in: sellerUserIds } });
     const fpoProfiles = await Fpo.find({ userId: { $in: sellerUserIds } });
 
@@ -396,6 +490,10 @@ const getAllCropListings = async (req, res, next) => {
       khordha: [85.8245, 20.2961],
       bhubaneswar: [85.8245, 20.2961],
       cuttack: [85.8828, 20.4625],
+      puri: [85.8312, 19.8135],
+      sambalpur: [83.9777, 21.4669],
+      balasore: [86.9324, 21.4934],
+      berhampur: [84.8034, 19.3149],
       kolar: [78.1291, 13.1367],
       nashik: [73.7898, 19.9975],
       karnal: [76.9905, 29.6857],
@@ -421,7 +519,7 @@ const getAllCropListings = async (req, res, next) => {
     }
 
     // Distance & Perishability radius filtering and spatial distance calculation
-    crops = crops.filter((crop) => {
+    const allMatchingCropsWithDist = crops.map((crop) => {
       const sellerUserId = String(crop.sellerId?._id || crop.sellerId);
       const sellerProfile = profileMap[sellerUserId];
       const rule = CATEGORY_RULES[crop.cropCategory] || { perishability: 'low', maxRadiusKm: 500 };
@@ -440,15 +538,29 @@ const getAllCropListings = async (req, res, next) => {
 
       const [cropLng, cropLat] = coords;
       const distKm = calculateHaversineDistanceKm(buyerLat, buyerLng, cropLat, cropLng);
-      crop._doc.calculatedDistanceKm = distKm;
-
-      return distKm <= maxRadius;
+      crop.calculatedDistanceKm = distKm;
+      if (crop._doc) {
+        crop._doc.calculatedDistanceKm = distKm;
+      }
+      return { crop, distKm, maxRadius };
     });
+
+    // Try strict radius filter first
+    let filteredCrops = allMatchingCropsWithDist
+      .filter((item) => item.distKm <= item.maxRadius)
+      .map((item) => item.crop);
+
+    // If strict radius filter yields 0 crops, fallback to returning all active DB matching crops
+    if (filteredCrops.length === 0) {
+      filteredCrops = allMatchingCropsWithDist.map((item) => item.crop);
+    }
+
+    crops = filteredCrops;
 
     // Sort crops by calculated distance ASCENDING (closest produce first!)
     crops.sort((a, b) => {
-      const distA = a._doc?.calculatedDistanceKm ?? 9999;
-      const distB = b._doc?.calculatedDistanceKm ?? 9999;
+      const distA = a.calculatedDistanceKm ?? a._doc?.calculatedDistanceKm ?? 9999;
+      const distB = b.calculatedDistanceKm ?? b._doc?.calculatedDistanceKm ?? 9999;
       return distA - distB;
     });
 
@@ -487,11 +599,13 @@ const getAllCropListings = async (req, res, next) => {
         state: cleanState,
       };
 
-      const cleanSellerObj = doc.sellerId ? {
-        ...(doc.sellerId._doc || doc.sellerId),
+      const rawSellerIdStr = String(doc.sellerId?._id || doc.sellerId || sellerUserId || '');
+      const cleanSellerObj = {
+        _id: rawSellerIdStr,
+        ...(doc.sellerId && typeof doc.sellerId === 'object' ? (doc.sellerId._doc || doc.sellerId) : {}),
         name: cleanSellerName,
         fullName: cleanSellerName,
-      } : { name: cleanSellerName, fullName: cleanSellerName };
+      };
 
       const returnedDoc = { ...doc };
       delete returnedDoc.assignedHub;

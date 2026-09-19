@@ -142,7 +142,7 @@ export default function TransporterDashboard() {
       const backendVerified = Array.isArray(activeTrip.farmerPickups)
         ? activeTrip.farmerPickups
             .filter(f => f.isCollected || f.driverPickupOtpVerified)
-            .flatMap(f => [f.id, f.itemId])
+            .flatMap(f => [f.id, f.itemId, f.farmerId, ...(f.itemIds || [])])
             .filter(Boolean)
         : [];
 
@@ -168,17 +168,17 @@ export default function TransporterDashboard() {
     pickupOtp: it.pickupOtp || activeTrip?.farmPickupOtp || '4182',
   })));
 
-  // Sort rawFarmerPickups according to OR-Tools optimized stops sequence
+  // Sort rawFarmerPickups according to OR-Tools / Machine Learning optimized stops sequence
   const optStops = activeTrip?.optimizedRoute?.stops || [];
   const farmerStopsOrder = optStops
     .filter(s => s.type !== 'hub' && s.type !== 'depot' && s.type !== 'transporter' && s.id !== 'TRANSPORTER_START')
-    .map(s => String(s.id || s.itemId));
+    .map(s => String(s.id || s.farmerId || s.itemId));
 
   let sortedFarmerPickups = [...rawFarmerPickups];
   if (farmerStopsOrder.length > 0) {
     sortedFarmerPickups.sort((a, b) => {
-      const idA = String(a.itemId || a.id);
-      const idB = String(b.itemId || b.id);
+      const idA = String(a.id || a.farmerId || a.itemId);
+      const idB = String(b.id || b.farmerId || b.itemId);
       const idxA = farmerStopsOrder.indexOf(idA);
       const idxB = farmerStopsOrder.indexOf(idB);
       if (idxA !== -1 && idxB !== -1) return idxA - idxB;
@@ -188,23 +188,23 @@ export default function TransporterDashboard() {
     });
   }
 
-  // Filter pending farmer pickups (vanishes when verified)
-  const pendingFarmerPickups = isLastMileTrip ? [] : sortedFarmerPickups.filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId));
+  // Filter pending farmer pickups (vanishes from map & list when verified)
+  const pendingFarmerPickups = isLastMileTrip ? [] : sortedFarmerPickups.filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId) && !completedFarmerIds.includes(f.farmerId));
   const areAllPickupsCompleted = isLastMileTrip ? true : (isPickupJob ? pendingFarmerPickups.length === 0 : true);
 
   // Update trip status progression & handle verified farmer removal
   const handleMilestoneUpdate = (newStatus, verifiedFarmer = null) => {
     let effectiveStatus = newStatus;
 
-    if (verifiedFarmer && (verifiedFarmer.id || verifiedFarmer.itemId)) {
-      const farmerIdsToMark = [verifiedFarmer.id, verifiedFarmer.itemId].filter(Boolean);
+    if (verifiedFarmer && (verifiedFarmer.id || verifiedFarmer.itemId || verifiedFarmer.farmerId)) {
+      const farmerIdsToMark = [verifiedFarmer.id, verifiedFarmer.itemId, verifiedFarmer.farmerId, ...(verifiedFarmer.itemIds || [])].filter(Boolean);
       setCompletedFarmerIds(prev => {
         const nextList = Array.from(new Set([...prev, ...farmerIdsToMark]));
         const tripId = activeTrip?.orderId || activeTrip?.id || 'default';
         try { localStorage.setItem(`khet_setu_completed_farmers_${tripId}`, JSON.stringify(nextList)); } catch (e) {}
         return nextList;
       });
-      const remainingCount = pendingFarmerPickups.filter(f => f.id !== verifiedFarmer.id && f.itemId !== verifiedFarmer.itemId).length;
+      const remainingCount = pendingFarmerPickups.filter(f => f.id !== verifiedFarmer.id && f.itemId !== verifiedFarmer.itemId && f.farmerId !== verifiedFarmer.farmerId).length;
       if (remainingCount === 0) {
         effectiveStatus = 'picked_up'; // All farmers collected -> Unlock Hub Drop leg!
       } else {
@@ -215,7 +215,7 @@ export default function TransporterDashboard() {
       setActiveTrip(prev => {
         if (!prev) return prev;
         const updatedPickups = (prev.farmerPickups || []).map(f => {
-          if (f.id === verifiedFarmer.id || f.itemId === verifiedFarmer.itemId) {
+          if (f.id === verifiedFarmer.id || f.itemId === verifiedFarmer.itemId || f.farmerId === verifiedFarmer.farmerId) {
             return { ...f, isCollected: true, driverPickupOtpVerified: true, itemStatus: 'dispatched_by_farmer' };
           }
           return f;

@@ -278,6 +278,31 @@ export default function PastTrips() {
                 </div>
               </div>
 
+              {/* Detailed Visited Addresses */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+                <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
+                  📍 {lang === 'hi' ? 'विज़िट किए गए सभी पते (Visited Addresses)' : 'All Addresses Visited'}
+                </span>
+                <div className="space-y-2 text-xs">
+                  <div className="bg-white p-2.5 rounded-xl border border-amber-200/70 shadow-2xs">
+                    <span className="text-[10px] font-extrabold text-emerald-800 uppercase block mb-0.5">
+                      {activeModalTrip.legType === 'first_mile' ? '▶ 1st-Mile Farm Pickup Address:' : '▶ Last-Mile Hub Pickup Terminal:'}
+                    </span>
+                    <span className="font-bold text-slate-900 leading-snug block">
+                      {activeModalTrip.pickupAddress || activeModalTrip.farmerAddress || activeModalTrip.fromLocation}
+                    </span>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-amber-200/70 shadow-2xs">
+                    <span className="text-[10px] font-extrabold text-emerald-800 uppercase block mb-0.5">
+                      {activeModalTrip.legType === 'first_mile' ? '🏁 1st-Mile Mandi Hub Drop Address:' : '🏁 Last-Mile Buyer Commercial Delivery Address:'}
+                    </span>
+                    <span className="font-bold text-slate-900 leading-snug block">
+                      {activeModalTrip.dropAddress || activeModalTrip.buyerAddress || activeModalTrip.toLocation}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Cargo & Real Shipment Crop Items */}
               <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-2">
                 <div className="flex items-center justify-between border-b border-emerald-200/60 pb-1.5">

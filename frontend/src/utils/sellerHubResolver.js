@@ -128,8 +128,16 @@ export function sanitizeOrder(order) {
     cropNameHi: summaryCropNameHi
   } : order.item;
 
+  const destHubObj = typeof order.destinationHubId === 'object' && order.destinationHubId !== null
+    ? order.destinationHubId
+    : (typeof order.destinationHub === 'object' && order.destinationHub !== null ? order.destinationHub : null);
+
+  const destinationHubName = destHubObj?.hubName || (typeof order.destinationHub === 'string' ? order.destinationHub : null) || (destHubObj?.address?.district ? `${destHubObj.address.district} Mandi Hub` : null);
+
   return {
     ...order,
+    destinationHubId: order.destinationHubId || order.destinationHub,
+    destinationHub: destHubObj || destinationHubName || order.destinationHub,
     seller: {
       ...order.seller,
       name: summarySellerName,

@@ -1560,70 +1560,109 @@ export default function OrderStatus() {
 
             {/* Stepped Timeline */}
             <div className="space-y-4 relative pl-6 border-l-2 border-slate-200 ml-3">
-              {[
-                {
-                  stage: 'placed',
-                  title: lang === 'hi' ? 'ऑर्डर पंजीकृत व एस्क्रो लॉक' : 'Order Registered & Escrow Locked',
-                  desc: lang === 'hi' ? 'व्यापारी ने गंतव्य मंडी एस्क्रो खाते में राशि जमा की।' : 'Buyer deposited full payment into destination mandi escrow account.',
-                  completed: true
-                },
-                {
-                  stage: 'seller_accepted',
-                  title: lang === 'hi' ? 'किसान द्वारा पुष्ट व प्रेषित' : 'Farmer Confirmed & Dispatched',
-                  desc: lang === 'hi' ? 'खेत से फसल की लोडिंग व मूल मंडी हब हेतु प्रेषण।' : 'Stock confirmed and dispatched to regional origin mandi hub.',
-                  completed: ['order_confirmed', 'seller_accepted', 'dispatched_by_farmer', 'origin_hub_received', 'quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder))
-                },
-                {
-                  stage: 'origin_hub_received',
-                  title: lang === 'hi' ? 'मूल हब पर प्राप्त' : 'Origin Hub Received',
-                  desc: lang === 'hi' ? 'मूल मंडी हब पर फसल की प्राप्ति एवं धर्मकांटा तौल।' : 'Items received at origin hub & weight verified.',
-                  completed: ['origin_hub_received', 'quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder))
-                },
-                {
-                  stage: 'quality_approved',
-                  title: lang === 'hi' ? 'गुणवत्ता स्वीकृत' : 'Quality Approved',
-                  desc: lang === 'hi' ? 'प्रयोगशाला जांच में गुणवत्ता एवं ग्रेडिंग स्वीकृत।' : 'Quality grade assay and lab parameters approved.',
-                  completed: ['quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder))
-                },
-                {
-                  stage: 'inter_hub_transit',
-                  title: lang === 'hi' ? 'इंटर-हब प्रेषित' : 'Inter-Hub Transit',
-                  desc: lang === 'hi' ? 'मूल हब से प्रेषित, अंतर-हब परिवहन जारी।' : 'Dispatched from origin hub towards destination hub.',
-                  completed: ['inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder))
-                },
-                {
-                  stage: 'out_for_delivery',
-                  title: lang === 'hi' ? 'डिलीवरी हेतु रवाना' : 'Out for Delivery',
-                  desc: lang === 'hi' ? 'अंतिम हब (लास्ट माइल हब) से खरीदार के पते हेतु निकला।' : 'Dispatched from Last Mile Hub to buyer destination.',
-                  completed: ['out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder))
-                },
-                {
-                  stage: 'delivered',
-                  title: lang === 'hi' ? 'डिलीवर्ड व संपन्न' : 'Delivered & Settled',
-                  desc: lang === 'hi' ? 'खरीदार द्वारा ओटीपी सत्यापन संपन्न, राशि बैंक खाते में हस्तांतरित।' : 'Delivery verified by buyer OTP; escrow released to farmer.',
-                  completed: getOrdStatus(trackingModalOrder) === 'delivered'
-                }
-              ].map((step, idx) => (
-                <div key={idx} className="relative group">
-                  <div
-                    className={`absolute -left-[31px] top-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                      step.completed
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'bg-white border-slate-300 text-slate-300'
-                    }`}
-                  >
-                    {step.completed ? <Check className="w-3 h-3" /> : <div className="w-1.5 h-1.5 rounded-full bg-slate-300" />}
+              {(() => {
+                const st = trackingModalOrder.statusTimestamps || {};
+                const formatTs = (dateVal) => {
+                  if (!dateVal) return null;
+                  const d = new Date(dateVal);
+                  if (isNaN(d.getTime())) return null;
+                  return d.toLocaleString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true
+                  });
+                };
+
+                const steps = [
+                  {
+                    stage: 'placed',
+                    title: lang === 'hi' ? 'ऑर्डर पंजीकृत व एस्क्रो लॉक' : 'Order Registered & Escrow Locked',
+                    desc: lang === 'hi' ? 'व्यापारी ने गंतव्य मंडी एस्क्रो खाते में राशि जमा की।' : 'Buyer deposited full payment into destination mandi escrow account.',
+                    completed: true,
+                    timestamp: formatTs(st.placedAt || trackingModalOrder.createdAt)
+                  },
+                  {
+                    stage: 'seller_accepted',
+                    title: lang === 'hi' ? 'किसान द्वारा पुष्ट व प्रेषित' : 'Farmer Confirmed & Dispatched',
+                    desc: lang === 'hi' ? 'खेत से फसल की लोडिंग व मूल मंडी हब हेतु प्रेषण।' : 'Stock confirmed and dispatched to regional origin mandi hub.',
+                    completed: ['order_confirmed', 'seller_accepted', 'dispatched_by_farmer', 'origin_hub_received', 'quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder)),
+                    timestamp: formatTs(st.sellerAcceptedAt)
+                  },
+                  {
+                    stage: 'origin_hub_received',
+                    title: lang === 'hi' ? 'मूल हब पर प्राप्त' : 'Origin Hub Received',
+                    desc: lang === 'hi' ? 'मूल मंडी हब पर फसल की प्राप्ति एवं धर्मकांटा तौल।' : 'Items received at origin hub & weight verified.',
+                    completed: ['origin_hub_received', 'quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder)),
+                    timestamp: formatTs(st.originHubReceivedAt)
+                  },
+                  {
+                    stage: 'quality_approved',
+                    title: lang === 'hi' ? 'गुणवत्ता स्वीकृत' : 'Quality Approved',
+                    desc: lang === 'hi' ? 'प्रयोगशाला जांच में गुणवत्ता एवं ग्रेडिंग स्वीकृत।' : 'Quality grade assay and lab parameters approved.',
+                    completed: ['quality_approved', 'inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder)),
+                    timestamp: formatTs(st.qualityApprovedAt)
+                  },
+                  {
+                    stage: 'inter_hub_transit',
+                    title: lang === 'hi' ? 'इंटर-हब प्रेषित' : 'Inter-Hub Transit',
+                    desc: lang === 'hi' ? 'मूल हब से प्रेषित, अंतर-हब परिवहन जारी।' : 'Dispatched from origin hub towards destination hub.',
+                    completed: ['inter_hub_transit', 'in_transit', 'out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder)),
+                    timestamp: formatTs(st.interHubDispatchedAt)
+                  },
+                  {
+                    stage: 'out_for_delivery',
+                    title: lang === 'hi' ? 'डिलीवरी हेतु रवाना' : 'Out for Delivery',
+                    desc: lang === 'hi' ? 'अंतिम हब (लास्ट माइल हब) से खरीदार के पते हेतु निकला।' : 'Dispatched from Last Mile Hub to buyer destination.',
+                    completed: ['out_for_delivery', 'delivered'].includes(getOrdStatus(trackingModalOrder)),
+                    timestamp: formatTs(st.outForDeliveryAt)
+                  },
+                  {
+                    stage: 'delivered',
+                    title: lang === 'hi' ? 'डिलीवर्ड व संपन्न' : 'Delivered & Settled',
+                    desc: lang === 'hi' ? 'खरीदार द्वारा ओटीपी सत्यापन संपन्न, राशि बैंक खाते में हस्तांतरित।' : 'Delivery verified by buyer OTP; escrow released to farmer.',
+                    completed: getOrdStatus(trackingModalOrder) === 'delivered',
+                    timestamp: formatTs(st.deliveredAt || trackingModalOrder.deliveredAt)
+                  }
+                ];
+
+                return steps.map((step, idx) => (
+                  <div key={idx} className="relative group">
+                    <div
+                      className={`absolute -left-[31px] top-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                        step.completed
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-white border-slate-300 text-slate-300'
+                      }`}
+                    >
+                      {step.completed ? <Check className="w-3 h-3" /> : <div className="w-1.5 h-1.5 rounded-full bg-slate-300" />}
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className={`text-xs font-black ${step.completed ? 'text-slate-900' : 'text-slate-400'}`}>
+                          {step.title}
+                        </h4>
+                        {step.timestamp ? (
+                          <span className="text-[10px] text-emerald-800 font-mono font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                            {step.timestamp}
+                          </span>
+                        ) : (
+                          step.completed && (
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              Completed
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5 font-medium">
+                        {step.desc}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h4 className={`text-xs font-black ${step.completed ? 'text-slate-900' : 'text-slate-400'}`}>
-                      {step.title}
-                    </h4>
-                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5 font-medium">
-                      {step.desc}
-                    </p>
-                  </div>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
 
             {/* Carrier Information Box */}
