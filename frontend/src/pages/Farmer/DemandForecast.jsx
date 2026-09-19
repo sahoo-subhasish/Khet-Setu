@@ -39,6 +39,7 @@ import {
   buildForecastRequest,
   COMMODITIES,
   getMarketConfig,
+  isValidForecastResponse,
   MARKETS_BY_COMMODITY,
 } from '../../utils/demandForecastData';
 
@@ -294,23 +295,52 @@ function buildArrivalChartData(arrivalForecast, horizonDays) {
         .slice(-4)
     : [];
 
+  const latestObservedDate =
+    historical.length > 0
+      ? historical[historical.length - 1].date
+      : arrivalForecast.latest_observed?.date;
+
   const forecast = Array.isArray(arrivalForecast.forecast)
     ? arrivalForecast.forecast
-        .map((item) => ({
-          date: item?.date,
-          quantity: Number(item?.expected_quantity),
-        }))
+        .map((item) => {
+          const explicitHorizon = Number(item?.horizon_days);
+          const derivedHorizon =
+            latestObservedDate
+            && item?.date
+              ? Math.round(
+                  (
+                    new Date(item.date).getTime()
+                    - new Date(latestObservedDate).getTime()
+                  ) / 86400000,
+                )
+              : NaN;
+
+          const horizon =
+            Number.isFinite(explicitHorizon)
+            && explicitHorizon >= 1
+              ? explicitHorizon
+              : derivedHorizon;
+
+          return {
+            date: item?.date,
+            quantity: Number(item?.expected_quantity),
+            horizonDays: horizon,
+          };
+        })
         .filter(
           (item) =>
             item.date
-            && Number.isFinite(item.quantity),
+            && Number.isFinite(item.quantity)
+            && Number.isFinite(item.horizonDays)
+            && item.horizonDays >= 1
+            && item.horizonDays <= Number(horizonDays),
         )
         .sort(
           (a, b) =>
-            new Date(a.date).getTime()
-            - new Date(b.date).getTime(),
+            a.horizonDays - b.horizonDays
+            || new Date(a.date).getTime()
+              - new Date(b.date).getTime(),
         )
-        .slice(0, horizonDays)
     : [];
 
   return [
@@ -328,6 +358,7 @@ function buildArrivalChartData(arrivalForecast, horizonDays) {
       arrivalTonnes: item.quantity,
       isForecast: true,
       date: item.date,
+      horizonDays: item.horizonDays,
     })),
   ];
 }
@@ -350,7 +381,7 @@ export default function DemandForecast() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const forecastCacheRef = useRef(new Map());
   const CACHE_TTL_MS = 5 * 60 * 1000;
-  const CACHE_STORAGE_KEY = 'khetsetu:forecast-cache:v1';
+  const CACHE_STORAGE_KEY = 'khetsetu:forecast-cache:v3';
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const availableMarkets = useMemo(
@@ -407,7 +438,7 @@ export default function DemandForecast() {
 
             if (
               parsed
-              && parsed.payload
+              && isValidForecastResponse(parsed.payload)
               && Number.isFinite(parsed.timestamp)
             ) {
               cached = parsed;
@@ -446,11 +477,25 @@ export default function DemandForecast() {
         }
 
         if (!payload || payload.success === false) {
-          if (!cacheIsFresh) {
+          if (cached && isValidForecastResponse(cached.payload)) {
+            setForecastResponse(cached.payload);
+          } else {
             setForecastResponse(null);
           }
           setForecastError(
             getApiErrorMessage(payload),
+          );
+          return;
+        }
+
+        if (!isValidForecastResponse(payload)) {
+          if (cached && isValidForecastResponse(cached.payload)) {
+            setForecastResponse(cached.payload);
+          } else {
+            setForecastResponse(null);
+          }
+          setForecastError(
+            'Forecast service returned an incomplete forecast response.',
           );
           return;
         }
@@ -486,7 +531,9 @@ export default function DemandForecast() {
           error,
         );
 
-        if (!cacheIsFresh) {
+        if (cached && isValidForecastResponse(cached.payload)) {
+          setForecastResponse(cached.payload);
+        } else {
           setForecastResponse(null);
         }
 
@@ -736,10 +783,15 @@ export default function DemandForecast() {
             p.arrivalSummaryDecreasing
             || 'Arrivals are expected to decrease.'
           )
-          : (
-            p.arrivalSummaryStable
-            || 'Arrivals are expected to remain broadly stable.'
-          );
+          : direction === 'stable'
+            ? (
+              p.arrivalSummaryStable
+              || 'Arrivals are expected to remain broadly stable.'
+            )
+            : (
+              p.arrivalSummaryUnavailable
+              || 'The arrival outlook is unavailable.'
+            );
 
     return `${currentText} ${forecastText} ${arrivalText}`;
   }, [
@@ -881,7 +933,12 @@ export default function DemandForecast() {
 
   const tomorrowForecast =
     Array.isArray(arrivalForecast?.forecast)
-      ? arrivalForecast.forecast[0]
+      ? (
+        arrivalForecast.forecast.find(
+          (point) => Number(point?.horizon_days) === 1,
+        )
+        || arrivalForecast.forecast[0]
+      )
       : null;
 
   const tomorrowQty =
@@ -1554,7 +1611,7 @@ export default function DemandForecast() {
                       margin={{
                         top: 15,
                         right: 10,
-                        left: -10,
+                        left: 0,
                         bottom: 5,
                       }}
                     >
@@ -1582,6 +1639,7 @@ export default function DemandForecast() {
                       />
 
                       <YAxis
+                        width={84}
                         tickLine={false}
                         axisLine={{
                           stroke: '#e2e8f0',
@@ -1593,8 +1651,8 @@ export default function DemandForecast() {
                         }}
                         tickFormatter={(value) =>
                           forecastMode === 'demand'
-                            ? `${value} MT`
-                            : `₹${value}`
+                            ? `${formatNumber(value)} MT`
+                            : `₹${formatNumber(value, 0)}`
                         }
                         domain={chartDomain}
                       />

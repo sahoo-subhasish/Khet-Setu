@@ -9,8 +9,9 @@ Provides:
   * provenance
   * freshness
 
-Production price forecasting uses MA3 only. It does not load a trained
-price-forecasting artifact.
+Production price forecasting uses the adaptive selector, which evaluates
+Last Value, MA3, MA7, and GBT using walk-forward MAE and selects a model
+per series × target × horizon subject to the 5% promotion threshold.
 """
 
 from __future__ import annotations
@@ -215,7 +216,6 @@ class DataQuality:
 
 
 @dataclass
-@dataclass
 class Provenance:
     series_label: str
     model_path: str
@@ -249,6 +249,7 @@ class ForecastResponse:
 
     def to_dict(self) -> dict:
         return {
+            "success": True,
             "series": self.series,
             "generated_at": self.generated_at,
             "price_forecasts": [

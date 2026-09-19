@@ -64,9 +64,9 @@ export const apiFetch = async (url, options = {}) => {
   try {
     const response = await fetch(url, config);
 
-    // Intercept 401 Unauthorized or 403 Forbidden
+    // Intercept 401 Unauthorized or 403 Forbidden without consuming the body.
     if (response.status === 401 || response.status === 403) {
-      const errorData = await response.json().catch(() => ({}));
+      const errorData = await response.clone().json().catch(() => ({}));
       const reason = errorData.message || 'Session expired or not authorized';
       handleUnauthorized(`Session Expired: ${reason}`);
     }
@@ -78,12 +78,45 @@ export const apiFetch = async (url, options = {}) => {
   }
 };
 
+const parseApiResponse = async (response) => {
+  const text = await response.text();
+
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = null;
+  }
+
+  if (response.status === 204) {
+    return { success: true };
+  }
+
+  if (!response.ok) {
+    return payload && typeof payload === 'object'
+      ? payload
+      : {
+        success: false,
+        error: `API request failed (${response.status} ${response.statusText || 'HTTP error'}).`,
+      };
+  }
+
+  if (payload === null) {
+    return {
+      success: false,
+      error: 'API returned an empty or non-JSON response.',
+    };
+  }
+
+  return payload;
+};
+
 // Convenience HTTP Methods
 export const apiClient = {
   get: async (url, options = {}) => {
     try {
       const res = await apiFetch(url, { ...options, method: 'GET' });
-      return await res.json().catch(() => ({ success: true }));
+      return await parseApiResponse(res);
     } catch (err) {
       console.warn(`apiClient.get failed for [${url}]:`, err.message);
       return { success: false, error: err.message || 'Network error' };
@@ -98,7 +131,7 @@ export const apiClient = {
         method: 'POST',
         body: isFormData ? body : JSON.stringify(body),
       });
-      return await res.json().catch(() => ({ success: true }));
+      return await parseApiResponse(res);
     } catch (err) {
       console.warn(`apiClient.post failed for [${url}]:`, err.message);
       return { success: false, error: err.message || 'Network error' };
@@ -113,7 +146,7 @@ export const apiClient = {
         method: 'PUT',
         body: isFormData ? body : JSON.stringify(body),
       });
-      return await res.json().catch(() => ({ success: true }));
+      return await parseApiResponse(res);
     } catch (err) {
       console.warn(`apiClient.put failed for [${url}]:`, err.message);
       return { success: false, error: err.message || 'Network error' };
@@ -123,7 +156,7 @@ export const apiClient = {
   delete: async (url, options = {}) => {
     try {
       const res = await apiFetch(url, { ...options, method: 'DELETE' });
-      return await res.json().catch(() => ({ success: true }));
+      return await parseApiResponse(res);
     } catch (err) {
       console.warn(`apiClient.delete failed for [${url}]:`, err.message);
       return { success: false, error: err.message || 'Network error' };

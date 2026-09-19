@@ -178,6 +178,10 @@ def _run_scope_update(
             int(result.get("n_saved", 0))
             for result in results
         ),
+        "n_new_total": sum(
+            int(result.get("n_new", 0))
+            for result in results
+        ),
     }
 
 
@@ -252,6 +256,10 @@ def run_updates(
             int(report.get("n_saved_total", 0))
             for report in series_results
         ),
+        "n_new_total": sum(
+            int(report.get("n_new_total", 0))
+            for report in series_results
+        ),
     }
 
 
@@ -306,6 +314,26 @@ def _parse_force_month(value: str) -> Tuple[int, int]:
 
     return year, month
 
+def _precompute_forecast_scope(
+    scope: AgmarknetScope,
+    config: Optional[Config] = None,
+) -> dict:
+    """Prepare adaptive price/arrival selections for one scope."""
+    from forecasting.precompute import (
+        DEFAULT_PRECOMPUTE_HORIZONS,
+        precompute_series,
+    )
+
+    cfg = config or default_config
+
+    return precompute_series(
+        commodity=scope.commodity,
+        state=scope.state,
+        district=scope.district,
+        market=scope.market,
+        db_path=str(cfg.DUCKDB_PATH),
+        horizons=DEFAULT_PRECOMPUTE_HORIZONS,
+    )
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -363,6 +391,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--precompute-forecasts",
+        action="store_true",
+        help=(
+            "After data refresh, prepare adaptive price and arrival "
+            "selections for daily horizons 1..7 so the HTTP/UI request "
+            "does not perform walk-forward model selection."
+        ),
+    )
+
+    parser.add_argument(
         "--force-month",
         type=_parse_force_month,
         default=None,
@@ -406,7 +444,55 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 report["resolution_errors"] = resolution_errors
                 report["n_failed"] += len(resolution_errors)
                 report["status"] = "PARTIAL"
+            precompute_reports = []
 
+            if args.precompute_forecasts:
+                # run_updates() preserves scope order, so these correspond directly.
+                for scope, series_report in zip(
+                    scopes,
+                    report["series"],
+                ):
+                    if series_report["status"] == "ERROR":
+                        continue
+
+                    try:
+                        prep = _precompute_forecast_scope(
+                            scope
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.exception(
+                            "Forecast precompute failed for %s | %s",
+                            scope.commodity,
+                            scope.market,
+                        )
+
+                        prep = {
+                            "series_label": (
+                                f"{scope.commodity} | "
+                                f"{scope.state} | "
+                                f"{scope.district} | "
+                                f"{scope.market}"
+                            ),
+                            "status": "ERROR",
+                            "targets": {},
+                            "errors": [
+                                {"error": str(exc)}
+                            ],
+                        }
+
+                    precompute_reports.append(
+                        prep
+                    )
+
+                report["precompute"] = (
+                    precompute_reports
+                )
+
+                if any(
+                    item.get("status") != "SUCCESS"
+                    for item in precompute_reports
+                ):
+                    report["status"] = "PARTIAL"
             print()
             print("=" * 72)
             print("AGMARKNET-DIRECT MULTI-SERIES INCREMENTAL UPDATE")
@@ -424,6 +510,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"{scope['commodity']} | {scope['state']} | "
                     f"{scope['district']} | {scope['market']} | "
                     f"saved={series['n_saved_total']}"
+                    f"new={series.get('n_new_total', 0)}"
                 )
 
             if resolution_errors:
@@ -438,8 +525,47 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print()
             print(
                 f"Total saved/upserted: "
-                f"{report['n_saved_total']}"
+                f"{report['n_saved_total']} | "
+                f"New records added: "
+                f"{report.get('n_new_total', 0)}"
             )
+            if args.precompute_forecasts:
+                print()
+                print("FORECAST PRECOMPUTE")
+
+                for item in precompute_reports:
+                    print(
+                        f"{item.get('status', 'ERROR'):<7} "
+                        f"{item.get('series_label', 'unknown')}"
+                    )
+
+                    for (
+                        target_name,
+                        target_report,
+                    ) in item.get("targets", {}).items():
+
+                        models = ", ".join(
+                            f"h{h}={model}"
+                            for h, model in target_report.get(
+                                "models",
+                                {}
+                            ).items()
+                        )
+
+                        print(
+                            f"  {target_name}: "
+                            f"{models}"
+                        )
+
+                    for error in item.get(
+                        "errors",
+                        [],
+                    ):
+                        print(
+                            f"  ERROR "
+                            f"{error.get('target', '')}: "
+                            f"{error.get('error', '')}"
+                        )
             print("=" * 72)
             print()
             return 0 if report["status"] == "SUCCESS" else 1
@@ -456,6 +582,48 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             months_back=args.months_back,
             force_month=args.force_month,
         )
+
+        precompute_reports = []
+
+        if (
+            args.precompute_forecasts
+            and report["status"] != "ERROR"
+        ):
+            try:
+                prep = _precompute_forecast_scope(
+                    scope
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception(
+                    "Forecast precompute failed for %s | %s",
+                    scope.commodity,
+                    scope.market,
+                )
+
+                prep = {
+                    "series_label": (
+                        f"{scope.commodity} | "
+                        f"{scope.state} | "
+                        f"{scope.district} | "
+                        f"{scope.market}"
+                    ),
+                    "status": "ERROR",
+                    "targets": {},
+                    "errors": [
+                        {"error": str(exc)}
+                    ],
+                }
+
+            precompute_reports.append(
+                prep
+            )
+
+            report["precompute"] = (
+                precompute_reports
+            )
+
+            if prep.get("status") != "SUCCESS":
+                report["status"] = "PARTIAL"
 
     except ValueError as exc:
         parser.error(str(exc))
@@ -481,6 +649,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"market={result['n_market']} "
             f"canonical={result['n_canonical']} "
             f"saved={result['n_saved']}"
+            f"new={result.get('n_new', 0)}"
         )
 
     if report.get("errors"):
@@ -494,9 +663,50 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
 
     print()
+
+    if args.precompute_forecasts:
+        print()
+        print("FORECAST PRECOMPUTE")
+
+        for item in precompute_reports:
+            print(
+                f"{item.get('status', 'ERROR'):<7} "
+                f"{item.get('series_label', 'unknown')}"
+            )
+
+            for (
+                target_name,
+                target_report,
+            ) in item.get("targets", {}).items():
+
+                models = ", ".join(
+                    f"h{h}={model}"
+                    for h, model in target_report.get(
+                        "models",
+                        {}
+                    ).items()
+                )
+
+                print(
+                    f"  {target_name}: "
+                    f"{models}"
+                )
+
+            for error in item.get(
+                "errors",
+                [],
+            ):
+                print(
+                    f"  ERROR "
+                    f"{error.get('target', '')}: "
+                    f"{error.get('error', '')}"
+                )
+
     print(
         f"Total saved/upserted: "
-        f"{report['n_saved_total']}"
+        f"{report['n_saved_total']} | "
+        f"New records added: "
+        f"{report.get('n_new_total', 0)}"
     )
     print("=" * 72)
     print()

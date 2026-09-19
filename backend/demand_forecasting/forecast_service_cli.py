@@ -55,7 +55,7 @@ SUMMARIZER_TIMEOUT_SECONDS = 20.0
 
 
 def _respond(
-    obj: dict,
+    obj: dict[str, Any],
     code: int = 0,
 ) -> int:
     json.dump(
@@ -92,7 +92,7 @@ def _build_service() -> ForecastService:
     )
 
 
-def _parse_request(raw: str) -> dict:
+def _parse_request(raw: str) -> dict[str, Any]:
     try:
         data = json.loads(raw)
     except Exception as exc:  # noqa: BLE001
@@ -109,8 +109,8 @@ def _parse_request(raw: str) -> dict:
 
 
 def _parse_forecast_request(
-    data: dict,
-) -> tuple[dict, list[int]]:
+    data: dict[str, Any],
+) -> tuple[dict[str, Any], list[int]]:
     for field in (
         "commodity",
         "state",
@@ -165,10 +165,10 @@ def _parse_forecast_request(
 
 
 def _build_summary_input(
-    payload: dict,
-    data: dict,
+    payload: dict[str, Any],
+    data: dict[str, Any],
     horizons: list[int],
-) -> dict:
+) -> dict[str, Any]:
     """
     Build the exact compact context supplied to Gemini.
 
@@ -262,36 +262,22 @@ def _build_summary_input(
     }
 
 
-def _fallback_summary(
-    payload: dict,
-) -> str:
-    """
-    Deterministic fallback.
+def _fallback_summary(payload: dict[str, Any]) -> str:
+    dp_raw = payload.get("demand_pressure")
+    dp: dict[str, Any] = dp_raw if isinstance(dp_raw, dict) else {}
 
-    This exists as a backend utility as well, although the frontend also has
-    its own localized fallback.
-    """
-    dp = payload.get(
-        "demand_pressure"
-    ) or {}
-
-    current = dp.get(
-        "current_pressure_category"
+    arrival_raw = payload.get("arrival_forecast")
+    arrival: dict[str, Any] = (
+        arrival_raw if isinstance(arrival_raw, dict) else {}
     )
 
-    future = dp.get(
-        "pressure_category"
-    )
+    current_raw = dp.get("current_pressure_category")
+    future_raw = dp.get("pressure_category")
+    direction_raw = arrival.get("direction")
 
-    arrival = payload.get(
-        "arrival_forecast"
-    ) or {}
-
-    direction = (
-        arrival.get("direction")
-        if isinstance(arrival, dict)
-        else None
-    )
+    current = current_raw if isinstance(current_raw, str) else ""
+    future = future_raw if isinstance(future_raw, str) else ""
+    direction = direction_raw if isinstance(direction_raw, str) else ""
 
     current_text = {
         "HIGH": "Current market pressure is high.",
@@ -328,7 +314,7 @@ def _fallback_summary(
 
 
 def _run_summary(
-    data: dict,
+    data: dict[str, Any],
 ) -> int:
     """
     Execute ONLY the Gemini summarizer.
@@ -419,7 +405,7 @@ def _run_summary(
 
 
 def _run_forecast(
-    data: dict,
+    data: dict[str, Any],
 ) -> int:
     data, horizons = _parse_forecast_request(
         data
@@ -523,18 +509,59 @@ def _run_forecast(
         adaptive = AdaptiveForecaster(
             os.path.join(os.path.dirname(DB_PATH), "adaptive_forecasting"),
         )
+
+        # The UI chart displays a complete daily forecast path. The API still
+        # receives coarse horizon choices (for example [1, 3, 7]), so build
+        # all daily adaptive horizons up to the largest requested horizon.
+        max_horizon = max(horizons)
+        adaptive_horizons = list(range(1, max_horizon + 1))
         arrival_items = adaptive.forecast(
             arrival_base,
             series_label=ident.label(),
             target="arrival_quantity",
-            horizons=horizons,
+            horizons=adaptive_horizons,
         )
+        forecast_values = [
+            float(item["predicted_value"])
+            for item in arrival_items
+            if item.get("predicted_value") is not None
+        ]
+
+        arrival_direction = "stable"
+
+        if forecast_values and forecast_values[0] > 0:
+            relative_change = (
+                forecast_values[-1] - forecast_values[0]
+            ) / forecast_values[0]
+
+            if relative_change > 0.05:
+                arrival_direction = "increasing"
+            elif relative_change < -0.05:
+                arrival_direction = "decreasing"
+
+        # Only show actual observed arrivals in the four historical chart
+        # slots; short-gap filled values are deliberately not presented as
+        # observations.
+        observed_arrivals = arrival_base.loc[
+            arrival_base["value_status"] == "observed",
+            ["date", "target"],
+        ].tail(4)
+
+        latest_observed_row = observed_arrivals.iloc[-1]
+
         payload["arrival_forecast"] = {
             "method": "adaptive",
             "latest_observed": {
-                "date": str(arrival_base.loc[arrival_base["value_status"] != "missing", "date"].iloc[-1].date()),
-                "quantity": float(arrival_base.loc[arrival_base["value_status"] != "missing", "target"].iloc[-1]),
+                "date": str(latest_observed_row["date"].date()),
+                "quantity": float(latest_observed_row["target"]),
             },
+            "historical": [
+                {
+                    "date": str(row["date"].date()),
+                    "quantity": float(row["target"]),
+                }
+                for _, row in observed_arrivals.iterrows()
+            ],
             "forecast": [
                 {
                     "date": item["target_date"],
@@ -545,7 +572,8 @@ def _run_forecast(
                 }
                 for item in arrival_items
             ],
-            "horizon_days": max(horizons),
+            "direction": arrival_direction,
+            "horizon_days": max_horizon,
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("adaptive arrival forecast failed; using legacy fallback: %s", exc)

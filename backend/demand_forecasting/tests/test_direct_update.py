@@ -73,6 +73,7 @@ class TestRunUpdate(unittest.TestCase):
     def test_run_update_uses_requested_months(self):
         fake_storage = mock.Mock()
         fake_storage.save_records.return_value = 1
+        fake_storage.count_existing_records.return_value = 0
 
         with mock.patch(
             "data_collector.direct_update.StorageEngine",

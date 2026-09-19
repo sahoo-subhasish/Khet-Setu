@@ -26,5 +26,11 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
+  },
+  "nodemonConfig": {
+    "ignore": [
+      "demand_forecasting/data/adaptive_forecasting/**",
+      "demand_forecasting/data/pressure/**"
+    ]
   }
 }

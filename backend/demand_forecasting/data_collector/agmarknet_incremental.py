@@ -370,9 +370,28 @@ def update_month(
 
     engine = storage or StorageEngine()
 
+    records = records_from_daily(
+        daily
+    )
+
+    existing_count = (
+        engine.count_existing_records(
+            records
+        )
+    )
+
     result["n_saved"] = engine.save_records(
-        records_from_daily(daily),
+        records,
         export_parquet=export_parquet,
+    )
+
+    result["n_existing"] = (
+        existing_count
+    )
+
+    result["n_new"] = max(
+        0,
+        len(records) - existing_count,
     )
 
     logger.info(

@@ -5,6 +5,47 @@ const {
   STATUS_BY_CODE,
 } = require('../services/forecastService');
 
+const DEFAULT_SUMMARY_CACHE_TTL_MS =
+  6 * 60 * 60 * 1000;
+
+const DEFAULT_SUMMARY_CACHE_MAX_ENTRIES = 200;
+
+function stableSerialize(value) {
+  if (value === null) {
+    return 'null';
+  }
+
+  if (value === undefined) {
+    return 'undefined';
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`;
+  }
+
+  if (typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${stableSerialize(value[key])}`,
+      )
+      .join(',')}}`;
+  }
+
+  return JSON.stringify(value);
+}
+
+function buildSummaryCacheKey(
+  summaryInput,
+  lang,
+) {
+  return stableSerialize({
+    cache_version: 1,
+    lang,
+    summary_input: summaryInput,
+  });
+}
 
 function getErrorResponse(
   res,
@@ -51,7 +92,83 @@ function getErrorResponse(
 function createForecastController({
   run = runForecast,
   runSummary = runForecastSummary,
+  summaryCacheTtlMs = DEFAULT_SUMMARY_CACHE_TTL_MS,
+  summaryCacheMaxEntries = DEFAULT_SUMMARY_CACHE_MAX_ENTRIES,
 } = {}) {
+  const summaryCache =
+    new Map();
+
+  const summaryInflight =
+    new Map();
+
+  function getCachedSummary(key) {
+    const entry =
+      summaryCache.get(key);
+
+    if (!entry) {
+      return null;
+    }
+
+    if (
+      summaryCacheTtlMs <= 0
+      || Date.now() >= entry.expiresAt
+    ) {
+      summaryCache.delete(key);
+      return null;
+    }
+
+    // Refresh insertion order for simple LRU behavior.
+    summaryCache.delete(key);
+    summaryCache.set(key, entry);
+
+    return entry.response;
+  }
+
+  function setCachedSummary(key, response) {
+    if (
+      summaryCacheTtlMs <= 0
+      || summaryCacheMaxEntries <= 0
+    ) {
+      return;
+    }
+
+    // Remove expired entries first.
+    const now = Date.now();
+
+    for (const [
+      existingKey,
+      entry,
+    ] of summaryCache) {
+      if (now >= entry.expiresAt) {
+        summaryCache.delete(existingKey);
+      }
+    }
+
+    // Remove oldest entries if at capacity.
+    while (
+      summaryCache.size
+      >= summaryCacheMaxEntries
+    ) {
+      const oldestKey =
+        summaryCache.keys().next().value;
+
+      if (oldestKey === undefined) {
+        break;
+      }
+
+      summaryCache.delete(oldestKey);
+    }
+
+    summaryCache.set(
+      key,
+      {
+        response,
+        expiresAt:
+          now + summaryCacheTtlMs,
+      },
+    );
+  }
+
   function validateForecastRequest(body) {
     const errors = [];
 
@@ -258,13 +375,69 @@ function createForecastController({
           ? req.body.lang.trim()
           : 'english';
 
-      const result =
-        await runSummary(
+      const cacheKey =
+        buildSummaryCacheKey(
           summaryInput,
-          {
-            lang,
-          },
+          lang,
         );
+
+      const cached =
+        getCachedSummary(cacheKey);
+
+      if (cached) {
+        return res.status(
+          200,
+        ).json(cached);
+      }
+
+      let pending =
+        summaryInflight.get(cacheKey);
+
+      if (!pending) {
+        pending = Promise.resolve()
+          .then(() =>
+            runSummary(
+              summaryInput,
+              {
+                lang,
+              },
+            ),
+          )
+          .then((result) => {
+            if (
+              result
+              && result.success === true
+              && typeof result.summary === 'string'
+              && result.summary.trim()
+            ) {
+              const cachedResponse = {
+                ...result,
+                summary:
+                  result.summary.trim(),
+              };             
+              setCachedSummary(
+                cacheKey,
+                cachedResponse,
+              );
+
+              return cachedResponse;
+            }
+
+            // Never cache unsuccessful/incomplete summaries.
+            return result;
+          })
+          .finally(() => {
+            summaryInflight.delete(cacheKey);
+          });
+
+        summaryInflight.set(
+          cacheKey,
+          pending,
+        );
+      }
+
+      const result =
+        await pending;
 
       return res.status(
         200,

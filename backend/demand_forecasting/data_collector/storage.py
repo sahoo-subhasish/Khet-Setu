@@ -245,6 +245,61 @@ class StorageEngine:
             )
         logger.info(f"Added missing columns to daily_mandi_prices: {missing_cols}")
 
+    def count_existing_records(
+        self,
+        records: List[MandiRecord],
+    ) -> int:
+        """Count incoming canonical identities already present in DuckDB.
+
+        Uses the same primary-key identity as save_records(). Duplicate
+        identities inside the incoming batch are counted only once.
+        """
+        if not records:
+            return 0
+
+        rows = [
+            {
+                column: getattr(record, column)
+                for column in PRIMARY_KEY_COLUMNS
+            }
+            for record in records
+        ]
+
+        df = pd.DataFrame(rows).drop_duplicates(
+            subset=list(PRIMARY_KEY_COLUMNS)
+        )
+
+        df["arrival_date"] = pd.to_datetime(
+            df["arrival_date"]
+        ).dt.date
+
+        con = self._get_connection()
+
+        try:
+            con.register(
+                "incoming_identity_keys",
+                df,
+            )
+
+            conditions = " AND ".join(
+                f"existing.{column} = incoming.{column}"
+                for column in PRIMARY_KEY_COLUMNS
+            )
+
+            row = con.execute(
+                f"""
+                SELECT COUNT(*)
+                FROM incoming_identity_keys AS incoming
+                INNER JOIN daily_mandi_prices AS existing
+                    ON {conditions}
+                """
+            ).fetchone()
+
+        finally:
+            con.close()
+
+        return int(row[0]) if row else 0
+
     def save_records(
         self,
         records: List[MandiRecord],
