@@ -140,53 +140,81 @@ const createOrder = async (req, res, next) => {
       });
     }
 
-    // Address Sanitizer: Prioritizes buyer's registered profile address as default delivery location
+    // Group pickup OTP by sellerId so all items from the same farmer share 1 single OTP
+    const sellerOtpMap = new Map();
+    processedItems.forEach((item) => {
+      const sKey = (item.sellerId ? item.sellerId.toString() : null) || item.sellerName || 'default_seller';
+      if (!sellerOtpMap.has(sKey)) {
+        sellerOtpMap.set(sKey, item.pickupOtp || Math.floor(1000 + Math.random() * 9000).toString());
+      }
+      item.pickupOtp = sellerOtpMap.get(sKey);
+    });
+
+    // Address Sanitizer: Prioritizes explicit delivery address passed from checkout form, falling back to profile address
     const sanitizeDeliveryLocation = (rawAddr, fallbackUserAddr) => {
       const fb = (fallbackUserAddr && typeof fallbackUserAddr === 'object') ? fallbackUserAddr : {};
-      
-      // If user profile has an address, use registered profile address automatically
-      if (fb.addressLine || fb.district || fb.pincode) {
-        return {
-          addressLine: fb.addressLine || (typeof rawAddr === 'string' ? rawAddr : 'Registered Buyer Delivery Address'),
-          village: fb.village || '',
-          taluka: fb.taluka || '',
-          district: fb.district || '',
-          state: fb.state || '',
-          pincode: fb.pincode || '',
-          location: fb.location || null,
-        };
+      const isObj = rawAddr && typeof rawAddr === 'object';
+      const rawStr = typeof rawAddr === 'string' ? rawAddr.trim() : (isObj ? (rawAddr.addressLine || '') : '');
+
+      const addressLine = rawStr || (isObj && rawAddr.addressLine) || fb.addressLine || 'Registered Buyer Delivery Location';
+      const village = (isObj && rawAddr.village) || fb.village || '';
+      const taluka = (isObj && rawAddr.taluka) || fb.taluka || '';
+      const district = (isObj && rawAddr.district) || fb.district || '';
+      const state = (isObj && rawAddr.state) || fb.state || '';
+      const pincode = (isObj && rawAddr.pincode) || fb.pincode || '';
+
+      let location = (isObj ? (rawAddr.location || (rawAddr.coordinates ? { type: 'Point', coordinates: rawAddr.coordinates } : null)) : null) || fb.location || null;
+      if (!location && isObj && (rawAddr.lng || rawAddr.lon) && rawAddr.lat) {
+        location = { type: 'Point', coordinates: [Number(rawAddr.lng || rawAddr.lon), Number(rawAddr.lat)] };
       }
 
-      if (typeof rawAddr === 'string' && rawAddr.trim().length > 0) {
-        return {
-          addressLine: rawAddr.trim(),
-          village: '',
-          taluka: '',
-          district: '',
-          state: '',
-          pincode: '',
-          location: null,
-        };
-      }
-
-      return { addressLine: 'Registered Buyer Delivery Location' };
+      return {
+        addressLine,
+        village,
+        taluka,
+        district,
+        state,
+        pincode,
+        location,
+      };
     };
 
     const formattedDeliveryLocation = sanitizeDeliveryLocation(deliveryAddress, req.user.address);
 
     // Resolve Nearest REAL Hub to Buyer by Distance & District
-    const { getNearestHubForLocation } = require('../utils/hubResolver');
+    const { getNearestHubForLocation, calculateDistanceKm } = require('../utils/hubResolver');
     const buyerCoords = formattedDeliveryLocation.location?.coordinates || req.user.address?.location?.coordinates;
     let resolvedDestinationHubId = null;
     let distanceToHub = 0;
-    try {
-      const nearestHubRes = await getNearestHubForLocation(buyerCoords, formattedDeliveryLocation);
-      if (nearestHubRes && nearestHubRes.hub) {
-        resolvedDestinationHubId = nearestHubRes.hub._id;
-        distanceToHub = nearestHubRes.distanceKm;
+
+    const requestedHubId = req.body.destinationHubId || req.body.destinationHub;
+    if (requestedHubId && /^[0-9a-fA-F]{24}$/.test(requestedHubId.toString())) {
+      try {
+        const requestedHubDoc = await Hub.findById(requestedHubId);
+        if (requestedHubDoc && requestedHubDoc.status !== 'inactive') {
+          resolvedDestinationHubId = requestedHubDoc._id;
+          const hCoords = requestedHubDoc.address?.location?.coordinates;
+          if (buyerCoords && hCoords) {
+            distanceToHub = Math.round(calculateDistanceKm(buyerCoords, hCoords) * 10) / 10;
+          } else {
+            distanceToHub = 12.5;
+          }
+        }
+      } catch (err) {
+        console.warn('⚠️ Explicit destinationHubId lookup warning:', err.message);
       }
-    } catch (hubErr) {
-      console.warn('⚠️ Distance-based hub resolution warning:', hubErr.message);
+    }
+
+    if (!resolvedDestinationHubId) {
+      try {
+        const nearestHubRes = await getNearestHubForLocation(buyerCoords, formattedDeliveryLocation);
+        if (nearestHubRes && nearestHubRes.hub) {
+          resolvedDestinationHubId = nearestHubRes.hub._id;
+          distanceToHub = nearestHubRes.distanceKm;
+        }
+      } catch (hubErr) {
+        console.warn('⚠️ Distance-based hub resolution warning:', hubErr.message);
+      }
     }
     if (!resolvedDestinationHubId) {
       const fallbackHub = await Hub.findOne({ status: { $ne: 'inactive' } });
@@ -219,16 +247,24 @@ const createOrder = async (req, res, next) => {
     };
     const normalizedPaymentMethod = normalizePaymentMethod(paymentMethod);
 
-    const calculatedHubFee = processedItems.reduce((sum, i) => sum + Math.round(i.quantity * (i.unit === 'kg' ? 0.35 : 35)), 0);
+    const baseHubFee = processedItems.reduce((sum, i) => sum + Math.round(i.quantity * (i.unit === 'kg' ? 0.35 : 35)), 0);
     const calculatedLogistics = processedItems.reduce((sum, i) => sum + Math.round(i.quantity * (i.unit === 'kg' ? 0.95 : 95)), 0);
     
-    // Explicit Last-Mile Delivery Fee calculation for driver payout (Base ₹300 + ₹0.80/kg, min ₹350)
-    const totalCargoWeightKg = processedItems.reduce((sum, i) => sum + ((Number(i.quantity) || 1) * (i.unit === 'kg' ? 1 : 100)), 0);
-    const calculatedFinalDeliveryFee = Math.max(350, Math.round(300 + (totalCargoWeightKg * 0.8)));
+    // Small order rule: orders with crop subtotal < ₹500 get an additional ₹30 Hub Management Fee
+    const calculatedHubMgmtFee = (calculatedFarmersSubtotal > 0 && calculatedFarmersSubtotal < 500) ? 30 : 0;
+    const calculatedHubFee = baseHubFee + calculatedHubMgmtFee;
+
+    // Distance-based delivery fee calculation
+    const distKm = Number(distanceToHub) || 12.5;
+    const distanceBasedDeliveryFee = Math.max(150, Math.round(distKm * 15));
+    const calculatedFinalDeliveryFee = Math.max(distanceBasedDeliveryFee, calculatedLogistics, 150);
+
+    const firstMileShare = Math.round(calculatedFinalDeliveryFee * 0.4);
+    const lastMileShare = calculatedFinalDeliveryFee - firstMileShare;
 
     const calculatedTax = Math.round(calculatedFarmersSubtotal * 0.025);
     const calculatedPlatformFee = processedItems.length > 0 ? 9 : 0;
-    const calculatedGrandTotal = calculatedFarmersSubtotal + calculatedHubFee + calculatedLogistics + calculatedFinalDeliveryFee + calculatedTax + calculatedPlatformFee;
+    const calculatedGrandTotal = calculatedFarmersSubtotal + calculatedHubFee + calculatedFinalDeliveryFee + calculatedTax + calculatedPlatformFee;
 
     const hubDropOtp = Math.floor(1000 + Math.random() * 9000).toString();
     const newOrder = new Order({
@@ -236,11 +272,14 @@ const createOrder = async (req, res, next) => {
       buyerId: req.user._id,
       buyerRole: req.user.role === 'industrial_buyer' ? 'industrial_buyer' : 'individual_buyer',
       destinationHubId: resolvedDestinationHubId,
-      distanceToHub,
+      distanceToHub: distKm,
       items: processedItems,
       totalFarmersSubtotal: calculatedFarmersSubtotal,
+      hubManagementFee: calculatedHubMgmtFee,
       destinationHubFee: calculatedHubFee,
       finalDeliveryFee: calculatedFinalDeliveryFee,
+      firstMileDeliveryShare: firstMileShare,
+      lastMileDeliveryShare: lastMileShare,
       platformFee: calculatedPlatformFee,
       grandTotal: calculatedGrandTotal,
       paymentStatus: 'pending',
@@ -252,6 +291,9 @@ const createOrder = async (req, res, next) => {
       destHubDropOtp: hubDropOtp,
       lastMilePickupOtp: Math.floor(100000 + Math.random() * 900000).toString(),
       deliveryOtp: Math.floor(100000 + Math.random() * 900000).toString(),
+      statusTimestamps: {
+        placedAt: new Date(),
+      },
     });
 
     const savedOrder = await newOrder.save();
@@ -878,6 +920,9 @@ const acceptOrder = async (req, res, next) => {
 
         if (belongsToThisSeller && (item.itemStatus === 'placed' || !item.itemStatus)) {
           order.items[i].itemStatus = 'accepted_by_seller';
+          if (!order.statusTimestamps) order.statusTimestamps = { placedAt: order.createdAt || new Date() };
+          order.statusTimestamps.sellerAcceptedAt = new Date();
+          order.markModified('statusTimestamps');
           if (!order.items[i].sellerId) {
             order.items[i].sellerId = req.user._id;
           }
@@ -1345,6 +1390,35 @@ const updateOrderStatus = async (req, res, next) => {
       }
     }
 
+    // Record explicit transition timestamps for tracking status history across roles
+    if (!order.statusTimestamps) order.statusTimestamps = { placedAt: order.createdAt || new Date() };
+    const now = new Date();
+    if (['seller_accepted', 'accepted_by_seller', 'order_confirmed'].includes(order.orderStatus) && !order.statusTimestamps.sellerAcceptedAt) {
+      order.statusTimestamps.sellerAcceptedAt = now;
+    }
+    if (['dispatched_by_farmer', 'awaiting_driver_assignment', 'driver_en_route_to_farm', 'collecting_at_farm'].includes(order.orderStatus) && !order.statusTimestamps.dispatchedByFarmerAt) {
+      order.statusTimestamps.dispatchedByFarmerAt = now;
+    }
+    if (['origin_hub_received', 'received_at_origin_hub', 'collecting_at_origin_hubs'].includes(order.orderStatus) && !order.statusTimestamps.originHubReceivedAt) {
+      order.statusTimestamps.originHubReceivedAt = now;
+    }
+    if (['quality_approved', 'dest_qc_approved'].includes(order.orderStatus) && !order.statusTimestamps.qualityApprovedAt) {
+      order.statusTimestamps.qualityApprovedAt = now;
+    }
+    if (['in_transit', 'inter_hub_transit', 'in_transit_to_dest_hub', 'loaded_at_origin_hub'].includes(order.orderStatus) && !order.statusTimestamps.interHubDispatchedAt) {
+      order.statusTimestamps.interHubDispatchedAt = now;
+    }
+    if (['arrived_at_dest_hub_gate', 'consolidating_at_dest_hub', 'received_at_dest_hub'].includes(order.orderStatus) && !order.statusTimestamps.destHubReceivedAt) {
+      order.statusTimestamps.destHubReceivedAt = now;
+    }
+    if (['out_for_delivery', 'ready_for_last_mile'].includes(order.orderStatus) && !order.statusTimestamps.outForDeliveryAt) {
+      order.statusTimestamps.outForDeliveryAt = now;
+    }
+    if (['delivered', 'completed'].includes(order.orderStatus) && !order.statusTimestamps.deliveredAt) {
+      order.statusTimestamps.deliveredAt = now;
+    }
+    order.markModified('statusTimestamps');
+
     // Auto-generate Master Delivery OTP if missing when entering out_for_delivery stage
     if (['out_for_delivery'].includes(order.orderStatus) && !order.deliveryOtp) {
       order.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
@@ -1354,15 +1428,15 @@ const updateOrderStatus = async (req, res, next) => {
     if (['origin_hub_received', 'quality_approved', 'dest_qc_approved', 'received_at_origin_hub', 'received_at_dest_hub'].includes(order.orderStatus)) {
       if (order.paymentStatus === 'pending' || !order.farmerPayoutReleasedAt) {
         order.paymentStatus = 'farmer_payout_released';
-        order.farmerPayoutReleasedAt = new Date();
+        order.farmerPayoutReleasedAt = now;
       }
     }
 
     // Staged Escrow Payout Release (Stage 2: Final Settlement on Delivery)
     if (['delivered', 'completed'].includes(order.orderStatus)) {
       order.paymentStatus = 'released';
-      if (!order.deliveredAt) order.deliveredAt = new Date();
-      if (!order.escrowReleasedAt) order.escrowReleasedAt = new Date();
+      if (!order.deliveredAt) order.deliveredAt = now;
+      if (!order.escrowReleasedAt) order.escrowReleasedAt = now;
     }
 
     // Escrow Refund Trigger on Quality Rejection

@@ -333,7 +333,16 @@ export default function HubOrders() {
     return () => clearInterval(interval);
   }, []);
 
-  // Quality Check Form state for active qcModalOrder
+  // Quality Check Form state for active qcModalOrder & selected item index
+  const [selectedQcItemIndex, setSelectedQcItemIndex] = useState(0);
+
+  const getQcModalItemList = (order) => {
+    if (!order) return [];
+    if (Array.isArray(order.items) && order.items.length > 0) return order.items;
+    if (Array.isArray(order.sellerItems) && order.sellerItems.length > 0) return order.sellerItems;
+    return [order];
+  };
+
   const [qcForm, setQcForm] = useState({
     productReceived: 'yes',
     qualityGrade: 'Grade A',
@@ -699,20 +708,56 @@ export default function HubOrders() {
       );
       return;
     }
+
+    const itemsList = getQcModalItemList(order);
+    const pendingIdx = itemsList.findIndex(
+      (i) => !['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)
+    );
+    const initialIndex = pendingIdx >= 0 ? pendingIdx : 0;
+
     setQcModalOrder(order);
+    setSelectedQcItemIndex(initialIndex);
+
+    const activeItem = itemsList[initialIndex] || itemsList[0] || order;
+    const itemQc = activeItem.qcData || order.qcData;
+
     setQcForm({
-      productReceived: order.isReceived ? 'yes' : 'yes',
-      qualityGrade: order.qcData?.qualityGrade || 'Grade A',
-      quantityMatched: order.qcData?.quantityMatched || 'yes',
-      actualWeight: order.qcData?.actualWeight || String(order.quantity),
-      moistureLevel: order.qcData?.moistureLevel?.replace('%', '') || '12.5',
-      physicalDamage: order.qcData?.physicalDamage || 'None (0%)',
-      freshness: order.qcData?.freshness || 'High / Premium',
-      pestDisease: order.qcData?.pestDisease?.toLowerCase().includes('yes') ? 'yes' : 'no',
-      pestDetails: order.qcData?.pestDetails || '',
-      packagingCondition: order.qcData?.packagingCondition || 'Intact Jute Bags',
-      qualityApproved: order.qcData?.qualityApproved || 'Approved',
-      managerRemark: order.qcData?.managerRemark || 'Grain quality verified against mandi standards. Approved for storage bay.'
+      productReceived: 'yes',
+      qualityGrade: itemQc?.qualityGrade || (activeItem.qualityGrade ? (activeItem.qualityGrade.includes('A') ? 'Grade A' : (activeItem.qualityGrade.includes('B') ? 'Grade B' : 'Grade C')) : 'Grade A'),
+      quantityMatched: itemQc?.quantityMatched || 'yes',
+      actualWeight: itemQc?.actualWeight || String(activeItem.quantity || order.quantity || 100),
+      moistureLevel: itemQc?.moistureLevel?.replace('%', '') || '12.5',
+      physicalDamage: itemQc?.physicalDamage || 'None (0%)',
+      freshness: itemQc?.freshness || 'High / Premium',
+      pestDisease: itemQc?.pestDisease?.toLowerCase().includes('yes') ? 'yes' : 'no',
+      pestDetails: itemQc?.pestDetails || '',
+      packagingCondition: itemQc?.packagingCondition || 'Intact Jute Bags',
+      qualityApproved: itemQc?.qualityApproved || (activeItem.itemStatus === 'quality_rejected' ? 'Rejected' : 'Approved'),
+      managerRemark: itemQc?.managerRemark || `Grain quality for ${activeItem.cropName || order.cropName || 'Produce'} verified against mandi standards. Approved for storage bay.`
+    });
+  };
+
+  const handleSelectQcItem = (index) => {
+    if (!qcModalOrder) return;
+    const itemsList = getQcModalItemList(qcModalOrder);
+    const targetItem = itemsList[index] || itemsList[0] || qcModalOrder;
+    setSelectedQcItemIndex(index);
+
+    const itemQc = targetItem.qcData || (targetItem.itemStatus === 'quality_approved' ? qcModalOrder.qcData : null);
+
+    setQcForm({
+      productReceived: 'yes',
+      qualityGrade: itemQc?.qualityGrade || (targetItem.qualityGrade ? (targetItem.qualityGrade.includes('A') ? 'Grade A' : (targetItem.qualityGrade.includes('B') ? 'Grade B' : 'Grade C')) : 'Grade A'),
+      quantityMatched: itemQc?.quantityMatched || 'yes',
+      actualWeight: itemQc?.actualWeight || String(targetItem.quantity || qcModalOrder.quantity || 100),
+      moistureLevel: itemQc?.moistureLevel?.replace('%', '') || '12.5',
+      physicalDamage: itemQc?.physicalDamage || 'None (0%)',
+      freshness: itemQc?.freshness || 'High / Premium',
+      pestDisease: itemQc?.pestDisease?.toLowerCase().includes('yes') ? 'yes' : 'no',
+      pestDetails: itemQc?.pestDetails || '',
+      packagingCondition: itemQc?.packagingCondition || 'Intact Jute Bags',
+      qualityApproved: itemQc?.qualityApproved || (targetItem.itemStatus === 'quality_rejected' ? 'Rejected' : 'Approved'),
+      managerRemark: itemQc?.managerRemark || `Grain quality for ${targetItem.cropName || qcModalOrder.cropName || 'Produce'} verified against mandi standards. Approved for storage bay.`
     });
   };
 
@@ -720,12 +765,16 @@ export default function HubOrders() {
     e.preventDefault();
     if (!qcModalOrder) return;
 
+    const itemsList = getQcModalItemList(qcModalOrder);
+    const selectedItem = itemsList[selectedQcItemIndex] || itemsList[0] || qcModalOrder;
+    const targetItemId = selectedItem._id || selectedItem.id || selectedItem.cropListingId?._id || selectedItem.cropListingId || (qcModalOrder.items && qcModalOrder.items[0] ? (qcModalOrder.items[0]._id || qcModalOrder.items[0].id) : null);
+
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
     const newQcData = {
       productReceived: qcForm.productReceived,
       qualityGrade: qcForm.qualityGrade,
       quantityMatched: qcForm.quantityMatched,
-      actualWeight: qcForm.actualWeight || String(qcModalOrder.quantity),
+      actualWeight: qcForm.actualWeight || String(selectedItem.quantity || qcModalOrder.quantity),
       moistureLevel: `${qcForm.moistureLevel}%`,
       physicalDamage: qcForm.physicalDamage,
       freshness: qcForm.freshness,
@@ -734,21 +783,21 @@ export default function HubOrders() {
       packagingCondition: qcForm.packagingCondition,
       qualityApproved: qcForm.qualityApproved,
       managerRemark: qcForm.managerRemark,
-      inspectedAt: nowStr
+      inspectedAt: nowStr,
+      itemId: targetItemId,
+      cropName: selectedItem.cropName || qcModalOrder.cropName
     };
 
     // Call backend API if real order exists
     try {
       if (qcModalOrder.rawId) {
-        const targetItemIds = getOrderTargetItemIds(qcModalOrder);
-        const targetItemId = targetItemIds[0] || (qcModalOrder.items && qcModalOrder.items[0] ? (qcModalOrder.items[0]._id || qcModalOrder.items[0].id) : null);
-
         const qcRes = await apiFetch('/api/quality-check', {
           method: 'POST',
           body: JSON.stringify({
             orderId: qcModalOrder.rawId,
             targetItemId: targetItemId,
             orderItemId: targetItemId,
+            cropListingId: selectedItem.cropListingId?._id || selectedItem.cropListingId || targetItemId,
             assignedGrade: qcForm.qualityGrade === 'Grade A' ? 'Grade_A' : (qcForm.qualityGrade === 'Grade B' ? 'Grade_B' : 'Grade_C'),
             moisturePercentage: Number(qcForm.moistureLevel) || 12,
             overallStatus: qcForm.qualityApproved === 'Approved' ? 'passed' : 'failed',
@@ -778,11 +827,23 @@ export default function HubOrders() {
       return;
     }
 
+    // Attach QC data & status to current selected item
+    selectedItem.qcData = newQcData;
+    selectedItem.itemStatus = qcForm.qualityApproved === 'Approved' ? 'dest_qc_approved' : 'quality_rejected';
+
+    const remainingPendingIdx = itemsList.findIndex(
+      (it, idx) => idx !== selectedQcItemIndex && !['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(it.itemStatus)
+    );
+
     const isInterHub = Boolean(!qcModalOrder.isLastMileHub);
-    const nextStatus = qcForm.qualityApproved === 'Approved'
+    const isAllQcDone = itemsList.every((it) =>
+      ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(it.itemStatus)
+    );
+
+    const nextStatus = isAllQcDone
       ? (isInterHub ? 'in_transit' : 'qc_passed')
-      : 'qc_rejected';
-    const nextFilterCategory = qcForm.qualityApproved === 'Approved'
+      : 'qc_pending';
+    const nextFilterCategory = isAllQcDone
       ? (isInterHub ? 'dispatched' : 'quality_check')
       : 'quality_check';
 
@@ -792,7 +853,7 @@ export default function HubOrders() {
           return {
             ...o,
             isReceived: true,
-            isDispatched: isInterHub && qcForm.qualityApproved === 'Approved',
+            isDispatched: isInterHub && isAllQcDone && qcForm.qualityApproved === 'Approved',
             receivedDate: o.receivedDate || nowStr,
             status: nextStatus,
             filterCategory: nextFilterCategory,
@@ -803,12 +864,25 @@ export default function HubOrders() {
       })
     );
 
-    setQcModalOrder(null);
-    showToast(
-      lang === 'hi'
-        ? `🔬 ${qcModalOrder.id} के लिए गुणवत्ता जांच रिपोर्ट सफलतापूर्वक दर्ज की गई!`
-        : `🔬 Quality Inspection Report saved & recorded in database for ${qcModalOrder.id}!`
-    );
+    const activeCropName = selectedItem.cropName || qcModalOrder.cropName || 'Produce Item';
+
+    if (remainingPendingIdx >= 0 && itemsList.length > 1) {
+      handleSelectQcItem(remainingPendingIdx);
+      showToast(
+        lang === 'hi'
+          ? `🔬 ${activeCropName} की गुणवत्ता जांच रिपोर्ट दर्ज! अगली फसल (${itemsList[remainingPendingIdx].cropName || 'उपज'}) की जांच करें।`
+          : `🔬 QC saved for ${activeCropName}! Select next item (${itemsList[remainingPendingIdx].cropName || 'Produce'}) to inspect.`,
+        'success'
+      );
+    } else {
+      setQcModalOrder(null);
+      showToast(
+        lang === 'hi'
+          ? `🔬 ${qcModalOrder.id} के लिए गुणवत्ता जांच रिपोर्ट सफलतापूर्वक दर्ज की गई!`
+          : `🔬 Quality Inspection Report saved & recorded in database for ${qcModalOrder.id}!`,
+        'success'
+      );
+    }
   };
 
   // Delivery OTP Verification Handler
@@ -881,47 +955,65 @@ export default function HubOrders() {
   });
 
   const getStatusBadge = (order) => {
-    if (order.status === 'incoming' && !order.isReceived) {
+    const shipmentItems = (order.items && order.items.length > 0) ? order.items : [order];
+    const isAllQcDone = shipmentItems.length > 0 && shipmentItems.every(i =>
+      ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)
+    );
+    const qcDoneCount = shipmentItems.filter(i =>
+      ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)
+    ).length;
+
+    if (['out_for_delivery', 'delivered_to_buyer'].includes(order.status)) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
-          <Clock className="w-3.5 h-3.5" />
-          <span>{lang === 'hi' ? 'आवक आगमन लंबित' : 'Incoming Expected'}</span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-900 text-purple-100 border border-purple-700 shadow-2xs">
+          <Truck className="w-3.5 h-3.5 text-emerald-400" />
+          <span>{lang === 'hi' ? 'खरीदार को डिलीवरी हेतु रवाना 🚀' : 'Out for Buyer Delivery 🚀'}</span>
         </span>
       );
     }
-    if (order.status === 'qc_pending') {
+
+    if (['ready_for_last_mile', 'ready_for_dispatch'].includes(order.status)) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300 animate-pulse">
-          <PackageCheck className="w-3.5 h-3.5 text-amber-700" />
-          <span>{lang === 'hi' ? 'गुणवत्ता जांच लंबित' : 'QC Inspection Required'}</span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300 shadow-2xs">
+          <Truck className="w-3.5 h-3.5 text-amber-700 animate-bounce" />
+          <span>{lang === 'hi' ? 'ड्राइवर असाइन हुआ (गेट ओटीपी प्रतीक्षा...)' : 'Driver Assigned (Ready for Dispatch)'}</span>
         </span>
       );
     }
-    if (order.status === 'qc_passed') {
+
+    if (isAllQcDone) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-900 border border-emerald-300">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-950 border border-emerald-300">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-          <span>{lang === 'hi' ? 'गुणवत्ता स्वीकृत (Grade A)' : 'QC Approved & Verified'}</span>
+          <span>{lang === 'hi' ? 'सभी फसलें QC स्वीकृत (100% Verified)' : 'All Items QC Passed (100% Verified)'}</span>
         </span>
       );
     }
-    if (order.status === 'dispatched') {
+
+    if (qcDoneCount > 0) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 text-purple-900 border border-purple-200">
-          <Truck className="w-3.5 h-3.5 text-purple-700" />
-          <span>{lang === 'hi' ? 'प्रेषित / मंडी ट्रान्जिट' : 'Dispatched'}</span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-950 border border-amber-300">
+          <PackageCheck className="w-3.5 h-3.5 text-amber-700" />
+          <span>{lang === 'hi' ? `आंशिक QC पूर्ण (${qcDoneCount}/${shipmentItems.length} स्वीकृत)` : `Partial QC Passed (${qcDoneCount}/${shipmentItems.length} Items)`}</span>
         </span>
       );
     }
-    if (order.status === 'delivered') {
+
+    if (order.isReceived) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
-          <CheckCircle2 className="w-3.5 h-3.5 text-slate-700" />
-          <span>{lang === 'hi' ? 'सफलतापूर्वक वितरित' : 'Delivered'}</span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-900 border border-blue-200">
+          <CheckCircle2 className="w-3.5 h-3.5 text-blue-700" />
+          <span>{lang === 'hi' ? 'हब पर प्राप्त (QC लंबित)' : 'Received at Hub (QC Pending)'}</span>
         </span>
       );
     }
-    return null;
+
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+        <Clock className="w-3.5 h-3.5 text-slate-500" />
+        <span>{lang === 'hi' ? 'आवक आगमन लंबित' : 'Incoming Expected'}</span>
+      </span>
+    );
   };
 
   return (
@@ -1257,21 +1349,43 @@ export default function HubOrders() {
                     {lang === 'hi' ? 'फसल प्रेषण विवरण' : 'Produce Items'}
                   </span>
                   {order.items && order.items.length > 0 ? (
-                    <div className="space-y-1.5 max-h-32 overflow-y-auto custom-scrollbar pr-1">
-                      {order.items.map((it, idx) => (
-                        <div key={idx} className="border-b border-slate-200/60 pb-1 last:border-0 last:pb-0">
-                          <div className="text-xs font-extrabold text-slate-900 flex items-center justify-between">
-                            <span>{lang === 'hi' ? (it.cropNameHi || it.cropName) : it.cropName}</span>
-                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-200 text-slate-800">
-                              {it.itemStatus || 'in_transit'}
-                            </span>
+                    <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-1">
+                      {order.items.map((it, idx) => {
+                        const isItemQcPassed = ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(it.itemStatus);
+                        const isItemRejected = it.itemStatus === 'quality_rejected';
+                        const isItemRec = ['received_at_origin_hub', 'origin_hub_received', 'received_at_dest_hub', 'arrived_at_dest_hub_gate'].includes(it.itemStatus) || order.isReceived;
+
+                        const itemBadgeClass = isItemQcPassed
+                          ? 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold'
+                          : (isItemRejected
+                              ? 'bg-red-100 text-red-900 border border-red-300 font-extrabold'
+                              : (isItemRec
+                                  ? 'bg-amber-100 text-amber-950 border border-amber-300 font-extrabold'
+                                  : 'bg-slate-200 text-slate-700 font-bold'));
+
+                        const itemBadgeLabel = isItemQcPassed
+                          ? (lang === 'hi' ? '✅ QC पास' : '✅ QC Passed')
+                          : (isItemRejected
+                              ? (lang === 'hi' ? '❌ अस्वीकृत' : '❌ QC Rejected')
+                              : (isItemRec
+                                  ? (lang === 'hi' ? '⏳ QC लंबित' : '⏳ QC Pending')
+                                  : (lang === 'hi' ? '🌾 आवक मार्ग' : '🌾 In Transit')));
+
+                        return (
+                          <div key={idx} className="border-b border-slate-200/80 pb-1.5 last:border-0 last:pb-0">
+                            <div className="text-xs font-extrabold text-slate-900 flex items-center justify-between gap-1">
+                              <span className="truncate">{lang === 'hi' ? (it.cropNameHi || it.cropName) : it.cropName}</span>
+                              <span className={`text-[9px] px-2 py-0.5 rounded-full shrink-0 ${itemBadgeClass}`}>
+                                {itemBadgeLabel}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 font-semibold flex items-center justify-between pt-0.5">
+                              <span>{it.quantity} {it.unit || 'quintal'} {it.variety ? `(${it.variety})` : ''}</span>
+                              <span className="text-slate-500 font-medium">₹{(it.cropSubtotal || (it.pricePerUnit * (it.quantity || 1)) || 0).toLocaleString('en-IN')}</span>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-600 font-semibold flex items-center justify-between">
-                            <span>{it.quantity} {it.unit || 'quintal'}</span>
-                            <span className="text-slate-500 font-medium">₹{(it.cropSubtotal || (it.pricePerUnit * (it.quantity || 1)) || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <>
@@ -1334,16 +1448,16 @@ export default function HubOrders() {
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
                     {lang === 'hi' ? 'गुणवत्ता एवं प्राप्ति' : 'QC & Receipt Log'}
                   </span>
-                  {order.qcData ? (
+                  {order.qcData || order.items?.some(i => i.qcData || ['quality_approved', 'dest_qc_approved'].includes(i.itemStatus)) ? (
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
-                        <span>{order.qcData.qualityGrade}</span>
-                        <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black">
-                          {order.qcData.qualityApproved}
+                        <span>{order.qcData?.qualityGrade || 'Grade A'}</span>
+                        <span className="text-[10px] bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full font-black border border-emerald-300">
+                          {(order.items || []).filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered'].includes(i.itemStatus)).length} / {(order.items || [order]).length} QC Passed
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-600">
-                        Moisture: <strong>{order.qcData.moistureLevel}</strong> | Damage: <strong>{order.qcData.physicalDamage}</strong>
+                        Moisture: <strong>{order.qcData?.moistureLevel || '12.0%'}</strong> | Damage: <strong>{order.qcData?.physicalDamage || 'None'}</strong>
                       </div>
                       {order.timeQualityMetrics && (
                         <div className="pt-1 flex items-center gap-1.5 flex-wrap">
@@ -1362,7 +1476,7 @@ export default function HubOrders() {
                   ) : order.isReceived ? (
                     <div className="text-amber-800 font-bold text-[11px] space-y-0.5">
                       <div>✅ Product Received at Gate</div>
-                      <div className="text-[10px] text-slate-500 font-medium">Pending QC Manager Inspection</div>
+                      <div className="text-[10px] text-slate-500 font-medium">Pending QC Inspection</div>
                     </div>
                   ) : (
                     <div className="text-slate-500 font-medium text-[11px] space-y-0.5">
@@ -1396,35 +1510,58 @@ export default function HubOrders() {
                   </span>
                 </button>
 
-                {/* 2. QUALITY CHECK BUTTON - Locked until Gate OTP verified & disabled after dispatch */}
-                <button
-                  type="button"
-                  onClick={() => handleOpenQcModal(order)}
-                  disabled={!order.isReceived || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)}
-                  title={!order.isReceived ? (lang === 'hi' ? 'पहले गेट ओटीपी सत्यापित करें' : 'Verify Gate OTP & receive produce at hub first') : undefined}
-                  className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
-                    !order.isReceived || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status)
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-70'
-                      : order.qcData
-                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 cursor-pointer'
-                        : 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs cursor-pointer animate-pulse'
-                  }`}
-                >
-                  {!order.isReceived ? (
-                    <Lock className="w-3.5 h-3.5 text-slate-400" />
-                  ) : order.qcData ? (
-                    <ThumbsUp className="w-3.5 h-3.5 text-emerald-700" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-100" />
-                  )}
-                  <span>
-                    {!order.isReceived
-                      ? (lang === 'hi' ? '2. गुणवत्ता (लॉक)' : '2. Quality Check (Locked)')
-                      : order.qcData
-                        ? (lang === 'hi' ? '2. गुणवत्ता (स्वीकृत)' : '2. Quality (Approved)')
-                        : (lang === 'hi' ? '2. गुणवत्ता जांच शुरू करें' : '2. Quality Check (Active)')}
-                  </span>
-                </button>
+                {/* 2. QUALITY CHECK BUTTON - Disabled once all items in shipment card are QC verified */}
+                {(() => {
+                  const shipmentItems = (order.items && order.items.length > 0) ? order.items : [order];
+                  const qcDoneCount = shipmentItems.filter(i =>
+                    ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)
+                  ).length;
+                  const isShipmentAllQcDone = shipmentItems.length > 0 && qcDoneCount === shipmentItems.length;
+                  const isButtonDisabled = !order.isReceived || isShipmentAllQcDone || ['ready_for_last_mile', 'ready_for_dispatch', 'out_for_delivery', 'delivered', 'completed'].includes(order.status);
+
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenQcModal(order)}
+                      disabled={isButtonDisabled}
+                      title={
+                        !order.isReceived
+                          ? (lang === 'hi' ? 'पहले गेट ओटीपी सत्यापित करें' : 'Verify Gate OTP & receive produce at hub first')
+                          : isShipmentAllQcDone
+                            ? (lang === 'hi' ? 'इस प्रेषण की सभी फसलों का QC पूरा हो चुका है' : 'Quality Check completed for all items in this shipment')
+                            : undefined
+                      }
+                      className={`py-2 px-3.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs ${
+                        isButtonDisabled
+                          ? (isShipmentAllQcDone
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold cursor-not-allowed opacity-90'
+                              : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-70')
+                          : qcDoneCount > 0
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer'
+                            : 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs cursor-pointer animate-pulse'
+                      }`}
+                    >
+                      {!order.isReceived ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400" />
+                      ) : isShipmentAllQcDone ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                      ) : qcDoneCount > 0 ? (
+                        <ThumbsUp className="w-3.5 h-3.5 text-emerald-100" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-100" />
+                      )}
+                      <span>
+                        {!order.isReceived
+                          ? (lang === 'hi' ? '2. गुणवत्ता (लॉक)' : '2. Quality Check (Locked)')
+                          : isShipmentAllQcDone
+                            ? (lang === 'hi' ? '2. गुणवत्ता जांच संपन्न (लॉक)' : '2. Quality Check Completed (Locked)')
+                            : qcDoneCount > 0
+                              ? (lang === 'hi' ? `2. गुणवत्ता जांच (${qcDoneCount}/${shipmentItems.length} पूर्ण)` : `2. Quality Check (${qcDoneCount}/${shipmentItems.length} Done)`)
+                              : (lang === 'hi' ? '2. गुणवत्ता जांच शुरू करें' : '2. Start Quality Check')}
+                      </span>
+                    </button>
+                  );
+                })()}
 
                 {/* 3. DISPATCH / OUTGOING BUTTON - Locked until produce received & QC approved, locked once marked ready */}
                 <button
@@ -1925,21 +2062,59 @@ export default function HubOrders() {
             </div>
 
             <form onSubmit={handleSaveQcReport} className="space-y-4 text-xs">
-              {/* CONSIGNMENT ITEMS BEING INSPECTED */}
-              <div className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200/80 space-y-1.5">
-                <span className="text-[10px] font-black text-emerald-900 uppercase tracking-wider block">
-                  {lang === 'hi' ? 'निरीक्षण हेतु प्राप्त उत्पाद सूची' : 'Consignment Crop Items to Inspect'}
-                </span>
-                {(qcModalOrder.items && qcModalOrder.items.length > 0
-                  ? qcModalOrder.items
-                  : [{ cropName: qcModalOrder.cropName, quantity: qcModalOrder.quantity, unit: qcModalOrder.unit, sellerName: qcModalOrder.farmerName }]
-                ).map((it, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs font-bold text-slate-800 border-b border-emerald-200/50 pb-1 last:border-0 last:pb-0">
-                    <span>{lang === 'hi' ? (it.cropNameHi || it.cropName) : (it.cropName || qcModalOrder.cropName)} (Farmer: {it.sellerName || qcModalOrder.farmerName})</span>
-                    <span className="font-extrabold text-emerald-900">{it.quantity || qcModalOrder.quantity} {it.unit || qcModalOrder.unit}</span>
+              {/* CONSIGNMENT ITEM SELECTOR DROPDOWN FOR QC INSPECTION */}
+              {(() => {
+                const qcItems = getQcModalItemList(qcModalOrder);
+                const activeItem = qcItems[selectedQcItemIndex] || qcItems[0] || qcModalOrder;
+                const qcDoneCount = qcItems.filter(i => ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(i.itemStatus)).length;
+
+                return (
+                  <div className="bg-emerald-50/90 p-3.5 rounded-xl border border-emerald-200 space-y-2.5 shadow-xs">
+                    <div className="flex items-center justify-between">
+                      <label className="font-black text-emerald-950 text-xs flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-emerald-700" />
+                        <span>
+                          {lang === 'hi'
+                            ? 'निरीक्षण हेतु फसल चुनें (Select Item for QC Inspection):'
+                            : 'Select Item for QC Inspection:'}
+                        </span>
+                      </label>
+                      {qcItems.length > 1 && (
+                        <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-200 text-emerald-900 border border-emerald-300">
+                          {qcDoneCount} of {qcItems.length} Items QC Done
+                        </span>
+                      )}
+                    </div>
+
+                    <select
+                      value={selectedQcItemIndex}
+                      onChange={(e) => handleSelectQcItem(Number(e.target.value))}
+                      className="w-full p-2.5 bg-white border border-emerald-300 rounded-xl font-bold text-slate-800 text-xs focus:ring-2 focus:ring-emerald-500 shadow-xs cursor-pointer"
+                    >
+                      {qcItems.map((it, idx) => {
+                        const isDone = ['dest_qc_approved', 'quality_approved', 'ready_for_last_mile', 'out_for_delivery', 'delivered', 'completed'].includes(it.itemStatus);
+                        const isDeclined = it.itemStatus === 'declined_by_seller' || it.itemStatus === 'quality_rejected';
+                        const statusText = isDone ? (lang === 'hi' ? '✅ उत्तीर्ण (Passed)' : '✅ QC Passed') : (isDeclined ? (lang === 'hi' ? '❌ अस्वीकृत (Rejected)' : '❌ Rejected') : (lang === 'hi' ? '⏳ लंबित (Pending)' : '⏳ QC Pending'));
+                        const cName = it.cropName || it.name || qcModalOrder.cropName || 'Fresh Produce';
+                        const qtyStr = `${it.quantity || qcModalOrder.quantity || 1} ${it.unit || qcModalOrder.unit || 'quintal'}`;
+                        const varietyStr = it.variety ? ` (${it.variety})` : '';
+
+                        return (
+                          <option key={it._id || it.id || idx} value={idx}>
+                            Item {idx + 1}: {cName}{varietyStr} — {qtyStr} [{statusText}]
+                          </option>
+                        );
+                      })}
+                    </select>
+
+                    <div className="flex flex-wrap items-center justify-between pt-1 text-[11px] text-emerald-900 font-medium gap-2 border-t border-emerald-200/60">
+                      <span>{lang === 'hi' ? 'किसान/विक्रेता' : 'Farmer/Seller'}: <strong className="font-bold">{activeItem.sellerName || qcModalOrder.farmerName || 'Verified Farmer'}</strong></span>
+                      <span>{lang === 'hi' ? 'किस्म (Variety)' : 'Variety'}: <strong className="font-bold">{activeItem.variety || 'Standard Grade'}</strong></span>
+                      <span>{lang === 'hi' ? 'घोषित वजन' : 'Declared Weight'}: <strong className="font-bold">{activeItem.quantity || qcModalOrder.quantity} {activeItem.unit || qcModalOrder.unit || 'quintal'}</strong></span>
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
               {/* QUESTION 1: IS PRODUCT RECEIVED? */}
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
                 <label className="font-extrabold text-slate-900 text-xs flex items-center gap-1.5">

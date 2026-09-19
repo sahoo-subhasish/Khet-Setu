@@ -189,6 +189,13 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         throw new Error(data.message || authT.errors.incorrectOtp || `Error: ${res.status}`);
       }
 
+      // Clear stale user session & cart from previous user
+      try {
+        localStorage.removeItem('khetsetu_auth_token');
+        localStorage.removeItem('khetsetu_user_profile');
+        localStorage.removeItem('khetsetu_dealer_cart');
+      } catch (err) {}
+
       if (data.token) {
         try {
           localStorage.setItem('khetsetu_auth_token', data.token);
@@ -197,6 +204,7 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
         }
       }
 
+      const isExistingAccount = Boolean(data.isExistingUser || data.existingUser || data.isProfileComplete);
       const userRole = data.role || data.user?.role;
       const feRole =
         userRole === 'industrial_buyer' || userRole === 'individual_buyer'
@@ -209,63 +217,54 @@ export default function LoginPage({ onLoginSuccess, initialLang = 'en' }) {
 
       let targetRedirect = '/profile-completion';
 
-      // 1. If backend explicitly flags profile complete, auto-proceed to role dashboard
-      if (data.isProfileComplete && userRole) {
-        targetRedirect = getRoleRedirectPath(userRole);
-      } else {
-        // 2. Query /api/profile/me to check if an existing profile exists in DB
-        try {
-          const profileRes = await apiFetch('/api/profile/me');
-          if (profileRes.ok) {
-            const profileJson = await profileRes.json();
-            const roleProfile = profileJson.roleProfile || {};
-            const dbRole = profileJson.user?.role || userRole;
-            const hasProfileBuilt = Boolean(
-              roleProfile && (
-                roleProfile._id ||
-                roleProfile.fullName ||
-                roleProfile.farmName ||
-                roleProfile.fpoName ||
-                roleProfile.companyName ||
-                roleProfile.hubName ||
-                roleProfile.drivingLicenseNumber ||
-                roleProfile.address?.district ||
-                roleProfile.address?.state
-              )
-            );
+      // Always query /api/profile/me with the new auth token to fetch and persist current user profile
+      try {
+        const profileRes = await apiFetch('/api/profile/me');
+        if (profileRes.ok) {
+          const profileJson = await profileRes.json();
+          const roleProfile = profileJson.roleProfile || {};
+          const dbUser = profileJson.user || {};
+          const dbRole = dbUser.role || userRole;
 
-            if (hasProfileBuilt && dbRole) {
-              targetRedirect = getRoleRedirectPath(dbRole);
-              try {
-                localStorage.setItem('khetsetu_user_profile', JSON.stringify({
-                  phone: phoneNumber,
-                  frontendRole: feRole || dbRole,
-                  role: dbRole,
-                  profileCompleted: true,
-                  profileData: roleProfile,
-                  user: profileJson.user
-                }));
-              } catch (storageErr) {
-                console.warn('Storage warning:', storageErr);
-              }
-            }
+          const hasProfileBuilt = Boolean(
+            roleProfile && (
+              roleProfile._id ||
+              roleProfile.fullName ||
+              roleProfile.farmName ||
+              roleProfile.fpoName ||
+              roleProfile.companyName ||
+              roleProfile.hubName ||
+              roleProfile.drivingLicenseNumber ||
+              roleProfile.address?.district ||
+              roleProfile.address?.state
+            )
+          );
+
+          if (hasProfileBuilt || data.isProfileComplete || isExistingAccount || (dbUser._id && dbRole)) {
+            targetRedirect = getRoleRedirectPath(dbRole || userRole);
           }
-        } catch (checkErr) {
-          console.warn('Profile existence check note:', checkErr);
-        }
 
-        // 3. Fallback check: local storage session for existing completed user
-        if (targetRedirect === '/profile-completion') {
           try {
-            const localProf = localStorage.getItem('khetsetu_user_profile');
-            if (localProf) {
-              const parsed = JSON.parse(localProf);
-              if (parsed && parsed.profileCompleted && parsed.phone === phoneNumber && (parsed.frontendRole || parsed.role)) {
-                targetRedirect = getRoleRedirectPath(parsed.frontendRole || parsed.role);
-              }
-            }
-          } catch (storageErr) {}
+            localStorage.setItem('khetsetu_user_profile', JSON.stringify({
+              phone: phoneNumber,
+              frontendRole: feRole || dbRole,
+              role: dbRole || userRole,
+              profileCompleted: true,
+              profileData: roleProfile,
+              roleProfile: roleProfile,
+              user: dbUser
+            }));
+          } catch (storageErr) {
+            console.warn('Storage warning:', storageErr);
+          }
         }
+      } catch (checkErr) {
+        console.warn('Profile existence check note:', checkErr);
+      }
+
+      // Fallback: If user has a role assigned or is an existing account, redirect directly to dashboard
+      if (targetRedirect === '/profile-completion' && (userRole || isExistingAccount)) {
+        targetRedirect = getRoleRedirectPath(userRole || 'farmer');
       }
 
       showToast(authT.toasts.loginSuccess, 'success');

@@ -25,18 +25,33 @@ const recalculateOrderFinancials = (order) => {
     }
   });
 
-  const tax = Math.round(activeSubtotal * 0.025);
-  const platformFee = activeSubtotal > 0 ? 9 : 0;
-  const deliveryFee = Math.max(350, logisticsFeeSum);
+  // Small order rule: orders with crop subtotal < ₹500 get an additional ₹30 Hub Management Fee
+  const hubMgmtFee = (activeSubtotal > 0 && activeSubtotal < 500) ? 30 : 0;
+  const totalHubFee = hubFeeSum + hubMgmtFee;
+
+  // Distance-based delivery price calculation
+  const distKm = Number(order.distanceToHub) || 12.5;
+  const distanceBasedDeliveryFee = Math.max(150, Math.round(distKm * 15));
+  const deliveryFee = Math.max(distanceBasedDeliveryFee, logisticsFeeSum, 150);
+
+  const firstMileShare = Math.round(deliveryFee * 0.4);
+  const lastMileShare = deliveryFee - firstMileShare;
+
+  const tax = Math.round(activeSubtotal * 0.05);
+  const platformFee = Math.round(activeSubtotal * 0.02);
 
   order.totalFarmersSubtotal = activeSubtotal;
-  order.destinationHubFee = hubFeeSum;
+  order.hubManagementFee = hubMgmtFee;
+  order.destinationHubFee = totalHubFee;
   order.finalDeliveryFee = deliveryFee;
+  order.firstMileDeliveryShare = firstMileShare;
+  order.lastMileDeliveryShare = lastMileShare;
+
   // Backwards compatibility aliases
-  order.originHubsFee = hubFeeSum;
-  order.interHubTransportFee = logisticsFeeSum;
+  order.originHubsFee = totalHubFee;
+  order.interHubTransportFee = deliveryFee;
   order.platformFee = platformFee;
-  order.grandTotal = activeSubtotal > 0 ? (activeSubtotal + hubFeeSum + deliveryFee + tax + platformFee) : 0;
+  order.grandTotal = activeSubtotal > 0 ? (activeSubtotal + totalHubFee + deliveryFee + tax + platformFee) : 0;
 };
 
 module.exports = { recalculateOrderFinancials };

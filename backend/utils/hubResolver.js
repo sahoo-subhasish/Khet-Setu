@@ -120,15 +120,24 @@ async function getNearestHubForLocation(buyerCoords, buyerAddress = {}) {
     };
   }
 
-  // 2. If coords missing, attempt district / state match from DB
-  const district = (buyerAddress.district || '').trim().toLowerCase();
-  const state = (buyerAddress.state || '').trim().toLowerCase();
-  const fullText = `${buyerAddress.addressLine || ''} ${district} ${state}`.trim().toLowerCase();
+  // 2. If coords missing, attempt district / state / city text match from DB
+  const isStr = typeof buyerAddress === 'string';
+  const district = (isStr ? '' : (buyerAddress.district || '')).trim().toLowerCase();
+  const state = (isStr ? '' : (buyerAddress.state || '')).trim().toLowerCase();
+  const rawAddrLine = isStr ? buyerAddress : (buyerAddress.addressLine || buyerAddress.formattedAddress || '');
+  const fullText = `${rawAddrLine} ${district} ${state}`.trim().toLowerCase();
 
   if (fullText) {
     const districtMatch = hubPool.find(h => {
       const hDist = (h.address?.district || '').trim().toLowerCase();
-      return hDist && (fullText.includes(hDist) || (district && hDist.includes(district)));
+      const hName = (h.hubName || '').trim().toLowerCase();
+      const hCode = (h.hubCode || '').trim().toLowerCase();
+      return (
+        (hDist && fullText.includes(hDist)) ||
+        (hName && fullText.includes(hName)) ||
+        (hCode && fullText.includes(hCode)) ||
+        (district && hDist && hDist.includes(district))
+      );
     });
     if (districtMatch) {
       return { hub: districtMatch, distanceKm: 12.5 };

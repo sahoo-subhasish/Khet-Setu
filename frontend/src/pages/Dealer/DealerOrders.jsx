@@ -225,9 +225,22 @@ export default function DealerOrders() {
                             ? 'किसान स्वीकृत (लोडिंग जारी)'
                             : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)';
 
-              const formattedCreatedDate = o.createdAt
-                ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : 'Just now';
+              const st = o.statusTimestamps || {};
+              const formatTS = (dtVal, fallbackLabel = 'Pending') => {
+                if (!dtVal) return fallbackLabel;
+                const d = new Date(dtVal);
+                if (isNaN(d.getTime())) return fallbackLabel;
+                return d.toLocaleString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: true
+                });
+              };
+
+              const formattedCreatedDate = formatTS(st.placedAt || o.createdAt, 'Just now');
 
               const trackingTimeline = [
                 {
@@ -242,7 +255,7 @@ export default function DealerOrders() {
                   step: 'seller_accepted',
                   title: 'Farmer Confirmed',
                   desc: 'Harvest prep & farmgate loading',
-                  timestamp: maxWeight >= 1 ? (maxWeight >= 2 ? 'Dispatched to Hub' : 'Farmer Confirmed') : 'Pending',
+                  timestamp: formatTS(st.sellerAcceptedAt, maxWeight >= 1 ? 'Approved' : 'Pending Confirmation'),
                   completed: maxWeight >= 1,
                   current: maxWeight === 1 || maxWeight === 2
                 },
@@ -250,7 +263,7 @@ export default function DealerOrders() {
                   step: 'origin_hub_received',
                   title: 'Origin Hub Received',
                   desc: 'Arrived & scanned at origin mandi hub',
-                  timestamp: maxWeight >= 3 ? 'Hub Inward Scanned' : 'Pending',
+                  timestamp: formatTS(st.originHubReceivedAt, maxWeight >= 3 ? 'Hub Scanned' : 'Pending Arrival'),
                   completed: maxWeight >= 3,
                   current: maxWeight === 3
                 },
@@ -258,7 +271,7 @@ export default function DealerOrders() {
                   step: 'quality_approved',
                   title: 'Quality Grade Approved',
                   desc: 'Moisture, purity & lab quality tested',
-                  timestamp: maxWeight >= 4 ? 'Grade A Passed' : 'Pending',
+                  timestamp: formatTS(st.qualityApprovedAt, maxWeight >= 4 ? 'Grade Approved' : 'Pending Testing'),
                   completed: maxWeight >= 4,
                   current: maxWeight === 4
                 },
@@ -266,7 +279,7 @@ export default function DealerOrders() {
                   step: 'in_transit',
                   title: 'Inter-Hub Transit',
                   desc: 'Freight carrier in transit between hubs',
-                  timestamp: maxWeight >= 5 ? 'In Freight Transit' : 'Pending',
+                  timestamp: formatTS(st.interHubDispatchedAt, maxWeight >= 5 ? 'In Transit' : 'Pending Transit'),
                   completed: maxWeight >= 5,
                   current: maxWeight === 5
                 },
@@ -274,7 +287,7 @@ export default function DealerOrders() {
                   step: 'delivered',
                   title: 'Delivered & Verified',
                   desc: 'Final last-mile delivery & open box inspection',
-                  timestamp: maxWeight >= 6 ? 'Delivered & Settled' : 'Pending',
+                  timestamp: formatTS(st.deliveredAt || o.deliveredAt, maxWeight >= 6 ? 'Delivered' : 'Pending Delivery'),
                   completed: maxWeight >= 6,
                   current: maxWeight >= 6
                 }
@@ -300,6 +313,9 @@ export default function DealerOrders() {
 
               return sanitizeOrder({
                 orderId: o.orderId || `ORD-KS-${(o._id || Date.now()).toString().slice(-6)}`,
+                _id: o._id,
+                destinationHubId: o.destinationHubId,
+                destinationHub: o.destinationHubId,
                 createdAt: o.createdAt || new Date().toISOString(),
                 status: effectiveStatus,
                 cancelledBy: o.cancelledBy,
@@ -1144,21 +1160,33 @@ export default function DealerOrders() {
                         </button>
                       )}
 
-                      {/* Cancel Order Button: Free when farmer has not accepted yet */}
-                      {order.status === 'placed' && (
-                        <button
-                          type="button"
-                          onClick={() => setCancelModalOrder(order)}
-                          className="flex-1 lg:w-full py-2 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 hover:text-red-800 border border-red-200/90 font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5 text-red-600" />
-                          <span>{lang === 'hi' ? 'रद्द करें (निःशुल्क)' : 'Cancel Order (Free)'}</span>
-                        </button>
-                      )}
+                      {/* Cancel Order Button: Tiered refund based on order stage */}
+                      {!['delivered', 'completed', 'cancelled', 'delivered_to_buyer'].includes(order.status) && (() => {
+                        const refTier = getRefundTierInfo(order.status);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setCancelModalOrder(order)}
+                            className={`flex-1 lg:w-full py-2 px-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                              refTier.pct === 100
+                                ? 'bg-red-50 hover:bg-red-100 text-red-700 hover:text-red-800 border border-red-200/90'
+                                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 hover:text-amber-900 border border-amber-200/90'
+                            }`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{lang === 'hi'
+                              ? (refTier.pct === 100 ? 'रद्द करें (निःशुल्क)' : `रद्द करें (${refTier.pct}% रिफंड)`)
+                              : (refTier.pct === 100 ? 'Cancel Order (Free)' : `Cancel (${refTier.pct}% Refund)`)}
+                            </span>
+                          </button>
+                        );
+                      })()}
 
                       {order.status === 'cancelled' && (
                         <div className="w-full py-1.5 px-2 rounded-xl bg-red-50 text-red-800 text-[11px] font-extrabold text-center border border-red-200/60">
-                          {lang === 'hi' ? 'ऑर्डर रद्द (100% रिफंड)' : 'Order Cancelled (100% Refunded)'}
+                          {lang === 'hi'
+                            ? `ऑर्डर रद्द (${order.refundPercentage || 100}% रिफंड${order.refundAmount ? ` — ₹${Number(order.refundAmount).toLocaleString('en-IN')}` : ''})`
+                            : `Order Cancelled (${order.refundPercentage || 100}% Refund${order.refundAmount ? ` — ₹${Number(order.refundAmount).toLocaleString('en-IN')}` : ''})`}
                         </div>
                       )}
                     </div>

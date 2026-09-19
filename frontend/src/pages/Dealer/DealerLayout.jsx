@@ -297,6 +297,16 @@ export default function DealerLayout() {
           const data = await res.json();
           if (data.user || data.roleProfile) {
             setLiveProfile(data);
+            try {
+              localStorage.setItem('khetsetu_user_profile', JSON.stringify({
+                phone: data.user?.phone,
+                role: data.user?.role,
+                profileCompleted: true,
+                profileData: data.roleProfile,
+                roleProfile: data.roleProfile,
+                user: data.user
+              }));
+            } catch (storageErr) {}
           }
         }
       } catch (err) {
@@ -319,13 +329,10 @@ export default function DealerLayout() {
     actualRoleProfile?.fullName ||
     actualUser?.name ||
     actualUser?.fullName ||
-    profileData?.profileData?.companyName ||
-    profileData?.profileData?.fullName ||
-    profileData?.fullName ||
-    profileData?.name;
+    actualUser?.phone;
 
-  const userName = rawDealerName && rawDealerName.trim()
-    ? rawDealerName.trim()
+  const userName = rawDealerName && String(rawDealerName).trim()
+    ? String(rawDealerName).trim()
     : (lang === 'hi' ? 'डीलर मित्र' : 'Dealer Partner');
 
   const roleName = isIndustrial ? (lang === 'hi' ? 'औद्योगिक खरीदार' : 'Industrial Buyer') : t.portalName;
@@ -355,6 +362,11 @@ export default function DealerLayout() {
   }, [location.pathname]);
 
   const handleLogout = () => {
+    try {
+      localStorage.removeItem('khetsetu_auth_token');
+      localStorage.removeItem('khetsetu_user_profile');
+      localStorage.removeItem('khetsetu_dealer_cart');
+    } catch (e) {}
     navigate('/login');
   };
 
