@@ -75,6 +75,29 @@ const fpoSchema = new mongoose.Schema(
       },
       rejectionReason: { type: String, trim: true },
     },
+    // FPO Seller Overall Rating (Averaged from all rated crop listings)
+    averageRating: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 5,
+    },
+    rating: {
+      type: Number,
+      default: 0,
+    },
+    numReviews: {
+      type: Number,
+      default: 0,
+    },
+    totalReviews: {
+      type: Number,
+      default: 0,
+    },
+    reviewCount: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,

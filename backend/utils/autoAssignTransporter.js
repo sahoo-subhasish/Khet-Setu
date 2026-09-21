@@ -5,6 +5,23 @@ const Hub = require('../models/roles/Hub');
 const { notifyTransporters } = require('./socketServer');
 
 /**
+ * Safely extracts GeoJSON coordinates [longitude, latitude] handling inverted [lat, lng] data
+ */
+function extractNormalizedCoords(doc) {
+  if (!doc) return [85.8245, 20.2961];
+  const c = doc?.currentLocation?.coordinates || doc?.address?.location?.coordinates || [85.8245, 20.2961];
+  if (!Array.isArray(c) || c.length < 2) return [85.8245, 20.2961];
+  let [n0, n1] = c.map(Number);
+  if (isNaN(n0) || isNaN(n1)) return [85.8245, 20.2961];
+
+  // If n0 is latitude (|n0| <= 90) and n1 is longitude (|n1| > 90), swap them to [lng, lat]
+  if (Math.abs(n0) <= 90 && Math.abs(n1) > 90) {
+    return [n1, n0];
+  }
+  return [n0, n1];
+}
+
+/**
  * Calculates straight-line distance in kilometers between two GPS coordinates [lng, lat]
  */
 function calculateDistanceKm(coords1, coords2) {
@@ -26,16 +43,8 @@ function calculateDistanceKm(coords1, coords2) {
 }
 
 /**
- * Hybrid Automatic Transporter Assignment Algorithm
- * Priority 1: Available drivers registered at the Mandi Hub
- * Priority 2: Closest online available driver by GPS proximity
- * Priority 3: System fallback transporter partner
- * 
- * @param {Object|String} orderOrId - Order Mongoose document or Order ID string
- * @returns {Promise<Object>} Updated Order document
- */
-/**
  * Helper to resolve candidate DeliveryAgent specifically for a given Hub ID
+ * Prioritizes GPS proximity (closest driver first) and caps maximum assignment radius at 150 km.
  */
 async function resolveDriverForHub(hubIdToSearch, cargoWeightKg = 0, excludeDriverIds = []) {
   try {
@@ -43,16 +52,18 @@ async function resolveDriverForHub(hubIdToSearch, cargoWeightKg = 0, excludeDriv
     if (hubIdToSearch) {
       hubDoc = await Hub.findById(hubIdToSearch).catch(() => null);
     }
-    const hubCoords = hubDoc?.address?.location?.coordinates || [85.8245, 20.2961];
+    const hubCoords = extractNormalizedCoords(hubDoc);
     const hubDistrict = hubDoc?.address?.district ? hubDoc.address.district.trim().toLowerCase() : null;
     const activeStatusQuery = { $nin: ['offline', 'suspended', 'on_trip'] };
+    const MAX_RADIUS_KM = 150; // Maximum allowed distance from Mandi Hub to driver (prevents assigning drivers 700+ km away)
 
     const excludeSet = new Set((excludeDriverIds || []).map(id => id ? id.toString() : ''));
 
     const isExcluded = (driverDoc) => {
       if (!excludeSet || excludeSet.size === 0) return false;
       const dUserId = driverDoc.userId?._id ? driverDoc.userId._id.toString() : (driverDoc.userId ? driverDoc.userId.toString() : driverDoc._id.toString());
-      return excludeSet.has(dUserId);
+      const dAgentId = driverDoc._id ? driverDoc._id.toString() : '';
+      return excludeSet.has(dUserId) || excludeSet.has(dAgentId);
     };
 
     const satisfiesPayloadCapacity = (driverDoc) => {
@@ -61,70 +72,52 @@ async function resolveDriverForHub(hubIdToSearch, cargoWeightKg = 0, excludeDriv
       return capacityKg === 0 || capacityKg >= cargoWeightKg;
     };
 
-    let candidateDriver = null;
-    let selectedUser = null;
+    // Find all active drivers in MongoDB
+    const activeAgents = await DeliveryAgent.find({ currentStatus: activeStatusQuery }).populate('userId');
+    if (!activeAgents || activeAgents.length === 0) return null;
 
-    const hubAgents = await DeliveryAgent.find({
-      currentStatus: activeStatusQuery,
-      ...(hubDistrict ? { 'address.district': new RegExp(`^${hubDistrict}$`, 'i') } : {})
-    }).populate('userId');
+    // Filter out excluded drivers & calculate exact GPS distance for each candidate
+    const candidatesWithDistance = activeAgents
+      .filter(d => !isExcluded(d))
+      .map(d => {
+        const dCoords = extractNormalizedCoords(d);
+        const distKm = calculateDistanceKm(dCoords, hubCoords);
+        const dDistrict = d.address?.district ? d.address.district.trim().toLowerCase() : null;
+        const isDistrictMatch = hubDistrict && dDistrict && dDistrict === hubDistrict;
+        return { driver: d, distKm, isDistrictMatch, meetsCapacity: satisfiesPayloadCapacity(d) };
+      })
+      .filter(item => item.distKm <= MAX_RADIUS_KM); // Enforce strict 150km radius cap!
 
-    if (hubAgents.length > 0) {
-      hubAgents.sort((a, b) => {
-        const aHubMatch = hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
-        const bHubMatch = hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
-        if (bHubMatch !== aHubMatch) return bHubMatch - aHubMatch;
+    if (candidatesWithDistance.length === 0) return null;
 
-        const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
-        const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
-        return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
-      });
-      candidateDriver = hubAgents.find(d => satisfiesPayloadCapacity(d) && !isExcluded(d))
-                     || hubAgents.find(d => !isExcluded(d))
-                     || hubAgents.find(satisfiesPayloadCapacity)
-                     || hubAgents[0];
-    }
-
-    if (!candidateDriver) {
-      const activeAgents = await DeliveryAgent.find({ currentStatus: activeStatusQuery }).populate('userId');
-      if (activeAgents.length > 0) {
-        const eligibleAgents = activeAgents.filter(satisfiesPayloadCapacity);
-        const poolToUse = eligibleAgents.length > 0 ? eligibleAgents : activeAgents;
-        poolToUse.sort((a, b) => {
-          const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
-          const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
-          return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
-        });
-        candidateDriver = poolToUse.find(d => !isExcluded(d)) || poolToUse[0];
+    // Sort candidate drivers: Primary = Meets Cargo Capacity, Secondary = Distance (ascending - closest driver first!), Tertiary = District Match
+    candidatesWithDistance.sort((a, b) => {
+      if (b.meetsCapacity !== a.meetsCapacity) return b.meetsCapacity ? 1 : -1;
+      // If distances are within 20km of each other, prefer district match
+      if (Math.abs(a.distKm - b.distKm) < 20 && a.isDistrictMatch !== b.isDistrictMatch) {
+        return b.isDistrictMatch ? 1 : -1;
       }
-    }
+      return a.distKm - b.distKm;
+    });
 
-    if (!candidateDriver) {
-      const allActive = await DeliveryAgent.find({ currentStatus: activeStatusQuery }).populate('userId').catch(() => null);
-      if (allActive && allActive.length > 0) {
-        candidateDriver = allActive.find(d => !isExcluded(d)) || allActive[0];
-      } else {
-        candidateDriver = await DeliveryAgent.findOne({ currentStatus: activeStatusQuery }).populate('userId').catch(() => null);
-      }
-    }
+    const bestMatch = candidatesWithDistance[0];
+    if (!bestMatch) return null;
 
-    if (candidateDriver) {
-      selectedUser = typeof candidateDriver.userId === 'object' && candidateDriver.userId ? candidateDriver.userId : {
-        _id: candidateDriver.userId || candidateDriver._id,
-        name: candidateDriver.fullName || candidateDriver.name || 'Assigned Transporter',
-        fullName: candidateDriver.fullName || candidateDriver.name || 'Assigned Transporter',
-        phone: candidateDriver.phone || '+91 98765 43210',
-        vehicleNumber: candidateDriver.vehicleDetails?.vehicleNumber || 'KA-05-TR-1082'
-      };
-    } else {
-      selectedUser = await User.findOne({ role: { $in: ['transporter', 'transporter_partner', 'delivery_agent', 'driver'] } }).catch(() => null);
-    }
+    const candidateDriver = bestMatch.driver;
+    const uObj = (candidateDriver.userId && typeof candidateDriver.userId === 'object' && candidateDriver.userId._id) ? candidateDriver.userId : null;
+    const selectedUser = uObj || {
+      _id: (candidateDriver.userId && candidateDriver.userId._id) ? candidateDriver.userId._id : (candidateDriver.userId || candidateDriver._id),
+      name: candidateDriver.fullName || candidateDriver.name || 'Transporter',
+      fullName: candidateDriver.fullName || candidateDriver.name || 'Transporter',
+      phone: candidateDriver.phone || '',
+      vehicleNumber: candidateDriver.vehicleDetails?.vehicleNumber || 'Unregistered'
+    };
 
-    const driverName = (candidateDriver?.fullName || selectedUser?.fullName || selectedUser?.companyName || selectedUser?.name || 'Assigned Transporter').trim();
-    const driverPhone = (candidateDriver?.phone || selectedUser?.phone || '+91 98765 43210').trim();
-    const vehicleNumber = (candidateDriver?.vehicleDetails?.vehicleNumber || selectedUser?.vehicleNumber || 'KA-05-TR-1082').trim();
+    const driverName = (candidateDriver?.fullName || selectedUser?.fullName || selectedUser?.companyName || selectedUser?.name || 'Transporter').trim();
+    const driverPhone = (candidateDriver?.phone || selectedUser?.phone || '').trim();
+    const vehicleNumber = (candidateDriver?.vehicleDetails?.vehicleNumber || selectedUser?.vehicleNumber || 'Unregistered').trim();
 
-    return { candidateDriver, selectedUser, driverName, driverPhone, vehicleNumber };
+    return { candidateDriver, selectedUser, driverName, driverPhone, vehicleNumber, distKm: bestMatch.distKm };
   } catch (err) {
     return null;
   }
@@ -168,100 +161,128 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
     const buyerIdStr = order.buyerId ? order.buyerId.toString() : null;
 
     // ------------------------------------------------------------------
+    // SELF-HEALING SWEEP:
+    // Reset drivers marked 'on_trip' if they have 0 active incomplete orders in MongoDB
+    // ------------------------------------------------------------------
+    try {
+      const activeOrders = await Order.find({
+        orderStatus: { $nin: ['delivered', 'completed', 'cancelled'] }
+      }).select('items logisticsLegs lastMileDeliveryAgent');
+
+      const activeDriverIds = new Set();
+      activeOrders.forEach(ord => {
+        (ord.items || []).forEach(it => {
+          if (it.assignedDriver?.agentId && !it.originHubDeliveryOtpVerified) {
+            activeDriverIds.add(it.assignedDriver.agentId.toString());
+          }
+        });
+        (ord.logisticsLegs || []).forEach(leg => {
+          if (leg.driverId && leg.legStatus !== 'completed') {
+            activeDriverIds.add(leg.driverId.toString());
+          }
+        });
+        if (ord.lastMileDeliveryAgent?.agentId && !['delivered', 'completed'].includes(ord.orderStatus)) {
+          activeDriverIds.add(ord.lastMileDeliveryAgent.agentId.toString());
+        }
+      });
+
+      const staleOnTripAgents = await DeliveryAgent.find({ currentStatus: 'on_trip' });
+      for (const agent of staleOnTripAgents) {
+        const uId = agent.userId?._id ? agent.userId._id.toString() : (agent.userId ? agent.userId.toString() : agent._id.toString());
+        const aId = agent._id ? agent._id.toString() : '';
+        if (!activeDriverIds.has(uId) && !activeDriverIds.has(aId)) {
+          console.log(`🧹 [Self-Healing] Driver ${agent.fullName || agent._id} had no active orders. Resetting status to 'available'.`);
+          agent.currentStatus = 'available';
+          await agent.save().catch(() => null);
+        }
+      }
+    } catch (healErr) {
+      console.warn('⚠️ Self-healing sweep notice:', healErr.message);
+    }
+
+    // ------------------------------------------------------------------
     // EXCLUSION LOGIC:
-    // If 2 orders are placed at the same hub for DIFFERENT buyers,
-    // assign DIFFERENT transporters for 1st-mile and last-mile shipments.
+    // 1. Exclude ALL drivers currently marked 'on_trip'
+    // 2. Exclude ALL drivers assigned to active uncompleted legs of OTHER orders
+    // Different Order IDs MUST get different transporters.
     // ------------------------------------------------------------------
     const excludedFirstMileDriverIds = new Set();
     const excludedLastMileDriverIds = new Set();
 
-    if (buyerIdStr) {
-      try {
-        const activeOtherOrders = await Order.find({
-          buyerId: { $ne: order.buyerId },
-          orderStatus: { $nin: ['delivered', 'completed', 'cancelled'] }
-        }).select('_id buyerId items logisticsLegs destinationHubId lastMileDeliveryAgent');
+    try {
+      // Collect all drivers currently on active trips in MongoDB
+      const onTripAgents = await DeliveryAgent.find({ currentStatus: 'on_trip' });
+      onTripAgents.forEach(agent => {
+        if (agent.userId) {
+          const uId = agent.userId._id ? agent.userId._id.toString() : agent.userId.toString();
+          excludedFirstMileDriverIds.add(uId);
+          excludedLastMileDriverIds.add(uId);
+        }
+        if (agent._id) {
+          const aId = agent._id.toString();
+          excludedFirstMileDriverIds.add(aId);
+          excludedLastMileDriverIds.add(aId);
+        }
+      });
 
-        activeOtherOrders.forEach(ord => {
-          // Collect 1st-mile driver IDs assigned to other buyers' orders
-          (ord.items || []).forEach(it => {
-            if (it.assignedDriver?.agentId && !it.originHubDeliveryOtpVerified) {
-              excludedFirstMileDriverIds.add(it.assignedDriver.agentId.toString());
-            }
-          });
-          (ord.logisticsLegs || []).forEach(leg => {
-            if (leg.legType === 'first_mile' && leg.driverId && leg.legStatus !== 'completed') {
-              excludedFirstMileDriverIds.add(leg.driverId.toString());
-            }
-          });
+      // Collect drivers assigned to active legs of other orders
+      const activeOtherOrders = await Order.find({
+        _id: { $ne: order._id },
+        orderStatus: { $nin: ['delivered', 'completed', 'cancelled'] }
+      }).select('_id buyerId items logisticsLegs destinationHubId lastMileDeliveryAgent');
 
-          // Collect last-mile driver IDs assigned to other buyers' orders at the same destination hub
-          const sameDestHub = targetHubId && ord.destinationHubId && (ord.destinationHubId.toString() === targetHubId.toString());
-          if (sameDestHub && ord.lastMileDeliveryAgent?.agentId) {
-            excludedLastMileDriverIds.add(ord.lastMileDeliveryAgent.agentId.toString());
+      activeOtherOrders.forEach(ord => {
+        (ord.items || []).forEach(it => {
+          if (it.assignedDriver?.agentId && !it.originHubDeliveryOtpVerified) {
+            const agId = it.assignedDriver.agentId.toString();
+            excludedFirstMileDriverIds.add(agId);
+            excludedLastMileDriverIds.add(agId);
           }
         });
-      } catch (exErr) {
-        console.warn('⚠️ Excluded drivers lookup notice:', exErr.message);
-      }
+        (ord.logisticsLegs || []).forEach(leg => {
+          if (leg.legType === 'first_mile' && leg.driverId && leg.legStatus !== 'completed') {
+            const dId = leg.driverId.toString();
+            excludedFirstMileDriverIds.add(dId);
+            excludedLastMileDriverIds.add(dId);
+          }
+        });
+        if (ord.lastMileDeliveryAgent?.agentId) {
+          const lmId = ord.lastMileDeliveryAgent.agentId.toString();
+          excludedLastMileDriverIds.add(lmId);
+          excludedFirstMileDriverIds.add(lmId);
+        }
+      });
+    } catch (exErr) {
+      console.warn('⚠️ Excluded drivers lookup notice:', exErr.message);
     }
 
     const isLastMileExcluded = (driverDoc) => {
       if (!excludedLastMileDriverIds || excludedLastMileDriverIds.size === 0) return false;
       const dUserId = driverDoc.userId?._id ? driverDoc.userId._id.toString() : (driverDoc.userId ? driverDoc.userId.toString() : driverDoc._id.toString());
-      return excludedLastMileDriverIds.has(dUserId);
+      const dAgentId = driverDoc._id ? driverDoc._id.toString() : '';
+      return excludedLastMileDriverIds.has(dUserId) || excludedLastMileDriverIds.has(dAgentId);
     };
 
     let candidateDriver = null;
     let selectedUser = null;
 
-    // Ensure all transporter users have active DeliveryAgent profile docs in MongoDB
-    try {
-      const transporterUsers = await User.find({ role: { $in: ['transporter', 'transporter_partner', 'delivery_agent', 'driver'] } });
-      for (const tu of transporterUsers) {
-        const existingAgent = await DeliveryAgent.findOne({ userId: tu._id });
-        if (!existingAgent) {
-          await DeliveryAgent.create({
-            userId: tu._id,
-            fullName: tu.companyName || tu.fullName || tu.name || 'Assigned Transporter',
-            phone: tu.phone || '9999999992',
-            drivingLicenseNumber: 'DL-OD-2026-9042',
-            aadhaarNumber: '7391-4820-9102',
-            vehicleDetails: { vehicleType: 'pickup_van', vehicleNumber: tu.vehicleNumber || 'OD 02 AB 1234', payloadCapacityKg: 1500 },
-            currentStatus: 'available'
-          }).catch(() => null);
-        } else {
-          let updatedNeeded = false;
-          if (!existingAgent.fullName) { existingAgent.fullName = tu.companyName || tu.fullName || tu.name || 'Assigned Transporter'; updatedNeeded = true; }
-          if (!existingAgent.phone) { existingAgent.phone = tu.phone || '9999999992'; updatedNeeded = true; }
-          if (!existingAgent.vehicleDetails || !existingAgent.vehicleDetails.vehicleNumber) {
-            existingAgent.vehicleDetails = {
-              vehicleType: existingAgent.vehicleDetails?.vehicleType || 'pickup_van',
-              vehicleNumber: tu.vehicleNumber || existingAgent.vehicleDetails?.vehicleNumber || 'OD 02 AB 1234',
-              payloadCapacityKg: existingAgent.vehicleDetails?.payloadCapacityKg || 1500
-            };
-            updatedNeeded = true;
-          }
-          if (updatedNeeded) await existingAgent.save().catch(() => null);
-        }
-      }
-    } catch (syncErr) {
-      console.warn('⚠️ Driver auto-sync notice:', syncErr.message);
-    }
-
     // Helper to assign candidate driver and user profile robustly
     const assignCandidate = (agentDoc) => {
       if (!agentDoc) return false;
       candidateDriver = agentDoc;
-      if (agentDoc.userId && typeof agentDoc.userId === 'object' && (agentDoc.userId.name || agentDoc.userId.fullName || agentDoc.userId.companyName)) {
-        selectedUser = agentDoc.userId;
+      const uObj = (agentDoc.userId && typeof agentDoc.userId === 'object' && agentDoc.userId._id) ? agentDoc.userId : null;
+      if (uObj) {
+        selectedUser = uObj;
       } else {
+        const uId = (agentDoc.userId && agentDoc.userId._id)
+          ? agentDoc.userId._id
+          : (agentDoc.userId || agentDoc._id);
         selectedUser = {
-          _id: agentDoc.userId?._id || agentDoc.userId || agentDoc._id,
-          name: agentDoc.fullName || 'Assigned Transporter',
-          fullName: agentDoc.fullName || 'Assigned Transporter',
-          phone: agentDoc.phone || '9999999992',
-          vehicleNumber: agentDoc.vehicleDetails?.vehicleNumber || 'OD 02 AB 1234'
+          _id: uId,
+          name: agentDoc.fullName || 'Transporter',
+          fullName: agentDoc.fullName || 'Transporter',
+          phone: agentDoc.phone || '',
+          vehicleNumber: agentDoc.vehicleDetails?.vehicleNumber || 'Unregistered'
         };
       }
       return true;
@@ -276,7 +297,7 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
 
     const activeStatusQuery = { $nin: ['offline', 'suspended', 'on_trip'] };
 
-    // Priority 0: Re-assign Previous Leg Driver (ONLY if previous leg was NOT already completed at Origin Hub)
+    // Priority 0: Re-assign Previous Leg Driver (ONLY if previous leg was NOT already completed and driver is NOT on another active trip)
     const previousDriverIds = new Set();
     if (Array.isArray(order.items)) {
       order.items.forEach(it => {
@@ -299,12 +320,14 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
       }).populate('userId');
 
       if (prevAgents.length > 0) {
-        const matchingPrevAgent = prevAgents.find(satisfiesPayloadCapacity) || prevAgents[0];
-        assignCandidate(matchingPrevAgent);
+        const matchingPrevAgent = prevAgents.find(d => satisfiesPayloadCapacity(d) && !isLastMileExcluded(d));
+        if (matchingPrevAgent) {
+          assignCandidate(matchingPrevAgent);
+        }
       }
     }
 
-    // Priority 1: Match online available drivers associated with this Mandi Hub or matching Hub District
+    // Priority 1: Match online available drivers associated with this Mandi Hub (strictly non-excluded)
     if (!candidateDriver) {
       const hubDistrict = targetHub?.address?.district ? targetHub.address.district.trim().toLowerCase() : null;
       const hubAgents = await DeliveryAgent.find({
@@ -313,7 +336,6 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
       }).populate('userId');
 
       if (hubAgents.length > 0) {
-        // Sort drivers: District matching first, then by proximity
         hubAgents.sort((a, b) => {
           const aHubMatch = hubDistrict && a.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
           const bHubMatch = hubDistrict && b.address?.district?.toLowerCase() === hubDistrict ? 1 : 0;
@@ -324,50 +346,57 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
           return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
         });
 
-        // Filter out drivers already assigned to different buyers' orders at this hub
         const eligibleHubAgent = hubAgents.find(d => satisfiesPayloadCapacity(d) && !isLastMileExcluded(d))
-                              || hubAgents.find(d => !isLastMileExcluded(d))
-                              || hubAgents.find(satisfiesPayloadCapacity)
-                              || hubAgents[0];
-        assignCandidate(eligibleHubAgent);
+                              || hubAgents.find(d => !isLastMileExcluded(d));
+        if (eligibleHubAgent) {
+          assignCandidate(eligibleHubAgent);
+        }
       }
     }
 
-    // Priority 2: Proximity Search (Closest online driver by GPS coordinates with payload capacity check)
+    // Priority 2: Proximity Search (Closest online driver by GPS coordinates, strictly non-excluded)
     if (!candidateDriver) {
       const activeAgents = await DeliveryAgent.find({
         currentStatus: activeStatusQuery,
       }).populate('userId');
 
       if (activeAgents.length > 0) {
-        const eligibleAgents = activeAgents.filter(satisfiesPayloadCapacity);
-        const poolToUse = eligibleAgents.length > 0 ? eligibleAgents : activeAgents;
+        const eligibleAgents = activeAgents.filter(d => satisfiesPayloadCapacity(d) && !isLastMileExcluded(d));
+        const poolToUse = eligibleAgents.length > 0 ? eligibleAgents : activeAgents.filter(d => !isLastMileExcluded(d));
 
-        poolToUse.sort((a, b) => {
-          const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
-          const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
-          return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
-        });
+        if (poolToUse.length > 0) {
+          poolToUse.sort((a, b) => {
+            const coordsA = a.currentLocation?.coordinates || a.address?.location?.coordinates || [85.8245, 20.2961];
+            const coordsB = b.currentLocation?.coordinates || b.address?.location?.coordinates || [85.8245, 20.2961];
+            return calculateDistanceKm(coordsA, hubCoords) - calculateDistanceKm(coordsB, hubCoords);
+          });
 
-        const selectedAgent = poolToUse.find(d => !isLastMileExcluded(d)) || poolToUse[0];
-        assignCandidate(selectedAgent);
+          assignCandidate(poolToUse[0]);
+        }
       }
     }
 
-    // Priority 3: Any registered DeliveryAgent doc in MongoDB
+    // Priority 3: Any registered DeliveryAgent doc in MongoDB (strictly non-excluded)
     if (!candidateDriver) {
       const activeAgents = await DeliveryAgent.find({ currentStatus: activeStatusQuery }).populate('userId').catch(() => null);
       if (activeAgents && activeAgents.length > 0) {
-        const anyAgent = activeAgents.find(d => !isLastMileExcluded(d)) || activeAgents[0];
-        assignCandidate(anyAgent);
-      } else {
-        selectedUser = await User.findOne({ role: { $in: ['transporter', 'transporter_partner', 'delivery_agent', 'driver'] } }).catch(() => null);
+        const anyAgent = activeAgents.find(d => !isLastMileExcluded(d));
+        if (anyAgent) {
+          assignCandidate(anyAgent);
+        }
       }
     }
 
+    // No available unassigned driver found in MongoDB: Return order with searching status (NO FAKE DRIVER ASSIGNMENT)
     if (!candidateDriver && !selectedUser) {
-      console.warn('⚠️ Hybrid Auto-Assign Notice: No active driver found in database.');
+      console.log(`⚠️ [Hybrid Auto-Assign] No available unassigned driver in MongoDB for Order ${order.orderId}. Setting driverSearchStatus = 'no_driver_available'`);
       order.lastMileDeliveryAgent = null;
+      order.driverSearchStatus = 'no_driver_available';
+      order.driverSearchingUntil = new Date(Date.now() + 5 * 60 * 1000); // 5 min searching window
+      order.markModified('driverSearchStatus');
+      order.markModified('driverSearchingUntil');
+      order.markModified('lastMileDeliveryAgent');
+      if (!skipSave) await order.save();
       return order;
     }
 
@@ -537,6 +566,12 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
               assignedAt: new Date(),
             };
 
+            if (sharedDriverObj.agentId) {
+              const dStr = sharedDriverObj.agentId.toString();
+              excludedFirstMileDriverIds.add(dStr);
+              excludedLastMileDriverIds.add(dStr);
+            }
+
             const sellerOtpMap = new Map();
             itemsInHub.forEach(it => {
               if (it.itemStatus !== 'declined_by_seller') {
@@ -605,13 +640,27 @@ async function autoAssignHybridTransporter(orderOrId, options = {}) {
       console.warn('⚠️ Persistent notification store notice:', notifStoreErr.message);
     }
 
-    // Update driver currentStatus to on_trip
+    // Update driver currentStatus to on_trip in DeliveryAgent collection
     try {
       if (candidateDriver) {
         candidateDriver.currentStatus = 'on_trip';
-        await candidateDriver.save();
-      } else if (selectedUser) {
-        await DeliveryAgent.updateOne({ userId: selectedUser._id }, { $set: { currentStatus: 'on_trip' } });
+        await candidateDriver.save().catch(() => null);
+      }
+      if (selectedUser && selectedUser._id) {
+        await DeliveryAgent.updateMany(
+          { $or: [{ userId: selectedUser._id }, { _id: selectedUser._id }] },
+          { $set: { currentStatus: 'on_trip' } }
+        ).catch(() => null);
+      }
+      if (Array.isArray(order.items)) {
+        for (const it of order.items) {
+          if (it.assignedDriver?.agentId) {
+            await DeliveryAgent.updateMany(
+              { $or: [{ userId: it.assignedDriver.agentId }, { _id: it.assignedDriver.agentId }] },
+              { $set: { currentStatus: 'on_trip' } }
+            ).catch(() => null);
+          }
+        }
       }
     } catch (statusErr) {
       console.warn('⚠️ Driver status update to on_trip failed:', statusErr.message);

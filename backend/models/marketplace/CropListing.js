@@ -153,6 +153,22 @@ const cropListingSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+
+    // Ratings & Reviews
+    averageRating: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 5,
+    },
+    numReviews: {
+      type: Number,
+      default: 0,
+    },
+    totalReviews: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,

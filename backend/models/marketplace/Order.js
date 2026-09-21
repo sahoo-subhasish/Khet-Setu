@@ -318,6 +318,14 @@ const orderSchema = new mongoose.Schema(
       slotLabel: { type: String }, // e.g. "10:00 AM - 02:00 PM"
     },
     deliveredAt: { type: Date }, // Exact delivery timestamp
+
+    // ⭐️ BUYER WRITTEN REVIEWS & RATINGS PERSISTENCE
+    hasReviewed: { type: Boolean, default: false },
+    userRating: { type: Number },
+    userReview: { type: String },
+    driverRating: { type: Number },
+    driverComment: { type: String },
+    itemReviewsData: { type: mongoose.Schema.Types.Mixed },
   },
   {
     timestamps: true,
@@ -328,7 +336,7 @@ const orderSchema = new mongoose.Schema(
 // PRE-SAVE HOOK: Auto-calculate Confirmed Hub Sets, Counts & Financial Totals
 // ==================================================================
 orderSchema.pre('save', function (next) {
-  const generateOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
+  const { generateRandomDigitOtp } = require('../../utils/otpGenerator');
 
   // Group pickup OTP by seller shipment batch so all items from the same farmer share 1 OTP
   const sellerOtpMap = new Map();
@@ -339,20 +347,20 @@ orderSchema.pre('save', function (next) {
         if (item.pickupOtp && item.pickupOtp.toString().trim().length >= 4) {
           sellerOtpMap.set(sKey, item.pickupOtp.toString().trim());
         } else {
-          sellerOtpMap.set(sKey, generateOtp());
+          sellerOtpMap.set(sKey, generateRandomDigitOtp(4));
         }
       }
       item.pickupOtp = sellerOtpMap.get(sKey);
     });
   }
 
-  const firstSellerOtp = sellerOtpMap.size > 0 ? sellerOtpMap.values().next().value : generateOtp();
+  const firstSellerOtp = sellerOtpMap.size > 0 ? sellerOtpMap.values().next().value : generateRandomDigitOtp(4);
 
   if (!this.farmPickupOtp) this.farmPickupOtp = firstSellerOtp;
-  if (!this.hubDropOtp) this.hubDropOtp = generateOtp();
-  if (!this.destHubDropOtp) this.destHubDropOtp = generateOtp();
-  if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateOtp();
-  if (!this.deliveryOtp) this.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+  if (!this.hubDropOtp) this.hubDropOtp = generateRandomDigitOtp(6);
+  if (!this.destHubDropOtp) this.destHubDropOtp = generateRandomDigitOtp(6);
+  if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateRandomDigitOtp(6);
+  if (!this.deliveryOtp) this.deliveryOtp = generateRandomDigitOtp(6);
 
   let farmersSum = 0;
   let baseHubFeeSum = 0;

@@ -20,6 +20,20 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../../utils/apiClient';
 
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
+
 export default function PastTrips() {
   const { lang = 'en', t } = useOutletContext() || {};
   const tr = t?.pastTrips || {};
@@ -325,7 +339,7 @@ export default function PastTrips() {
                             {it.sellerPhone && <span className="text-slate-400 font-mono font-normal ml-1.5">({it.sellerPhone})</span>}
                           </div>
                           <div className="text-[10px] text-emerald-700 font-bold font-mono">
-                            Farmer Pickup OTP: {it.pickupOtp || activeModalTrip.farmPickupOtp || '4182'}
+                            Farmer Pickup OTP: {it.pickupOtp || activeModalTrip.farmPickupOtp || generateRandomOtp(activeModalTrip.orderCustomId || activeModalTrip.orderId || activeModalTrip.id, 'farm')}
                           </div>
                         </div>
                         <div className="text-right">

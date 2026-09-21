@@ -42,6 +42,20 @@ const INITIAL_FARMER_REQUESTS = [];
 const INITIAL_HUB_ORDERS = [];
 
 
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
+
 export default function HubOrders() {
   const { lang, t } = useOutletContext();
   const ordT = t.ordersPage || {};
@@ -130,7 +144,7 @@ export default function HubOrders() {
                     cropSubtotal: it.cropSubtotal || (it.pricePerUnit ? it.pricePerUnit * (it.quantity || 1) : 50000),
                     sellerName: sName,
                     sellerPhone: sPhone,
-                    pickupOtp: it.pickupOtp || ord.deliveryOtp || '1234',
+                    pickupOtp: it.pickupOtp || ord.farmPickupOtp || generateRandomOtp(ord.orderId || ord._id, 'farm'),
                     itemStatus: it.itemStatus || ord.orderStatus,
                     originHub: it.originHub || 'Mandi Origin Hub'
                   };
@@ -147,7 +161,7 @@ export default function HubOrders() {
                   cropSubtotal: item.cropSubtotal || 50000,
                   sellerName: item.sellerName || 'Farmer Collective',
                   sellerPhone: ord.buyerId?.phone || '+91 98765 43210',
-                  pickupOtp: ord.deliveryOtp || '1234',
+                  pickupOtp: ord.farmPickupOtp || generateRandomOtp(ord.orderId || ord._id, 'farm'),
                   itemStatus: ord.orderStatus,
                   originHub: item.originHub || 'Mandi Origin Hub'
                 }];
@@ -301,12 +315,12 @@ export default function HubOrders() {
                 driverHubDeliveryOtpVerified: isLastMile
                   ? Boolean(ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true || i.destHubDeliveryOtpVerified === true) || ['arrived_at_dest_hub_gate', 'received_at_dest_hub', 'dest_qc_approved', 'out_for_delivery', 'delivered', 'completed'].includes(ord.orderStatus))
                   : Boolean(ord.originHubDeliveryOtpVerified === true || ord.driverHubDeliveryOtpVerified === true || sellerItems.some(i => i.driverHubDeliveryOtpVerified === true || i.originHubDeliveryOtpVerified === true || i.driverOtpVerified === true) || ['arrived_at_origin_hub_gate', 'origin_hub_received', 'received_at_origin_hub', 'quality_approved', 'ready_for_dispatch', 'in_transit_to_dest_hub', 'in_transit', 'dispatched_from_origin_hub', 'inter_hub_transit'].includes(ord.orderStatus)),
-                deliveryOtp: ord.deliveryOtp || '889012',
-                farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || '418290',
-                originHubDropOtp: ord.originHubDropOtp || '739102',
-                interHubPickupOtp: ord.interHubPickupOtp || '519203',
-                destHubDropOtp: ord.destHubDropOtp || '620194',
-                lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
+                deliveryOtp: ord.deliveryOtp || generateRandomOtp(ord.orderId || ord._id, 'delivery'),
+                farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || generateRandomOtp(ord.orderId || ord._id, 'farm'),
+                originHubDropOtp: ord.originHubDropOtp || ord.destHubDropOtp || generateRandomOtp(ord.orderId || ord._id, 'hub_drop'),
+                interHubPickupOtp: ord.interHubPickupOtp || ord.lastMilePickupOtp || generateRandomOtp(ord.orderId || ord._id, 'last_mile_pickup'),
+                destHubDropOtp: ord.destHubDropOtp || ord.originHubDropOtp || generateRandomOtp(ord.orderId || ord._id, 'hub_drop'),
+                lastMilePickupOtp: ord.lastMilePickupOtp || generateRandomOtp(ord.orderId || ord._id, 'last_mile_pickup'),
                 timeQualityMetrics: ord.timeQualityMetrics || {
                   inspectedAt: isQcPassed ? new Date().toISOString() : null,
                   qcTurnaroundMinutes: isQcPassed ? 45 : null,
@@ -472,7 +486,7 @@ export default function HubOrders() {
 
     const isLastMile = Boolean(targetOrder.isLastMileHub || targetOrder.isLastMile);
     const receiptStage = isLastMile ? 'received_at_dest_hub' : 'origin_hub_received';
-    const otpToUse = targetOrder.originHubDropOtp || targetOrder.deliveryOtp || targetOrder.farmPickupOtp || '8890';
+    const otpToUse = targetOrder.originHubDropOtp || targetOrder.destHubDropOtp || targetOrder.hubDropOtp || targetOrder.deliveryOtp || targetOrder.farmPickupOtp || generateRandomOtp(targetOrder.orderId || targetOrder._id, 'hub_drop');
 
     try {
       if (targetOrder.rawId) {
@@ -1256,7 +1270,7 @@ export default function HubOrders() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs">
-                      {order.destHubDropOtp || order.originHubDropOtp || order.deliveryOtp || '8890'}
+                      {order.destHubDropOtp || order.originHubDropOtp || order.deliveryOtp || generateRandomOtp(order.orderId || order._id, 'hub_drop')}
                     </span>
                     <button
                       type="button"
@@ -1293,7 +1307,7 @@ export default function HubOrders() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs">
-                      {order.destHubDropOtp || order.lastMilePickupOtp || order.deliveryOtp || '620194'}
+                      {order.destHubDropOtp || order.lastMilePickupOtp || order.deliveryOtp || generateRandomOtp(order.orderId || order._id, 'last_mile_pickup')}
                     </span>
                   </div>
                 </div>
@@ -1757,8 +1771,8 @@ export default function HubOrders() {
                           isDriverVerified ? 'bg-emerald-200/90 border-emerald-400 text-emerald-950' : 'bg-amber-200/90 border-amber-300 text-amber-950'
                         }`}>
                           {incomingModalOrder.isLastMileHub
-                            ? (incomingModalOrder.lastMilePickupOtp || incomingModalOrder.destHubDropOtp || incomingModalOrder.deliveryOtp || '620194')
-                            : (incomingModalOrder.originHubDropOtp || incomingModalOrder.deliveryOtp || incomingModalOrder.farmPickupOtp || '8890')
+                            ? (incomingModalOrder.lastMilePickupOtp || incomingModalOrder.destHubDropOtp || incomingModalOrder.deliveryOtp || generateRandomOtp(incomingModalOrder.orderId || incomingModalOrder._id, 'last_mile_pickup'))
+                            : (incomingModalOrder.originHubDropOtp || incomingModalOrder.deliveryOtp || incomingModalOrder.farmPickupOtp || generateRandomOtp(incomingModalOrder.orderId || incomingModalOrder._id, 'hub_drop'))
                           }
                         </span>
                       </div>
@@ -1964,7 +1978,7 @@ export default function HubOrders() {
                     <span>Delivery Handover Security OTP</span>
                   </span>
                   <span className="font-mono text-sm font-black bg-amber-200/80 px-2.5 py-0.5 rounded text-amber-950">
-                    {dispatchModalOrder.deliveryOtp || '1234'}
+                    {dispatchModalOrder.deliveryOtp || generateRandomOtp(dispatchModalOrder.orderId || dispatchModalOrder._id, 'delivery')}
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-800/90 pt-0.5">
@@ -2413,8 +2427,8 @@ export default function HubOrders() {
                   ? (lang === 'hi' ? '3. खरीदार के पते पर प्रेषित (Dispatched to Buyer\'s Address)' : '3. Dispatched to Buyer\'s Address')
                   : (lang === 'hi' ? '3. अगले गंतव्य हब पर प्रेषित (Dispatched to Next Destination Hub)' : '3. Dispatched to Next Destination Hub');
                 bannerSubtitle = statusModalOrder.isLastMileHub
-                  ? `${lang === 'hi' ? 'गंतव्य खरीदार पता' : 'Buyer Delivery Address'}: ${statusModalOrder.buyerAddress || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || '8890'}`
-                  : `${lang === 'hi' ? 'गंतव्य हब' : 'Next Transit Hub'}: ${statusModalOrder.destinationHubName || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || '8890'}`;
+                  ? `${lang === 'hi' ? 'गंतव्य खरीदार पता' : 'Buyer Delivery Address'}: ${statusModalOrder.buyerAddress || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || generateRandomOtp(statusModalOrder.orderId || statusModalOrder._id, 'delivery')}`
+                  : `${lang === 'hi' ? 'गंतव्य हब' : 'Next Transit Hub'}: ${statusModalOrder.destinationHubName || statusModalOrder.destination} | OTP: ${statusModalOrder.deliveryOtp || generateRandomOtp(statusModalOrder.orderId || statusModalOrder._id, 'delivery')}`;
               } else if (isQc) {
                 bannerBg = 'bg-emerald-50 border-emerald-200 text-emerald-950';
                 bannerIcon = <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />;
@@ -2529,7 +2543,7 @@ export default function HubOrders() {
                         <div className="flex items-center gap-2 pt-1 border-t border-purple-200/60 text-[11px]">
                           <span>🔑 {lang === 'hi' ? 'सुरक्षा OTP' : 'Delivery Security OTP'}:</span>
                           <span className="font-mono bg-purple-200/80 text-purple-950 px-2 py-0.5 rounded font-black text-xs">
-                            {statusModalOrder.deliveryOtp || '8890'}
+                            {statusModalOrder.deliveryOtp || generateRandomOtp(statusModalOrder.orderId || statusModalOrder._id, 'delivery')}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-600 font-medium">
@@ -2692,7 +2706,7 @@ export default function HubOrders() {
                   <span>Single Agent & Master Buyer OTP Lock</span>
                 </div>
                 <p className="text-emerald-800 text-[11px] leading-relaxed">
-                  All items for this order are consolidated at the last-mile hub. Assigning this agent locks all items under 1 delivery vehicle and 1 master OTP ({agentModalOrder.deliveryOtp || '889012'}).
+                  All items for this order are consolidated at the last-mile hub. Assigning this agent locks all items under 1 delivery vehicle and 1 master OTP ({agentModalOrder.deliveryOtp || generateRandomOtp(agentModalOrder.orderId || agentModalOrder._id, 'delivery')}).
                 </p>
               </div>
 

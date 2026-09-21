@@ -44,13 +44,31 @@ const reviewSchema = new mongoose.Schema(
         trim: true,
       },
     ],
+    // Driver / Delivery Agent Rating
+    driverId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    driverRating: {
+      type: Number,
+      min: [1, 'Driver rating must be at least 1 star'],
+      max: [5, 'Driver rating cannot exceed 5 stars'],
+    },
+    driverComment: {
+      type: String,
+      trim: true,
+      maxLength: [1000, 'Driver review comment cannot exceed 1000 characters'],
+    },
   },
   {
     timestamps: true,
   }
 );
 
-// Prevent duplicate reviews from the same buyer for the same item order
+// Indexes for fast review lookups
 reviewSchema.index({ orderId: 1, cropListingId: 1, buyerId: 1 }, { unique: true });
+reviewSchema.index({ cropListingId: 1, createdAt: -1 });
+reviewSchema.index({ sellerId: 1, createdAt: -1 });
+reviewSchema.index({ driverId: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Review', reviewSchema);

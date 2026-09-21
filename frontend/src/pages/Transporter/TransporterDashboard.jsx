@@ -157,6 +157,21 @@ export default function TransporterDashboard() {
   const isPickupJob = activeTrip?.jobMode === 'pickup' && !isLastMileTrip;
   const manifest = activeTrip?.manifest || {};
 
+  // Helper function for dynamic deterministic OTP fallback
+  const generateRandomOtp = (id, type) => {
+    if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+    const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+    const str = cleanId + String(type);
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+    }
+    const positiveHash = Math.abs(hash);
+    return type === 'farm' || type === 'pickup'
+      ? (1000 + (positiveHash % 9000)).toString()
+      : (100000 + (positiveHash % 900000)).toString();
+  };
+
   // Build batch farmer pickups list (strictly empty for Last-Mile delivery)
   const rawFarmerPickups = isLastMileTrip ? [] : (activeTrip?.farmerPickups || (manifest.items || []).map((it, idx) => ({
     id: it.farmerId || `farmer_${idx + 1}`,
@@ -165,7 +180,7 @@ export default function TransporterDashboard() {
     address: it.farmerAddress || activeTrip?.origin?.title || `Farm Location #${idx + 1}`,
     cropName: it.cropName || 'Fresh Produce',
     quantityKg: it.quantityKg || it.quantity || 100,
-    pickupOtp: it.pickupOtp || activeTrip?.farmPickupOtp || '4182',
+    pickupOtp: it.pickupOtp || activeTrip?.farmPickupOtp || generateRandomOtp(activeTrip?.orderCustomId || activeTrip?.orderId || activeTrip?.id, 'farm'),
   })));
 
   // Sort rawFarmerPickups according to OR-Tools / Machine Learning optimized stops sequence

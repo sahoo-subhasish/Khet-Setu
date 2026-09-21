@@ -5,6 +5,7 @@ const Farmer = require('../models/roles/Farmer');
 const Fpo = require('../models/roles/Fpo');
 const CropListing = require('../models/marketplace/CropListing');
 const Hub = require('../models/roles/Hub');
+const { generateRandomOtpForOrder } = require('../utils/otpGenerator');
 
 // Helper: Format address object or string into human-readable string
 function formatAddress(addrObjOrStr, fallback = 'Agricultural Zone') {
@@ -181,8 +182,8 @@ const getTransporterProfile = async (req, res, next) => {
           totalRides: totalRides,
           totalPickups: totalPickups,
           totalDeliveries: totalDeliveries,
-          overallRating: totalRides > 0 ? 5.0 : 0.0,
-          totalReviews: totalRides,
+          overallRating: agent.averageRating || agent.rating || (totalRides > 0 ? 5.0 : 0.0),
+          totalReviews: agent.totalRatings || agent.numReviews || totalRides,
           onTimeArrivalRate: totalRides > 0 ? '100%' : 'N/A',
           cargoSafetyRate: totalRides > 0 ? '100%' : 'N/A',
           lifetimeEarnings: lifetimeEarnings,
@@ -510,7 +511,7 @@ const getActiveTrip = async (req, res, next) => {
           cropName: it.cropName || 'Fresh Produce',
           cropsList: [{ cropName: it.cropName || 'Fresh Produce', quantityKg: qtyKg }],
           quantityKg: qtyKg,
-          pickupOtp: it.pickupOtp || activeOrder.farmPickupOtp || '4182',
+          pickupOtp: it.pickupOtp || activeOrder.farmPickupOtp || generateRandomOtpForOrder(activeOrder._id, 'farm'),
           isCollected: isItemCollected,
           driverPickupOtpVerified: Boolean(it.driverPickupOtpVerified),
           itemStatus: it.itemStatus,
@@ -585,12 +586,11 @@ const getActiveTrip = async (req, res, next) => {
       legType: 'last_mile',
       jobMode: 'delivery',
       legStatus: isOutForDelivery ? 'picked_up' : (lastMileLeg.legStatus || 'assigned'),
-      farmerPickups: [], // Strictly empty for Last-Mile (Destination Hub -> Buyer Doorstep only)
-      farmPickupOtp: activeOrder.farmPickupOtp || '4182',
-      pickupOtp: activeOrder.lastMilePickupOtp || '7391',
-      destHubDropOtp: activeOrder.destHubDropOtp || '6201',
-      deliveryOtp: activeOrder.deliveryOtp || '620194',
-      transferOtp: activeOrder.lastMilePickupOtp || '7391',
+      farmPickupOtp: activeOrder.farmPickupOtp || generateRandomOtpForOrder(activeOrder._id, 'farm'),
+      pickupOtp: activeOrder.lastMilePickupOtp || generateRandomOtpForOrder(activeOrder._id, 'last_mile_pickup'),
+      destHubDropOtp: activeOrder.destHubDropOtp || activeOrder.hubDropOtp || generateRandomOtpForOrder(activeOrder._id, 'hub_drop'),
+      deliveryOtp: activeOrder.deliveryOtp || generateRandomOtpForOrder(activeOrder._id, 'delivery'),
+      transferOtp: activeOrder.lastMilePickupOtp || generateRandomOtpForOrder(activeOrder._id, 'last_mile_pickup'),
       payoutAmount: resolveLastMilePayout(activeOrder),
       payoutStatus: firstMileLeg.payoutStatus || 'pending',
       manifest: {
@@ -599,7 +599,7 @@ const getActiveTrip = async (req, res, next) => {
         transporterName: 'Khet-Setu Last-Mile Express',
         totalCargoWeightKg: targetItems.reduce((sum, i) => sum + ((Number(i.quantity) || 1) * (i.unit === 'kg' ? 1 : 100)), 0),
         totalCratesCount: targetItems.length * 10,
-        gatePassOtp: activeOrder.lastMilePickupOtp || '7391',
+        gatePassOtp: activeOrder.lastMilePickupOtp || generateRandomOtpForOrder(activeOrder._id, 'last_mile_pickup'),
         securitySealNumber: `SEAL-LM-${activeOrder.orderId}`,
         isSealIntactOnArrival: true,
         items: targetItems.map((it) => ({
@@ -649,11 +649,11 @@ const getActiveTrip = async (req, res, next) => {
       legType: 'first_mile',
       jobMode: 'pickup',
       legStatus: computedLegStatus,
-      farmPickupOtp: firstItem.pickupOtp || activeOrder.farmPickupOtp || '4182',
-      pickupOtp: firstItem.pickupOtp || activeOrder.farmPickupOtp || '4182',
-      destHubDropOtp: activeOrder.hubDropOtp || activeOrder.destHubDropOtp || '6201',
-      deliveryOtp: activeOrder.deliveryOtp || '620194',
-      transferOtp: activeOrder.hubDropOtp || '6201',
+      farmPickupOtp: firstItem.pickupOtp || activeOrder.farmPickupOtp || generateRandomOtpForOrder(activeOrder._id, 'farm'),
+      pickupOtp: firstItem.pickupOtp || activeOrder.farmPickupOtp || generateRandomOtpForOrder(activeOrder._id, 'farm'),
+      destHubDropOtp: activeOrder.destHubDropOtp || activeOrder.hubDropOtp || generateRandomOtpForOrder(activeOrder._id, 'hub_drop'),
+      deliveryOtp: activeOrder.deliveryOtp || generateRandomOtpForOrder(activeOrder._id, 'delivery'),
+      transferOtp: activeOrder.destHubDropOtp || activeOrder.hubDropOtp || generateRandomOtpForOrder(activeOrder._id, 'hub_drop'),
       payoutAmount: firstMileLeg.payoutAmount || activeOrder.finalDeliveryFee || 0,
       payoutStatus: firstMileLeg.payoutStatus || 'pending',
       farmerPickups,
@@ -663,7 +663,7 @@ const getActiveTrip = async (req, res, next) => {
         transporterName: 'Khet-Setu Certified Freight Express',
         totalCargoWeightKg: targetItems.reduce((sum, i) => sum + ((Number(i.quantity) || 1) * (i.unit === 'kg' ? 1 : 100)), 0),
         totalCratesCount: targetItems.length * 10,
-        gatePassOtp: activeOrder.hubDropOtp || '6201',
+        gatePassOtp: activeOrder.destHubDropOtp || activeOrder.hubDropOtp || generateRandomOtpForOrder(activeOrder._id, 'hub_drop'),
         securitySealNumber: `SEAL-${activeOrder.orderId}`,
         isSealIntactOnArrival: true,
         items: targetItems.map((it) => ({
@@ -1453,10 +1453,10 @@ const acceptJob = async (req, res, next) => {
       jobMode: 'delivery',
       legStatus: 'assigned',
       farmPickupOtp: order.farmPickupOtp || '4182',
-      pickupOtp: order.lastMilePickupOtp || '7391',
-      destHubDropOtp: order.destHubDropOtp || '6201',
-      deliveryOtp: order.deliveryOtp || '620194',
-      transferOtp: order.lastMilePickupOtp || '7391',
+      pickupOtp: order.lastMilePickupOtp || '391028',
+      destHubDropOtp: order.destHubDropOtp || order.hubDropOtp || '620194',
+      deliveryOtp: order.deliveryOtp || '8890',
+      transferOtp: order.lastMilePickupOtp || '391028',
       payoutAmount: resolveLastMilePayout(order),
       payoutStatus: 'pending',
       manifest: {
@@ -1465,7 +1465,7 @@ const acceptJob = async (req, res, next) => {
         transporterName: 'Khet-Setu Last-Mile Express',
         totalCargoWeightKg: targetItems.reduce((sum, i) => sum + ((Number(i.quantity) || 1) * (i.unit === 'kg' ? 1 : 100)), 0),
         totalCratesCount: targetItems.length * 10,
-        gatePassOtp: order.lastMilePickupOtp || '7391',
+        gatePassOtp: order.lastMilePickupOtp || '391028',
         securitySealNumber: `SEAL-LM-${order.orderId}`,
         isSealIntactOnArrival: true,
         items: targetItems.map((it) => ({
@@ -1825,6 +1825,14 @@ const verifyTripOtp = async (req, res, next) => {
           order.markModified('lastMilePickupOtpVerified');
           await order.save();
 
+          // Outbound dispatch: Automatically remove stock from HubInventory upon Hub Pickup OTP verification
+          try {
+            const { processOutboundInventoryDispatch } = require('../services/inventoryService');
+            await processOutboundInventoryDispatch(order);
+          } catch (invOutErr) {
+            console.warn('⚠️ Hub pickup OTP outbound inventory dispatch notice:', invOutErr.message);
+          }
+
           return res.status(200).json({
             success: true,
             message: 'Hub Pickup OTP verified successfully. Shipment loaded & out for buyer delivery!',
@@ -2131,6 +2139,14 @@ const verifyTripOtp = async (req, res, next) => {
           order.markModified('logisticsLegs');
           await order.save();
 
+          // Incoming receipt: Automatically add stock batch to HubInventory upon Hub Drop OTP verification
+          try {
+            const { ensureIncomingInventoryBatch } = require('../services/inventoryService');
+            await ensureIncomingInventoryBatch(order);
+          } catch (invInErr) {
+            console.warn('⚠️ Hub drop OTP incoming inventory receipt notice:', invInErr.message);
+          }
+
           // Revert driver status to 'available' after hub drop-off delivery completion
           try {
             await DeliveryAgent.updateOne({ userId: req.user._id }, { $set: { currentStatus: 'available' } });
@@ -2406,8 +2422,8 @@ const getTripHistory = async (req, res, next) => {
           totalDeliveryFee,
           payoutStatus: 'released',
           payoutTxnId: `TXN-LM-${ord.orderId || ord._id}`,
-          farmPickupOtp: ord.destHubDropOtp || '620194',
-          gatePassOtp: ord.deliveryOtp || '8890',
+          farmPickupOtp: ord.destHubDropOtp || generateRandomOtpForOrder(ord._id, 'hub_drop'),
+          gatePassOtp: ord.deliveryOtp || generateRandomOtpForOrder(ord._id, 'delivery'),
           securitySealNumber: `SEAL-LM-${ord.orderId || ord._id}`,
           status: 'completed',
         });
@@ -2470,7 +2486,7 @@ const getTripHistory = async (req, res, next) => {
                 sellerName: itFarmerName,
                 sellerPhone: itemSellerObj.phone || it.sellerPhone || farmerPhone,
                 farmerAddress: itFarmerAddrStr,
-                pickupOtp: it.pickupOtp || ord.farmPickupOtp || '4182',
+                pickupOtp: it.pickupOtp || ord.farmPickupOtp || generateRandomOtpForOrder(ord._id, 'farm'),
               };
             }));
 
@@ -2511,8 +2527,8 @@ const getTripHistory = async (req, res, next) => {
               totalDeliveryFee,
               payoutStatus: 'released',
               payoutTxnId: `TXN-FM-${ord.orderId || ord._id}-${hubKeyStr.substring(0, 4)}`,
-              farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || '4182',
-              gatePassOtp: ord.destHubDropOtp || ord.originHubDropOtp || '620194',
+              farmPickupOtp: ord.farmPickupOtp || firstItem.pickupOtp || generateRandomOtpForOrder(ord._id, 'farm'),
+              gatePassOtp: ord.destHubDropOtp || ord.originHubDropOtp || generateRandomOtpForOrder(ord._id, 'hub_drop'),
               securitySealNumber: `SEAL-${ord.orderId || ord._id}`,
               status: 'completed',
             });
