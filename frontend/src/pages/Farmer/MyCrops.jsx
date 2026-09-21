@@ -23,7 +23,9 @@ import {
   Upload,
   Leaf,
   Tag,
-  Loader2
+  Loader2,
+  Star,
+  MessageSquare
 } from 'lucide-react';
 import { farmerTranslations } from '../../utils/farmerTranslations';
 import { apiFetch } from '../../utils/apiClient';
@@ -800,6 +802,38 @@ export default function MyCrops() {
     }, 3500);
   };
 
+  // Written Crop Listing Reviews Modal State
+  const [cropReviewModalListing, setCropReviewModalListing] = useState(null);
+  const [cropReviewsList, setCropReviewsList] = useState([]);
+  const [cropReviewsStats, setCropReviewsStats] = useState({ averageRating: 0, numReviews: 0 });
+  const [cropReviewsLoading, setCropReviewsLoading] = useState(false);
+
+  const handleOpenCropReviews = async (cropListing) => {
+    if (!cropListing) return;
+    setCropReviewModalListing(cropListing);
+    setCropReviewsLoading(true);
+
+    const listingId = cropListing._id || cropListing.id;
+
+    try {
+      let res = await apiFetch(`/api/reviews/crop/${listingId}`);
+      let data = await res.json().catch(() => ({}));
+      if (data && data.success && Array.isArray(data.reviews) && data.reviews.length > 0) {
+        setCropReviewsList(data.reviews);
+        setCropReviewsStats(data.stats || { averageRating: cropListing.averageRating || 5, numReviews: data.reviews.length });
+      } else {
+        setCropReviewsList([]);
+        setCropReviewsStats({ averageRating: cropListing.averageRating || 0, numReviews: cropListing.numReviews || 0 });
+      }
+    } catch (err) {
+      console.warn('⚠️ Fetching written crop reviews notice:', err.message);
+      setCropReviewsList([]);
+      setCropReviewsStats({ averageRating: cropListing.averageRating || 0, numReviews: cropListing.numReviews || 0 });
+    } finally {
+      setCropReviewsLoading(false);
+    }
+  };
+
   // Dynamic variety options based on selected Crop Name
   const currentCropObj = CROPS_DATABASE.find(
     (c) => c.name.toLowerCase() === (formData.cropName || '').toLowerCase()
@@ -1465,17 +1499,37 @@ export default function MyCrops() {
 
                   {/* COMPACT CROP DETAILS */}
                   <div className="p-3.5 pb-2">
-                    {/* Crop Name & Variety */}
-                    <h3 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-emerald-700 transition-colors truncate">
-                      {lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name}
-                    </h3>
+                    {/* Crop Name & Variety + Rating Average & Written Reviews Button */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-emerald-700 transition-colors truncate">
+                          {lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name}
+                        </h3>
 
-                    {crop.variety && (
-                      <p className="text-[11px] text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
-                        <Tag className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                        <span className="truncate">{crop.variety}</span>
-                      </p>
-                    )}
+                        {crop.variety && (
+                          <p className="text-[11px] text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
+                            <Tag className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                            <span className="truncate">{crop.variety}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCropReviews(crop)}
+                        title={lang === 'hi' ? 'खरीदारों की लिखित समीक्षाएं देखें' : 'View buyer written reviews'}
+                        className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300/80 text-amber-950 flex items-center gap-1 transition-all shadow-2xs cursor-pointer shrink-0"
+                      >
+                        <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                        <span className="font-mono font-bold text-[11px]">
+                          {crop.averageRating > 0 ? crop.averageRating : (crop.numReviews > 0 ? crop.averageRating : 'New')}
+                        </span>
+                        {crop.numReviews > 0 && (
+                          <span className="text-[9px] text-amber-700 font-medium">({crop.numReviews})</span>
+                        )}
+                        <MessageSquare className="w-2.5 h-2.5 text-amber-700 ml-0.5" />
+                      </button>
+                    </div>
 
                     {/* Mini Specs (Moisture & Harvest) */}
                     {(crop.moisturePercentage || crop.harvestDate) && (
@@ -1542,20 +1596,31 @@ export default function MyCrops() {
                 {/* COMPACT CARD FOOTER ACTIONS */}
                 <div className="px-3 py-2 border-t border-slate-100 flex items-center justify-between bg-slate-50/60">
                   <button
-                    onClick={() => handleOpenEditModal(crop)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-emerald-700 px-2 py-1 rounded hover:bg-emerald-50 transition-colors cursor-pointer"
+                    type="button"
+                    onClick={() => handleOpenCropReviews(crop)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-amber-900 px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200/80 transition-colors cursor-pointer"
                   >
-                    <Edit3 className="w-3 h-3 stroke-[2]" />
-                    <span>{curText.editBtn}</span>
+                    <MessageSquare className="w-3 h-3 text-amber-600" />
+                    <span>{lang === 'hi' ? 'समीक्षाएं' : 'Buyer Reviews'}</span>
                   </button>
 
-                  <button
-                    onClick={() => setDeleteTargetCrop({ id: crop.id, name: lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name })}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-500 hover:text-rose-700 px-2 py-1 rounded hover:bg-rose-50 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3 stroke-[2]" />
-                    <span>{curText.deleteBtn}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => handleOpenEditModal(crop)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-emerald-700 px-2 py-1 rounded hover:bg-emerald-50 transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3 stroke-[2]" />
+                      <span>{curText.editBtn}</span>
+                    </button>
+
+                    <button
+                      onClick={() => setDeleteTargetCrop({ id: crop.id, name: lang === 'hi' && crop.nameHi ? crop.nameHi : crop.name })}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-500 hover:text-rose-700 px-2 py-1 rounded hover:bg-rose-50 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3 stroke-[2]" />
+                      <span>{curText.deleteBtn}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -2240,6 +2305,137 @@ export default function MyCrops() {
                   </>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: WRITTEN BUYER REVIEWS FOR FARMER CROP LISTING                     */}
+      {/* ========================================================================= */}
+      {cropReviewModalListing && (
+        <div
+          onClick={() => setCropReviewModalListing(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[85vh] overflow-y-auto custom-scrollbar shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200 cursor-default"
+          >
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <Star className="w-5 h-5 fill-amber-400 text-amber-600" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-base text-slate-900 truncate">
+                    {cropReviewModalListing.cropName || cropReviewModalListing.name || 'Crop Listing'} — {lang === 'hi' ? 'समीक्षाएं' : 'Buyer Reviews'}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium truncate">
+                    {lang === 'hi' ? 'किस्म: ' : 'Variety: '}
+                    <strong className="text-slate-800">{cropReviewModalListing.variety || 'Standard Grade'}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCropReviewModalListing(null)}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4">
+              {/* Rating Summary Bar */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-emerald-500/10 border border-amber-300/60 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block">
+                    {lang === 'hi' ? 'फसल की औसत रेटिंग' : 'Crop Listing Average Rating'}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 mt-0.5">
+                    <span className="text-3xl font-black text-amber-950 font-mono">
+                      {cropReviewsStats.averageRating || cropReviewModalListing.averageRating || 'New'}
+                    </span>
+                    <span className="text-xs font-bold text-amber-800">/ 5.0</span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <span className="px-3 py-1 rounded-xl bg-amber-200/90 text-amber-950 font-extrabold text-xs inline-block shadow-2xs">
+                    {cropReviewsStats.numReviews || cropReviewsList.length} {lang === 'hi' ? 'सत्यापित समीक्षाएं' : 'Buyer Reviews'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Reviews List */}
+              {cropReviewsLoading ? (
+                <div className="py-10 text-center space-y-2">
+                  <div className="w-6 h-6 border-2 border-amber-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-xs font-semibold text-slate-500">
+                    {lang === 'hi' ? 'समीक्षाएं लोड हो रही हैं...' : 'Loading buyer written reviews...'}
+                  </p>
+                </div>
+              ) : cropReviewsList.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+                  <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-xs font-bold text-slate-700">
+                    {lang === 'hi' ? 'आपकी इस फसल के लिए अभी तक कोई लिखित समीक्षा नहीं है' : 'No buyer written reviews for this crop listing yet'}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'hi'
+                      ? 'डीलर द्वारा आपकी फसल प्राप्त करने के बाद दी गई रेटिंग व समीक्षाएं यहाँ स्वतः प्रदर्शित होगी।'
+                      : 'Ratings and written feedback submitted by buyers upon delivery will appear here automatically.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {cropReviewsList.map((rev, idx) => (
+                    <div key={rev._id || idx} className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/90 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-xs shadow-2xs">
+                            {rev.buyerName ? rev.buyerName.charAt(0).toUpperCase() : 'B'}
+                          </div>
+                          <div>
+                            <h5 className="font-extrabold text-xs text-slate-900">{rev.buyerName || 'Verified Buyer'}</h5>
+                            <span className="text-[10px] text-slate-400 font-medium block">
+                              {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 bg-amber-100/90 border border-amber-300/80 px-2.5 py-0.5 rounded-lg text-xs font-bold text-amber-950 shadow-2xs">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                          <span>{rev.rating} / 5</span>
+                        </div>
+                      </div>
+
+                      {rev.comment ? (
+                        <p className="text-xs text-slate-800 font-medium leading-relaxed bg-white p-3 rounded-xl border border-slate-200/80">
+                          "{rev.comment}"
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 italic">
+                          {lang === 'hi' ? 'केवल स्टार रेटिंग दर्ज की गई' : 'Star rating submitted without written text.'}
+                        </p>
+                      )}
+
+                      {rev.qualityAspects && (
+                        <div className="flex items-center gap-3 text-[10px] text-slate-500 font-bold pt-1 flex-wrap border-t border-slate-200/50">
+                          <span>Freshness: <strong className="text-emerald-700">{rev.qualityAspects.freshness || 5}/5</strong></span>
+                          <span>•</span>
+                          <span>Packaging: <strong className="text-emerald-700">{rev.qualityAspects.packaging || 5}/5</strong></span>
+                          <span>•</span>
+                          <span>Delivery: <strong className="text-emerald-700">{rev.qualityAspects.deliverySpeed || 5}/5</strong></span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -33,6 +33,20 @@ import IndianRupee from '../../components/icons/IndianRupee';
 import { farmerTranslations } from '../../utils/farmerTranslations';
 import { apiFetch } from '../../utils/apiClient';
 
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
+
 export default function OrderStatus() {
   const context = useOutletContext() || {};
   const lang = context.lang || 'en';
@@ -1281,7 +1295,7 @@ export default function OrderStatus() {
                                 <span>{lang === 'hi' ? 'प्राप्ति पुष्टि ओटीपी (Buyer Receiving OTP)' : 'Buyer Receiving Handover OTP'}</span>
                               </div>
                               <div className="font-mono text-2xl font-black text-amber-300 tracking-widest">
-                                {order.deliveryOtp || order.logistics?.hubDeliveryOtp || '8890'}
+                                {order.deliveryOtp || order.logistics?.hubDeliveryOtp || generateRandomOtp(order._id || order.id || order.orderId, 'delivery')}
                               </div>
                               <div className="text-[10px] text-amber-200/90 font-medium">
                                 {lang === 'hi'
@@ -1362,7 +1376,7 @@ export default function OrderStatus() {
                                 </span>
                               </div>
                               <span className="font-mono text-amber-300 font-black text-[10px] bg-emerald-950 px-2.5 py-0.5 rounded-md border border-emerald-700">
-                                Farm Pickup OTP: {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || '4182'}
+                                Farm Pickup OTP: {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || generateRandomOtp(order._id || order.id, 'farm')}
                               </span>
                             </div>
 
@@ -1391,7 +1405,7 @@ export default function OrderStatus() {
                                   <span>{lang === 'hi' ? 'किसान फार्म पिकअप ओटीपी' : 'Farm Pickup Handover OTP'}</span>
                                 </div>
                                 <div className="font-mono text-xl font-black text-amber-300 tracking-widest">
-                                  {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || '4182'}
+                                  {order.farmPickupOtp || order.pickupOtp || order.logistics?.pickupOtp || order.items?.[0]?.pickupOtp || generateRandomOtp(order._id || order.id, 'farm')}
                                 </div>
                                 <div className="text-[10px] text-amber-200/90 font-medium">
                                   {lang === 'hi'
@@ -1900,7 +1914,7 @@ export default function OrderStatus() {
                     <span>Farm Loading Handover Security OTP</span>
                   </span>
                   <span className="font-mono text-base font-black bg-amber-200/80 px-2.5 py-0.5 rounded text-amber-950">
-                    {farmerDispatchModalOrder.farmPickupOtp || farmerDispatchModalOrder.pickupOtp || farmerDispatchModalOrder.logistics?.pickupOtp || farmerDispatchModalOrder.items?.[0]?.pickupOtp || '4182'}
+                    {farmerDispatchModalOrder.farmPickupOtp || farmerDispatchModalOrder.pickupOtp || farmerDispatchModalOrder.logistics?.pickupOtp || farmerDispatchModalOrder.items?.[0]?.pickupOtp || generateRandomOtp(farmerDispatchModalOrder._id || farmerDispatchModalOrder.id || farmerDispatchModalOrder.orderId, 'farm')}
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-900/90 leading-normal">

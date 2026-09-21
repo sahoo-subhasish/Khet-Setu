@@ -127,6 +127,20 @@ const PINCODE_GEO_MAP = {
   '768001': { lat: 21.4669, lng: 83.9812 }, // Sambalpur, Odisha
 };
 
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
+
 const resolveGeoCoordinates = (targetObj, fallbackLng = 85.8246, fallbackLat = 20.2961) => {
   if (!targetObj) return { lat: fallbackLat, lng: fallbackLng };
 
@@ -239,7 +253,7 @@ export default function TransporterNavMap({
       address: f.address || f.farmerAddress || f.name || `Farm Site #${i + 1}`,
       cropName: f.cropName || 'Fresh Produce',
       quantityKg: f.quantityKg || f.demand || 100,
-      pickupOtp: f.pickupOtp || activeTrip?.farmPickupOtp || '4182',
+      pickupOtp: f.pickupOtp || activeTrip?.farmPickupOtp || generateRandomOtp(activeTrip?.orderCustomId || activeTrip?.orderId || activeTrip?.id, 'farm'),
       lat: Number(f.lat) || coords.lat,
       lng: Number(f.lon) || Number(f.lng) || coords.lng,
       rawObj: f,

@@ -28,6 +28,31 @@ const getHubInventory = async (req, res, next) => {
       .populate('sellerId', 'name fullName companyName phone role')
       .populate('hubId', 'hubName hubCode address');
 
+    const dispatchedStatuses = [
+      'inter_hub_transit',
+      'out_for_delivery',
+      'in_transit',
+      'delivered_to_buyer',
+      'delivered',
+      'completed',
+      'dispatched',
+      'dispatched_by_farmer',
+      'dispatched_from_origin_hub',
+      'ready_for_last_mile'
+    ];
+
+    // Sync inventory item batchStatus if linked order is dispatched
+    for (const item of inventoryItems) {
+      const orderStatus = item.orderId?.orderStatus;
+      if (orderStatus && dispatchedStatuses.includes(orderStatus)) {
+        if (item.batchStatus !== 'fully_dispatched' || item.currentQuantityKg !== 0) {
+          item.batchStatus = 'fully_dispatched';
+          item.currentQuantityKg = 0;
+          await item.save().catch(() => null);
+        }
+      }
+    }
+
     res.status(200).json({
       success: true,
       count: inventoryItems.length,

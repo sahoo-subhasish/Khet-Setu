@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -19,8 +19,12 @@ import {
   Info,
   Droplets,
   Clock,
-  Thermometer
+  Thermometer,
+  Star,
+  User,
+  MessageSquare
 } from 'lucide-react';
+import { apiFetch } from '../../utils/apiClient';
 
 export default function DealerProductDetail() {
   const location = useLocation();
@@ -62,6 +66,36 @@ export default function DealerProductDetail() {
     harvestDate: '28 Aug 2026',
     isCertified: true
   };
+
+  // Written Customer Reviews State
+  const [writtenReviews, setWrittenReviews] = useState([]);
+  const [reviewStats, setReviewStats] = useState({ averageRating: seller.averageRating || 0, numReviews: seller.numReviews || 0 });
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+
+  useEffect(() => {
+    async function fetchCropReviews() {
+      const cropId = seller.sellerListingId || seller._id || seller.id;
+      if (!cropId) return;
+      setReviewsLoading(true);
+      try {
+        const res = await apiFetch(`/api/reviews/crop/${cropId}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success) {
+            setWrittenReviews(data.reviews || []);
+            if (data.stats && data.stats.numReviews > 0) {
+              setReviewStats(data.stats);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Fetch crop reviews error:', err.message);
+      } finally {
+        setReviewsLoading(false);
+      }
+    }
+    fetchCropReviews();
+  }, [seller.sellerListingId, seller._id]);
 
   // Dynamic distance calculation
   const numDist = seller.calculatedDistanceKm || seller.distanceKm || seller.distance || 24;
@@ -515,6 +549,96 @@ export default function DealerProductDetail() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* CUSTOMER RATINGS & WRITTEN REVIEWS SECTION                                */}
+      {/* ========================================================================= */}
+      <div className="bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 space-y-6 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+          <div>
+            <h3 className="text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-emerald-700" />
+              <span>{lang === 'hi' ? 'ग्राहक रेटिंग व समीक्षाएं' : 'Customer Ratings & Written Reviews'}</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 font-medium">
+              {lang === 'hi'
+                ? 'इस फसल और किसान के लिए डीलर द्वारा दी गई सत्यापित रेटिंग्स'
+                : 'Verified buyer feedback & produce quality reviews'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 bg-amber-50 border border-amber-200/80 px-4 py-2 rounded-2xl shrink-0">
+            <div className="flex items-center gap-1">
+              <Star className="w-6 h-6 fill-amber-400 text-amber-500" />
+              <span className="text-2xl font-black text-amber-950 font-mono">
+                {reviewStats.numReviews > 0 ? reviewStats.averageRating : (seller.averageRating || 'New')}
+              </span>
+            </div>
+            <div className="text-right border-l border-amber-200 pl-3">
+              <span className="text-xs font-bold text-amber-900 block">
+                {reviewStats.numReviews > 0 ? `${reviewStats.numReviews} ${lang === 'hi' ? 'समीक्षाएं' : 'Reviews'}` : (lang === 'hi' ? 'कोई समीक्षा नहीं' : 'No Reviews Yet')}
+              </span>
+              <span className="text-[10px] text-amber-700 font-semibold">100% Verified Mandi Buyers</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Written Reviews List */}
+        {writtenReviews.length === 0 ? (
+          <div className="p-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+            <Star className="w-8 h-8 text-slate-300 mx-auto" />
+            <p className="text-xs font-bold text-slate-700">
+              {lang === 'hi' ? 'इस फसल के लिए अभी तक कोई लिखित समीक्षा नहीं है' : 'No written reviews submitted for this listing yet'}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {lang === 'hi'
+                ? 'इस फसल को खरीदने और प्राप्त करने के बाद पहली समीक्षा दें!'
+                : 'Be the first dealer to rate & review this harvest after delivery!'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {writtenReviews.map((rev, idx) => (
+              <div key={rev._id || idx} className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200/90 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-xs">
+                      {rev.buyerName ? rev.buyerName.charAt(0).toUpperCase() : 'B'}
+                    </div>
+                    <div>
+                      <h5 className="font-extrabold text-xs text-slate-900">{rev.buyerName}</h5>
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-amber-100/80 border border-amber-300/80 px-2 py-0.5 rounded-lg text-xs font-bold text-amber-900">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                    <span>{rev.rating} / 5</span>
+                  </div>
+                </div>
+
+                {rev.comment && (
+                  <p className="text-xs text-slate-700 font-medium leading-relaxed bg-white p-3 rounded-xl border border-slate-200/80">
+                    "{rev.comment}"
+                  </p>
+                )}
+
+                {rev.qualityAspects && (
+                  <div className="flex items-center gap-3 text-[11px] text-slate-500 font-semibold pt-1 flex-wrap">
+                    <span>Freshness: <strong className="text-emerald-700">{rev.qualityAspects.freshness || 5}/5</strong></span>
+                    <span>•</span>
+                    <span>Packaging: <strong className="text-emerald-700">{rev.qualityAspects.packaging || 5}/5</strong></span>
+                    <span>•</span>
+                    <span>Speed: <strong className="text-emerald-700">{rev.qualityAspects.deliverySpeed || 5}/5</strong></span>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Direct Buy Order Modal */}

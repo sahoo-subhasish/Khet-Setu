@@ -791,11 +791,9 @@ const getSellerOrders = async (req, res, next) => {
           ? ord.lastMileDeliveryAgent.agentPhone 
           : (isBatchPendingFarmers ? 'Waiting for Farmers to Confirm' : (isHubOrLastMileStage ? 'Pending Driver Claim' : (firstLeg.driverPhone || 'Pending Driver Assignment')));
 
-        // Distinct seller-specific pickup OTP for farm loading
-        const sellerPickupOtp = sellerItems.find(i => i.pickupOtp)?.pickupOtp 
-          || (sellerItems[0]?._id ? (parseInt(sellerItems[0]._id.toString().slice(-4), 16) % 9000 + 1000).toString() : '4182');
-
-        const masterHubDeliveryOtp = ord.deliveryOtp || '8890';
+        const { generateRandomOtpForOrder } = require('../utils/otpGenerator');
+        const sellerPickupOtp = ord.farmPickupOtp || sellerItems.find(i => i.pickupOtp)?.pickupOtp || generateRandomOtpForOrder(ord._id, 'farm');
+        const masterHubDeliveryOtp = ord.deliveryOtp || generateRandomOtpForOrder(ord._id, 'delivery');
 
         const hasAssignedDriver = !isBatchPendingFarmers && (isLastMileClaimed || (!isHubOrLastMileStage && Boolean(firstLeg.driverName)));
 
@@ -805,9 +803,10 @@ const getSellerOrders = async (req, res, next) => {
           ...ord,
           farmerAddress: firstFarmerAddress,
           deliveryOtp: masterHubDeliveryOtp,
-          farmPickupOtp: ord.farmPickupOtp || sellerPickupOtp,
-          hubDropOtp: ord.hubDropOtp || '739102',
-          lastMilePickupOtp: ord.lastMilePickupOtp || '391028',
+          farmPickupOtp: sellerPickupOtp,
+          hubDropOtp: ord.hubDropOtp || ord.destHubDropOtp || generateRandomOtpForOrder(ord._id, 'hub_drop'),
+          destHubDropOtp: ord.destHubDropOtp || ord.hubDropOtp || generateRandomOtpForOrder(ord._id, 'hub_drop'),
+          lastMilePickupOtp: ord.lastMilePickupOtp || generateRandomOtpForOrder(ord._id, 'last_mile_pickup'),
           pickupOtp: sellerPickupOtp,
           lastMileDeliveryAgent: isLastMileClaimed ? ord.lastMileDeliveryAgent : null,
           logistics: {
@@ -2041,6 +2040,12 @@ const verifyOrderOtp = async (req, res, next) => {
         order.markModified('items');
       }
       await order.save();
+      try {
+        const { processOutboundInventoryDispatch } = require('../services/inventoryService');
+        await processOutboundInventoryDispatch(order);
+      } catch (invOutErr) {
+        console.warn('⚠️ Hub pickup OTP outbound inventory dispatch notice:', invOutErr.message);
+      }
     }
     // Stage 1: Farm Pickup Verification (Strict item-level OTP matching)
     else if (stage === 'picked_up' || stage === 'dispatched_by_farmer' || stage === 'farm_pickup') {
@@ -2194,13 +2199,15 @@ const getOrderOtp = async (req, res, next) => {
       await order.save();
     }
 
+    const { generateRandomOtpForOrder } = require('../utils/otpGenerator');
     res.status(200).json({
       success: true,
       orderId: order.orderId,
-      deliveryOtp: order.deliveryOtp,
-      farmPickupOtp: order.farmPickupOtp,
-      hubDropOtp: order.hubDropOtp,
-      lastMilePickupOtp: order.lastMilePickupOtp,
+      farmPickupOtp: order.farmPickupOtp || (order.items && order.items[0]?.pickupOtp) || generateRandomOtpForOrder(order._id, 'farm'),
+      hubDropOtp: order.destHubDropOtp || order.hubDropOtp || generateRandomOtpForOrder(order._id, 'hub_drop'),
+      destHubDropOtp: order.destHubDropOtp || order.hubDropOtp || generateRandomOtpForOrder(order._id, 'hub_drop'),
+      lastMilePickupOtp: order.lastMilePickupOtp || generateRandomOtpForOrder(order._id, 'last_mile_pickup'),
+      deliveryOtp: order.deliveryOtp || generateRandomOtpForOrder(order._id, 'delivery'),
     });
   } catch (error) {
     next(error);
@@ -2502,6 +2509,52 @@ const getNearestHubForBuyer = async (req, res, next) => {
   }
 };
 
+// @desc    Retry searching for available transporter driver (Manual Search Retry)
+// @route   PUT /api/orders/:id/retry-driver
+// @access  Private
+const retryDriverSearch = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const mongoose = require('mongoose');
+    let query = {};
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      query.$or = [{ _id: id }, { orderId: id }];
+    } else {
+      query.orderId = id;
+    }
+
+    let order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    const { autoAssignHybridTransporter } = require('../utils/autoAssignTransporter');
+    order = await autoAssignHybridTransporter(order, { skipSave: false });
+
+    const hasDriver = Boolean(
+      (order.lastMileDeliveryAgent && order.lastMileDeliveryAgent.agentName && order.lastMileDeliveryAgent.agentId) ||
+      (order.items && order.items.some(i => i.assignedDriver && i.assignedDriver.agentName && i.assignedDriver.agentId))
+    );
+
+    if (hasDriver) {
+      return res.status(200).json({
+        success: true,
+        message: 'Active driver found in database and assigned successfully!',
+        order
+      });
+    } else {
+      return res.status(200).json({
+        success: false,
+        message: 'No available unassigned driver found in MongoDB right now. All active drivers are currently on trip. Please try searching again in a few minutes.',
+        order
+      });
+    }
+  } catch (error) {
+    console.error('❌ Retry Driver Search Error:', error.message);
+    next(error);
+  }
+};
+
 module.exports = {
   createOrder,
   getMyOrders,
@@ -2519,4 +2572,5 @@ module.exports = {
   disburseEscrow,
   assignDeliveryAgent,
   getNearestHubForBuyer,
+  retryDriverSearch,
 };
