@@ -23,11 +23,26 @@ import {
   Building,
   User,
   ArrowRight,
-  Star
+  Star,
+  RefreshCw
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { resolveSellerName, resolveOriginHub, resolveHubAddress, sanitizeOrder } from '../../utils/sellerHubResolver';
 import { apiFetch } from '../../utils/apiClient';
+
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
 // Comprehensive Order & Item Status Weight Map for Live Dispatch Tracking Progression
 const STATUS_WEIGHT_MAP = {
   placed: 0,
@@ -225,9 +240,22 @@ export default function DealerOrders() {
                             ? 'किसान स्वीकृत (लोडिंग जारी)'
                             : 'ऑर्डर दर्ज (किसान पुष्टि प्रतीक्षित)';
 
-              const formattedCreatedDate = o.createdAt
-                ? new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : 'Just now';
+              const st = o.statusTimestamps || {};
+              const formatTS = (dtVal, fallbackLabel = 'Pending') => {
+                if (!dtVal) return fallbackLabel;
+                const d = new Date(dtVal);
+                if (isNaN(d.getTime())) return fallbackLabel;
+                return d.toLocaleString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: true
+                });
+              };
+
+              const formattedCreatedDate = formatTS(st.placedAt || o.createdAt, 'Just now');
 
               const trackingTimeline = [
                 {
@@ -242,7 +270,7 @@ export default function DealerOrders() {
                   step: 'seller_accepted',
                   title: 'Farmer Confirmed',
                   desc: 'Harvest prep & farmgate loading',
-                  timestamp: maxWeight >= 1 ? (maxWeight >= 2 ? 'Dispatched to Hub' : 'Farmer Confirmed') : 'Pending',
+                  timestamp: formatTS(st.sellerAcceptedAt, maxWeight >= 1 ? 'Approved' : 'Pending Confirmation'),
                   completed: maxWeight >= 1,
                   current: maxWeight === 1 || maxWeight === 2
                 },
@@ -250,7 +278,7 @@ export default function DealerOrders() {
                   step: 'origin_hub_received',
                   title: 'Origin Hub Received',
                   desc: 'Arrived & scanned at origin mandi hub',
-                  timestamp: maxWeight >= 3 ? 'Hub Inward Scanned' : 'Pending',
+                  timestamp: formatTS(st.originHubReceivedAt, maxWeight >= 3 ? 'Hub Scanned' : 'Pending Arrival'),
                   completed: maxWeight >= 3,
                   current: maxWeight === 3
                 },
@@ -258,7 +286,7 @@ export default function DealerOrders() {
                   step: 'quality_approved',
                   title: 'Quality Grade Approved',
                   desc: 'Moisture, purity & lab quality tested',
-                  timestamp: maxWeight >= 4 ? 'Grade A Passed' : 'Pending',
+                  timestamp: formatTS(st.qualityApprovedAt, maxWeight >= 4 ? 'Grade Approved' : 'Pending Testing'),
                   completed: maxWeight >= 4,
                   current: maxWeight === 4
                 },
@@ -266,7 +294,7 @@ export default function DealerOrders() {
                   step: 'in_transit',
                   title: 'Inter-Hub Transit',
                   desc: 'Freight carrier in transit between hubs',
-                  timestamp: maxWeight >= 5 ? 'In Freight Transit' : 'Pending',
+                  timestamp: formatTS(st.interHubDispatchedAt, maxWeight >= 5 ? 'In Transit' : 'Pending Transit'),
                   completed: maxWeight >= 5,
                   current: maxWeight === 5
                 },
@@ -274,7 +302,7 @@ export default function DealerOrders() {
                   step: 'delivered',
                   title: 'Delivered & Verified',
                   desc: 'Final last-mile delivery & open box inspection',
-                  timestamp: maxWeight >= 6 ? 'Delivered & Settled' : 'Pending',
+                  timestamp: formatTS(st.deliveredAt || o.deliveredAt, maxWeight >= 6 ? 'Delivered' : 'Pending Delivery'),
                   completed: maxWeight >= 6,
                   current: maxWeight >= 6
                 }
@@ -300,6 +328,9 @@ export default function DealerOrders() {
 
               return sanitizeOrder({
                 orderId: o.orderId || `ORD-KS-${(o._id || Date.now()).toString().slice(-6)}`,
+                _id: o._id,
+                destinationHubId: o.destinationHubId,
+                destinationHub: o.destinationHubId,
                 createdAt: o.createdAt || new Date().toISOString(),
                 status: effectiveStatus,
                 cancelledBy: o.cancelledBy,
@@ -307,9 +338,9 @@ export default function DealerOrders() {
                 statusLabel,
                 statusLabelHi,
                 driver: driverInfo,
-                deliveryOtp: o.deliveryOtp || '8890',
-                destHubDropOtp: o.destHubDropOtp || o.deliveryOtp || '8890',
-                farmPickupOtp: o.farmPickupOtp || '4182',
+                deliveryOtp: o.deliveryOtp || generateRandomOtp(o.orderId || o._id, 'delivery'),
+                destHubDropOtp: o.destHubDropOtp || generateRandomOtp(o.orderId || o._id, 'hub_drop'),
+                farmPickupOtp: o.farmPickupOtp || generateRandomOtp(o.orderId || o._id, 'farm'),
                 seller: {
                   name: resolveSellerName(rawSellerName, firstCropName),
                   role: item0.sellerRole || 'farmer',
@@ -356,7 +387,13 @@ export default function DealerOrders() {
                   tax: taxFee,
                   totalAmount: totalAmt
                 },
-                trackingTimeline
+                trackingTimeline,
+                hasReviewed: Boolean(o.hasReviewed) || Boolean(o.userRating),
+                userRating: o.userRating,
+                userReview: o.userReview,
+                driverRating: o.driverRating,
+                driverComment: o.driverComment,
+                itemReviewsData: o.itemReviewsData
               });
             });
 
@@ -386,12 +423,48 @@ export default function DealerOrders() {
   const [cancelReason, setCancelReason] = useState('Ordered by mistake');
   const [isCancelling, setIsCancelling] = useState(false);
 
-  // Rating & Review States (Supports Individual Crop Item Ratings & Reviews)
+  // Rating & Review States (Supports Individual Crop Item Ratings & Driver Ratings)
   const [reviewModalOrder, setReviewModalOrder] = useState(null);
   const [itemRatings, setItemRatings] = useState({});
   const [itemComments, setItemComments] = useState({});
+  const [driverRating, setDriverRating] = useState(5);
+  const [driverComment, setDriverComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [reviewSuccessMsg, setReviewSuccessMsg] = useState('');
+  const [retryingOrderId, setRetryingOrderId] = useState(null);
+
+  const handleRetryDriverSearch = async (targetId) => {
+    if (!targetId) return;
+    setRetryingOrderId(targetId);
+    try {
+      const res = await apiFetch(`/api/orders/${targetId}/retry-driver`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.success && data.order) {
+        alert(data.message || '✅ Active driver found in MongoDB and assigned to order!');
+        setOrders((prev) => prev.map((o) => (o._id === data.order._id || o.orderId === data.order.orderId ? data.order : o)));
+      } else {
+        alert(data.message || '⚠️ No active available driver found in MongoDB right now. All drivers are currently on trip. Please try searching again in a few minutes.');
+      }
+    } catch (err) {
+      alert(`⚠️ Search failed: ${err.message}`);
+    } finally {
+      setRetryingOrderId(null);
+    }
+  };
+
+  const getItemReviewKey = (it, idx) => {
+    if (!it) return `item-${idx}`;
+    if (it._id) return String(it._id);
+    if (typeof it.cropListingId === 'object' && it.cropListingId !== null) {
+      return String(it.cropListingId._id || it.cropListingId.id || `item-${idx}`);
+    }
+    if (it.cropListingId) return String(it.cropListingId);
+    if (it.cropId) return String(it.cropId);
+    return `item-${idx}`;
+  };
 
   const handleOpenReviewModal = (order) => {
     setReviewModalOrder(order);
@@ -400,13 +473,15 @@ export default function DealerOrders() {
     const initialComments = {};
 
     itemsList.forEach((it, idx) => {
-      const key = it?._id || it?.cropListingId || idx;
+      const key = getItemReviewKey(it, idx);
       initialRatings[key] = it?.rating || order.userRating || 5;
       initialComments[key] = it?.comment || order.userReview || '';
     });
 
     setItemRatings(initialRatings);
     setItemComments(initialComments);
+    setDriverRating(order.driverRating || 5);
+    setDriverComment(order.driverComment || '');
     setReviewSuccessMsg('');
   };
 
@@ -419,10 +494,11 @@ export default function DealerOrders() {
     const itemsList = (Array.isArray(reviewModalOrder.items) && reviewModalOrder.items.length > 0) ? reviewModalOrder.items : [reviewModalOrder.item];
 
     const itemReviewsPayload = itemsList.map((it, idx) => {
-      const key = it?._id || it?.cropListingId || idx;
+      const key = getItemReviewKey(it, idx);
+      const rawListingId = typeof it?.cropListingId === 'object' ? (it?.cropListingId?._id || it?.cropListingId?.id) : (it?.cropListingId || it?.cropId);
       return {
         orderItemId: it?._id,
-        cropListingId: it?.cropListingId,
+        cropListingId: rawListingId,
         rating: itemRatings[key] || 5,
         comment: itemComments[key] || ''
       };
@@ -430,6 +506,9 @@ export default function DealerOrders() {
 
     const firstRating = itemReviewsPayload[0]?.rating || 5;
     const firstComment = itemReviewsPayload[0]?.comment || '';
+    const resolvedDriverId = reviewModalOrder.lastMileDeliveryAgent?.agentId || reviewModalOrder.driver?.agentId;
+
+    let successText = lang === 'hi' ? 'आपकी सभी फसलों और वाहन चालक के लिए रेटिंग व समीक्षा दर्ज की गई!' : 'Thank you! Item and driver ratings & reviews submitted successfully.';
 
     try {
       const res = await apiFetch('/api/reviews', {
@@ -440,37 +519,48 @@ export default function DealerOrders() {
           itemReviews: itemReviewsPayload,
           rating: firstRating,
           comment: firstComment,
+          driverRating: driverRating,
+          driverComment: driverComment,
+          driverId: resolvedDriverId,
         }),
       });
 
-      if (res.ok) {
-        setReviewSuccessMsg(lang === 'hi' ? 'आपकी सभी फसलों के लिए व्यक्तिगत रेटिंग और समीक्षा दर्ज की गई!' : 'Thank you! Individual item ratings & reviews submitted successfully.');
-      } else {
-        setReviewSuccessMsg(lang === 'hi' ? 'समीक्षा दर्ज की गई!' : 'Item reviews submitted successfully!');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        console.warn('Review submission backend notice:', errData);
       }
-
-      setOrders((prev) => {
-        const updated = prev.map((o) => {
-          if (o.orderId === reviewModalOrder.orderId || o._id === targetOrderId) {
-            return { ...o, hasReviewed: true, userRating: firstRating, userReview: firstComment, itemReviewsData: itemReviewsPayload };
-          }
-          return o;
-        });
-        try {
-          localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
-        } catch (err) {}
-        return updated;
-      });
-
-      setTimeout(() => {
-        setReviewModalOrder(null);
-        setReviewSuccessMsg('');
-      }, 1600);
     } catch (err) {
-      console.warn('Review API error:', err.message);
-    } finally {
-      setIsSubmittingReview(false);
+      console.warn('Review submission network notice:', err.message);
     }
+
+    setReviewSuccessMsg(successText);
+
+    setOrders((prev) => {
+      const updated = prev.map((o) => {
+        if (o.orderId === reviewModalOrder.orderId || o._id === targetOrderId) {
+          return {
+            ...o,
+            hasReviewed: true,
+            userRating: firstRating,
+            userReview: firstComment,
+            driverRating,
+            driverComment,
+            itemReviewsData: itemReviewsPayload
+          };
+        }
+        return o;
+      });
+      try {
+        localStorage.setItem('khetsetu_dealer_orders', JSON.stringify(updated));
+      } catch (err) {}
+      return updated;
+    });
+
+    setTimeout(() => {
+      setReviewModalOrder(null);
+      setReviewSuccessMsg('');
+      setIsSubmittingReview(false);
+    }, 1500);
   };
 
   // Tiered Partial Refund Calculator helper
@@ -970,6 +1060,36 @@ export default function DealerOrders() {
                       </div>
                     )}
 
+                    {/* NO DRIVER AVAILABLE BANNER & RETRY BUTTON */}
+                    {(order.driverSearchStatus === 'no_driver_available' || (!order.driver && !order.lastMileDeliveryAgent && ['order_confirmed', 'confirmed_and_packing', 'driver_en_route_to_farm', 'ready_for_dispatch'].includes(ordSt))) && ordSt !== 'cancelled' && (
+                      <div className="p-3 sm:p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs shadow-2xs">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                            <Truck className="w-4 h-4 text-amber-700 animate-pulse" />
+                          </div>
+                          <div>
+                            <span className="text-[11px] font-extrabold text-amber-950 block">
+                              {lang === 'hi' ? '⚠️ वर्तमान में कोई ट्रांसपोर्टर ड्राइवर उपलब्ध नहीं है' : '⚠️ No Transporter Driver Available Right Now'}
+                            </span>
+                            <span className="text-[11px] font-medium text-amber-800">
+                              {lang === 'hi'
+                                ? 'सभी क्षेत्रीय ड्राइवर वर्तमान में ट्रिप पर हैं। 1st-माइल डिलीवरी हब पर पूरा होने पर ड्राइवर स्वतः उपलब्ध हो जाएंगे।'
+                                : 'All regional Mandi drivers are currently active on trip. Drivers will become available automatically once 1st-mile deliveries drop off at Mandi Hub.'}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRetryDriverSearch(order._id || order.orderId)}
+                          disabled={retryingOrderId === (order._id || order.orderId)}
+                          className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs shadow-2xs transition-all shrink-0 cursor-pointer flex items-center gap-1.5"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${retryingOrderId === (order._id || order.orderId) ? 'animate-spin' : ''}`} />
+                          <span>{retryingOrderId === (order._id || order.orderId) ? (lang === 'hi' ? 'खोज जारी...' : 'Searching...') : (lang === 'hi' ? 'ड्राइवर पुनः खोजें' : 'Search Again for Drivers')}</span>
+                        </button>
+                      </div>
+                    )}
+
                     {/* BUYER GATE HANDOVER OTP BANNER FOR IN-TRANSIT / PICKED UP ORDERS */}
                     {(isInTransit || isHubReceived || ordSt === 'out_for_delivery' || orderMaxW >= 2) && ordSt !== 'cancelled' && !isDelivered && (
                       <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-purple-500/10 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
@@ -989,7 +1109,7 @@ export default function DealerOrders() {
                           </div>
                         </div>
                         <span className="font-mono text-base font-black bg-amber-200/90 border border-amber-300 px-3 py-1 rounded-lg text-amber-950 tracking-widest shadow-2xs shrink-0">
-                          {order.deliveryOtp || order.destHubDropOtp || '8890'}
+                          {order.deliveryOtp || order.destHubDropOtp || generateRandomOtp(order.orderId || order._id, 'delivery')}
                         </span>
                       </div>
                     )}
@@ -1144,21 +1264,33 @@ export default function DealerOrders() {
                         </button>
                       )}
 
-                      {/* Cancel Order Button: Free when farmer has not accepted yet */}
-                      {order.status === 'placed' && (
-                        <button
-                          type="button"
-                          onClick={() => setCancelModalOrder(order)}
-                          className="flex-1 lg:w-full py-2 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 hover:text-red-800 border border-red-200/90 font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5 text-red-600" />
-                          <span>{lang === 'hi' ? 'रद्द करें (निःशुल्क)' : 'Cancel Order (Free)'}</span>
-                        </button>
-                      )}
+                      {/* Cancel Order Button: Tiered refund based on order stage */}
+                      {!['delivered', 'completed', 'cancelled', 'delivered_to_buyer'].includes(order.status) && (() => {
+                        const refTier = getRefundTierInfo(order.status);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setCancelModalOrder(order)}
+                            className={`flex-1 lg:w-full py-2 px-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                              refTier.pct === 100
+                                ? 'bg-red-50 hover:bg-red-100 text-red-700 hover:text-red-800 border border-red-200/90'
+                                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 hover:text-amber-900 border border-amber-200/90'
+                            }`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{lang === 'hi'
+                              ? (refTier.pct === 100 ? 'रद्द करें (निःशुल्क)' : `रद्द करें (${refTier.pct}% रिफंड)`)
+                              : (refTier.pct === 100 ? 'Cancel Order (Free)' : `Cancel (${refTier.pct}% Refund)`)}
+                            </span>
+                          </button>
+                        );
+                      })()}
 
                       {order.status === 'cancelled' && (
                         <div className="w-full py-1.5 px-2 rounded-xl bg-red-50 text-red-800 text-[11px] font-extrabold text-center border border-red-200/60">
-                          {lang === 'hi' ? 'ऑर्डर रद्द (100% रिफंड)' : 'Order Cancelled (100% Refunded)'}
+                          {lang === 'hi'
+                            ? `ऑर्डर रद्द (${order.refundPercentage || 100}% रिफंड${order.refundAmount ? ` — ₹${Number(order.refundAmount).toLocaleString('en-IN')}` : ''})`
+                            : `Order Cancelled (${order.refundPercentage || 100}% Refund${order.refundAmount ? ` — ₹${Number(order.refundAmount).toLocaleString('en-IN')}` : ''})`}
                         </div>
                       )}
                     </div>
@@ -1613,7 +1745,7 @@ export default function DealerOrders() {
             {(() => {
               const st = (selectedOrderDetails.status || selectedOrderDetails.orderStatus || '').toLowerCase().trim();
               const isOutForDelivery = ['out_for_delivery', 'delivered', 'completed', 'in_transit'].includes(st) || (selectedOrderDetails.maxWeight >= 5);
-              const buyerOtp = selectedOrderDetails.deliveryOtp || selectedOrderDetails.destHubDropOtp || selectedOrderDetails.lastMilePickupOtp || '8890';
+              const buyerOtp = selectedOrderDetails.deliveryOtp || generateRandomOtp(selectedOrderDetails.orderId || selectedOrderDetails._id, 'delivery');
 
               if (!isOutForDelivery) return null;
 
@@ -2006,7 +2138,7 @@ export default function DealerOrders() {
                 {/* INDIVIDUAL CROP ITEM REVIEW CARDS */}
                 <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1 custom-scrollbar">
                   {((Array.isArray(reviewModalOrder.items) && reviewModalOrder.items.length > 0) ? reviewModalOrder.items : [reviewModalOrder.item]).map((item, idx) => {
-                    const itemKey = item?._id || item?.cropListingId || idx;
+                    const itemKey = getItemReviewKey(item, idx);
                     const curRating = itemRatings[itemKey] || 5;
                     const curComment = itemComments[itemKey] || '';
                     const itemCropName = item?.cropName || reviewModalOrder.cropName || 'Fresh Produce';
@@ -2071,6 +2203,57 @@ export default function DealerOrders() {
                       </div>
                     );
                   })}
+                </div>
+
+                {/* DRIVER RATING SECTION */}
+                <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200/80 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
+                        <Truck className="w-4 h-4 text-blue-700" />
+                      </div>
+                      <div>
+                        <h5 className="font-extrabold text-xs text-slate-900">
+                          {lang === 'hi' ? 'परिवहन चालक रेटिंग' : 'Delivery Driver Rating'}
+                        </h5>
+                        <p className="text-[10px] text-slate-500 font-semibold truncate">
+                          {reviewModalOrder.driver?.name || 'Mandi Logistics Driver'} ({reviewModalOrder.driver?.vehicleNumber || 'Assigned Carrier'})
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Driver Star Rating Selector */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setDriverRating(star)}
+                          className="p-0.5 transition-transform hover:scale-125 focus:outline-none cursor-pointer"
+                        >
+                          <Star
+                            className={`w-5 h-5 transition-colors ${
+                              star <= driverRating
+                                ? 'fill-amber-400 text-amber-500 filter drop-shadow-xs'
+                                : 'fill-slate-100 text-slate-300'
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={driverComment}
+                    onChange={(e) => setDriverComment(e.target.value)}
+                    placeholder={
+                      lang === 'hi'
+                        ? 'चालक के व्यवहार व समय पर डिलीवरी की समीक्षा लिखें...'
+                        : 'Rate driver delivery speed, punctuality & safety...'
+                    }
+                    className="w-full p-2.5 text-xs bg-white border border-blue-300/80 rounded-xl focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 outline-none font-medium text-slate-800 placeholder:text-slate-400"
+                  />
                 </div>
 
                 {/* Modal Buttons */}

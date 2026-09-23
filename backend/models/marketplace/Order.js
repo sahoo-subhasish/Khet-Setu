@@ -189,14 +189,30 @@ const orderSchema = new mongoose.Schema(
     // FINANCIAL BREAKDOWN (INR ₹)
     totalFarmersSubtotal: {
       type: Number,
-      required: true, // Sum of cropSubtotals for accepted items
+      required: true, // Sum of cropSubtotals for accepted items (100% Farmer Crop Fee)
     },
-    destinationHubFee: { type: Number, default: 0 },
-    finalDeliveryFee: { type: Number, default: 0 },
+    hubManagementFee: { type: Number, default: 0 }, // Additional ₹30 fee if order subtotal < ₹500
+    destinationHubFee: { type: Number, default: 0 }, // Quality Inspection & Hub Fee (+ hubManagementFee)
+    finalDeliveryFee: { type: Number, default: 0 }, // Distance-based delivery price
+    firstMileDeliveryShare: { type: Number, default: 0 }, // Transporter 1st mile share
+    lastMileDeliveryShare: { type: Number, default: 0 }, // Transporter last mile share
     platformFee: { type: Number, default: 0 },
     grandTotal: {
       type: Number,
       required: true, // Paid by Buyer to Destination Hub
+    },
+
+    // EXACT STATUS TIMESTAMPS FOR TRACKING ACROSS ALL ROLES
+    statusTimestamps: {
+      placedAt: { type: Date, default: Date.now },
+      sellerAcceptedAt: { type: Date },
+      dispatchedByFarmerAt: { type: Date },
+      originHubReceivedAt: { type: Date },
+      qualityApprovedAt: { type: Date },
+      interHubDispatchedAt: { type: Date },
+      destHubReceivedAt: { type: Date },
+      outForDeliveryAt: { type: Date },
+      deliveredAt: { type: Date },
     },
 
     // HUB ESCROW & PAYMENT
@@ -302,6 +318,14 @@ const orderSchema = new mongoose.Schema(
       slotLabel: { type: String }, // e.g. "10:00 AM - 02:00 PM"
     },
     deliveredAt: { type: Date }, // Exact delivery timestamp
+
+    // ⭐️ BUYER WRITTEN REVIEWS & RATINGS PERSISTENCE
+    hasReviewed: { type: Boolean, default: false },
+    userRating: { type: Number },
+    userReview: { type: String },
+    driverRating: { type: Number },
+    driverComment: { type: String },
+    itemReviewsData: { type: mongoose.Schema.Types.Mixed },
   },
   {
     timestamps: true,
@@ -312,7 +336,7 @@ const orderSchema = new mongoose.Schema(
 // PRE-SAVE HOOK: Auto-calculate Confirmed Hub Sets, Counts & Financial Totals
 // ==================================================================
 orderSchema.pre('save', function (next) {
-  const generateOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
+  const { generateRandomDigitOtp } = require('../../utils/otpGenerator');
 
   // Group pickup OTP by seller shipment batch so all items from the same farmer share 1 OTP
   const sellerOtpMap = new Map();
@@ -323,23 +347,23 @@ orderSchema.pre('save', function (next) {
         if (item.pickupOtp && item.pickupOtp.toString().trim().length >= 4) {
           sellerOtpMap.set(sKey, item.pickupOtp.toString().trim());
         } else {
-          sellerOtpMap.set(sKey, generateOtp());
+          sellerOtpMap.set(sKey, generateRandomDigitOtp(4));
         }
       }
       item.pickupOtp = sellerOtpMap.get(sKey);
     });
   }
 
-  const firstSellerOtp = sellerOtpMap.size > 0 ? sellerOtpMap.values().next().value : generateOtp();
+  const firstSellerOtp = sellerOtpMap.size > 0 ? sellerOtpMap.values().next().value : generateRandomDigitOtp(4);
 
   if (!this.farmPickupOtp) this.farmPickupOtp = firstSellerOtp;
-  if (!this.hubDropOtp) this.hubDropOtp = generateOtp();
-  if (!this.destHubDropOtp) this.destHubDropOtp = generateOtp();
-  if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateOtp();
-  if (!this.deliveryOtp) this.deliveryOtp = Math.floor(100000 + Math.random() * 900000).toString();
+  if (!this.hubDropOtp) this.hubDropOtp = generateRandomDigitOtp(6);
+  if (!this.destHubDropOtp) this.destHubDropOtp = generateRandomDigitOtp(6);
+  if (!this.lastMilePickupOtp) this.lastMilePickupOtp = generateRandomDigitOtp(6);
+  if (!this.deliveryOtp) this.deliveryOtp = generateRandomDigitOtp(6);
 
   let farmersSum = 0;
-  let hubFeeSum = 0;
+  let baseHubFeeSum = 0;
   let logisticsFeeSum = 0;
 
   // Iterate items: calculate subtotals for active/accepted items
@@ -349,23 +373,39 @@ orderSchema.pre('save', function (next) {
     // Exclude declined items from totals
     if (item.itemStatus !== 'declined_by_seller') {
       farmersSum += item.cropSubtotal;
-      hubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
+      baseHubFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.35 : 35));
       logisticsFeeSum += Math.round((Number(item.quantity) || 1) * (item.unit === 'kg' ? 0.95 : 95));
     }
   });
 
-  // Set Financial Totals
-  this.totalFarmersSubtotal = farmersSum;
-  this.destinationHubFee = hubFeeSum;
-  if (!this.finalDeliveryFee || this.finalDeliveryFee < logisticsFeeSum) {
-    this.finalDeliveryFee = Math.max(350, logisticsFeeSum);
-  }
+  // Small order rule: orders with crop subtotal < ₹500 get an additional ₹30 Hub Management Fee
+  const hubMgmtFee = (farmersSum > 0 && farmersSum < 500) ? 30 : 0;
+  this.hubManagementFee = hubMgmtFee;
+
+  // Hub Quality Inspection & Hub Fee (+ hubMgmtFee)
+  this.destinationHubFee = baseHubFeeSum + hubMgmtFee;
+
+  // Distance-based delivery price calculation
+  const distKm = Number(this.distanceToHub) || 12.5;
+  const distanceBasedDeliveryFee = Math.max(150, Math.round(distKm * 15));
+  this.finalDeliveryFee = Math.max(distanceBasedDeliveryFee, logisticsFeeSum, 150);
+
+  // Transporter 1st mile (40%) & last mile (60%) delivery fee shares
+  this.firstMileDeliveryShare = Math.round(this.finalDeliveryFee * 0.4);
+  this.lastMileDeliveryShare = this.finalDeliveryFee - this.firstMileDeliveryShare;
+
   this.platformFee = this.items.length > 0 ? 9 : 0;
   const tax = Math.round(farmersSum * 0.025);
 
   this.grandTotal = farmersSum > 0
-    ? (farmersSum + hubFeeSum + this.finalDeliveryFee + tax + this.platformFee)
+    ? (farmersSum + this.destinationHubFee + this.finalDeliveryFee + tax + this.platformFee)
     : 0;
+
+  if (!this.statusTimestamps) {
+    this.statusTimestamps = { placedAt: this.createdAt || new Date() };
+  } else if (!this.statusTimestamps.placedAt) {
+    this.statusTimestamps.placedAt = this.createdAt || new Date();
+  }
 
   next();
 });

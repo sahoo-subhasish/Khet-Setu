@@ -28,13 +28,27 @@ export default function TripActionModal({
   const isPickup = actionType === 'verify_pickup';
   const isDeliveryJobMode = trip.jobMode === 'delivery' || trip.legType === 'last_mile';
 
+  const generateRandomOtp = (id, type) => {
+    if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+    const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+    const str = cleanId + String(type);
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+    }
+    const positiveHash = Math.abs(hash);
+    return type === 'farm' || type === 'pickup'
+      ? (1000 + (positiveHash % 9000)).toString()
+      : (100000 + (positiveHash % 900000)).toString();
+  };
+
   // Expected OTP from backend schema or selected farmer item
   const farmerSpecificOtp = isPickup ? (selectedFarmer?.pickupOtp || selectedFarmer?.farmPickupOtp) : null;
   const expectedOtp = farmerSpecificOtp 
     ? farmerSpecificOtp
     : (isPickup 
-        ? (isDeliveryJobMode ? (trip.destHubDropOtp || trip.pickupOtp || '620194') : (trip.farmPickupOtp || trip.pickupOtp || trip.transferOtp || '4182')) 
-        : (trip.destHubDropOtp || trip.deliveryOtp || manifest.gatePassOtp || trip.hubDeliveryOtp || trip.originHubDropOtp || '8890'));
+        ? (isDeliveryJobMode ? (trip.lastMilePickupOtp || trip.pickupOtp || generateRandomOtp(trip.orderCustomId || trip.orderId || trip.id, 'last_mile_pickup')) : (trip.farmPickupOtp || trip.pickupOtp || generateRandomOtp(trip.orderCustomId || trip.orderId || trip.id, 'farm'))) 
+        : (isDeliveryJobMode ? (trip.deliveryOtp || generateRandomOtp(trip.orderCustomId || trip.orderId || trip.id, 'delivery')) : (trip.destHubDropOtp || trip.hubDropOtp || generateRandomOtp(trip.orderCustomId || trip.orderId || trip.id, 'hub_drop'))));
 
   const [enteredOtp, setEnteredOtp] = useState('');
   const [isSealChecked, setIsSealChecked] = useState(true);

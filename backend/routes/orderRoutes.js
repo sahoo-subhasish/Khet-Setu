@@ -18,6 +18,7 @@ const {
   disburseEscrow,
   assignDeliveryAgent,
   getNearestHubForBuyer,
+  retryDriverSearch,
 } = require('../controllers/orderController');
 
 router.route('/')
@@ -65,6 +66,9 @@ router.route('/:id/disburse-escrow')
 
 router.route('/:id/assign-delivery-agent')
   .put(protect, assignDeliveryAgent);
+
+router.route('/:id/retry-driver')
+  .put(protect, retryDriverSearch);
 
 router.route('/:id/otp')
   .get(protect, getOrderOtp);

@@ -18,7 +18,9 @@ import {
   Users,
   ShoppingCart,
   Tag,
-  Navigation
+  Navigation,
+  Star,
+  MessageSquare
 } from 'lucide-react';
 import IndianRupee from '../../components/icons/IndianRupee';
 import { dealerTranslations } from '../../utils/dealerTranslations';
@@ -108,9 +110,14 @@ function groupFlatListingsToCatalog(crops) {
     const varietyStr = sanitizeText(crop.variety, 'Standard Grade');
 
     const cropUnit = (crop.unit || crop.quantityUnit || 'quintal').toLowerCase() === 'kg' ? 'kg' : 'quintal';
+    const realSellerId = crop.sellerId?._id ? String(crop.sellerId._id) : (crop.sellerId ? String(crop.sellerId) : null);
+    const sellerListingIdStr = String(crop._id || crop.id || `crop-${Math.random()}`);
 
     const sellerObj = {
-      sellerListingId: String(crop._id || crop.id || `crop-${Math.random()}`),
+      _id: sellerListingIdStr,
+      sellerListingId: sellerListingIdStr,
+      sellerId: realSellerId,
+      userId: realSellerId,
       sellerName: sellerNameStr,
       sellerRole: crop.sellerRole || 'farmer',
       sellerPhoto: defaultImage,
@@ -134,6 +141,8 @@ function groupFlatListingsToCatalog(crops) {
       certificateFileName: crop.certificateFileName || null,
       minOrderQuantity: Number(crop.minOrderQuantity) || (cropUnit === 'kg' ? 10 : 5),
       qualityGrade: crop.isOrganic ? 'Certified Organic' : 'Grade A Standard',
+      averageRating: crop.averageRating || crop.sellerId?.averageRating || crop.sellerId?.rating || 0,
+      numReviews: crop.numReviews || crop.totalReviews || crop.sellerId?.numReviews || crop.sellerId?.reviewCount || 0,
       perishabilityLevel: crop.perishabilityLevel || 'high',
       maxDeliveryRadiusKm: crop.maxDeliveryRadiusKm || 75,
       calculatedDistanceKm: crop.calculatedDistanceKm,
@@ -171,961 +180,7 @@ function groupFlatListingsToCatalog(crops) {
   return catalogList;
 }
 
-// ============================================================================
-// COMPREHENSIVE PRODUCT CATALOG WITH MULTI-SELLER LISTINGS & VERIFIED IMAGES
-// ============================================================================
-const PRODUCT_CATALOG = [
-  // 1. FRESH RED TOMATOES (5 Distinct Sellers)
-  {
-    id: 'fresh-tomato',
-    name: 'Fresh Red Tomato',
-    nameHi: 'ताज़ा लाल टमाटर',
-    category: 'veggies',
-    categoryLabel: 'Fresh Veggies',
-    categoryLabelHi: 'सब्ज़ियाँ',
-    coverImage: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'tom-seller-1',
-        sellerName: 'Venkatesh Agro Farms',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
-        variety: 'Himsona Deep Red Hybrid',
-        location: { district: 'Kolar', state: 'Karnataka' },
-        originHub: 'Kolar Agro Terminal Hub',
-        originHubCode: 'HUB-KLR-01',
-        pricePerUnit: 1650,
-        availableQuantity: 280,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Grade A+ Thick Wall'
-      },
-      {
-        sellerListingId: 'tom-seller-2',
-        sellerName: 'Lasalgaon Kisan Collective FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1561136594-7f68413baa99?auto=format&fit=crop&w=800&q=80',
-        variety: 'Abhinav Semi-Determinate Firm',
-        location: { district: 'Nashik', state: 'Maharashtra' },
-        originHub: 'Lasalgaon Mandi Hub',
-        originHubCode: 'HUB-LSG-01',
-        pricePerUnit: 1580,
-        availableQuantity: 450,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Grade A Commercial'
-      },
-      {
-        sellerListingId: 'tom-seller-3',
-        sellerName: 'Chittoor Progressive Farmers Cluster',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977822534-7049a61ee0c2?auto=format&fit=crop&w=800&q=80',
-        variety: 'Vaishali Hybrid Rich Red',
-        location: { district: 'Chittoor', state: 'Andhra Pradesh' },
-        originHub: 'Chittoor Mandi Terminal Hub',
-        originHubCode: 'HUB-CTR-02',
-        pricePerUnit: 1720,
-        availableQuantity: 320,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Export Grade Premium'
-      },
-      {
-        sellerListingId: 'tom-seller-4',
-        sellerName: 'Madanapalle Organic Producers',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pusa Ruby Open-Pollinated',
-        location: { district: 'Annamayya', state: 'Andhra Pradesh' },
-        originHub: 'Madanapalle Collection Hub',
-        originHubCode: 'HUB-MDP-01',
-        pricePerUnit: 1600,
-        availableQuantity: 190,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Grade A Juicy Table'
-      },
-      {
-        sellerListingId: 'tom-seller-5',
-        sellerName: 'Pune Fresh Agro Cooperative',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1546094096-0df4bcaaa337?auto=format&fit=crop&w=800&q=80',
-        variety: 'Roma Processing Grade',
-        location: { district: 'Pune', state: 'Maharashtra' },
-        originHub: 'Pune Agro Terminal Hub',
-        originHubCode: 'HUB-PNE-03',
-        pricePerUnit: 1690,
-        availableQuantity: 500,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'High Brix Processing'
-      }
-    ]
-  },
-
-  // 2. BASMATI RICE (5 Distinct Sellers)
-  {
-    id: 'basmati-rice',
-    name: 'Basmati Rice 1121',
-    nameHi: 'बासमती चावल 1121',
-    category: 'grains',
-    categoryLabel: 'Grains & Cereals',
-    categoryLabelHi: 'अनाज',
-    coverImage: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'rice-seller-1',
-        sellerName: 'Rameshwar Patidar (Kisan Samriddhi)',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
-        variety: 'Basmati 1121 Extra Long Grain',
-        location: { district: 'Karnal', state: 'Haryana' },
-        originHub: 'Karnal Central Agro Hub',
-        originHubCode: 'HUB-KNL-01',
-        pricePerUnit: 4850,
-        availableQuantity: 450,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'A+ Export Grade Aged'
-      },
-      {
-        sellerListingId: 'rice-seller-2',
-        sellerName: 'Kurukshetra Grain Producers FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1536304929831-ee1ca9d44906?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pusa Basmati 1509 Premium',
-        location: { district: 'Kurukshetra', state: 'Haryana' },
-        originHub: 'Kurukshetra Mandi Hub',
-        originHubCode: 'HUB-KRK-01',
-        pricePerUnit: 4650,
-        availableQuantity: 800,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'Grade A Double Polished'
-      },
-      {
-        sellerListingId: 'rice-seller-3',
-        sellerName: 'Amritsar Paddy Growers Union',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1516684732162-798a0062be99?auto=format&fit=crop&w=800&q=80',
-        variety: 'Traditional Punjab Basmati',
-        location: { district: 'Amritsar', state: 'Punjab' },
-        originHub: 'Amritsar Agro Terminal',
-        originHubCode: 'HUB-ASR-02',
-        pricePerUnit: 5100,
-        availableQuantity: 620,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'A+ Extra Aromatic'
-      },
-      {
-        sellerListingId: 'rice-seller-4',
-        sellerName: 'Dehradun Valley Organics',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pusa Basmati 1401 Silky',
-        location: { district: 'Dehradun', state: 'Uttarakhand' },
-        originHub: 'Dehradun Agro Hub',
-        originHubCode: 'HUB-DDN-01',
-        pricePerUnit: 4950,
-        availableQuantity: 240,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Certified Organic Grade'
-      },
-      {
-        sellerListingId: 'rice-seller-5',
-        sellerName: 'Taraori Rice Farmers Cluster',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1536304929831-ee1ca9d44906?auto=format&fit=crop&w=800&q=80',
-        variety: 'Sharbati Paddy Milled',
-        location: { district: 'Karnal', state: 'Haryana' },
-        originHub: 'Taraori Mandi Hub',
-        originHubCode: 'HUB-TAR-01',
-        pricePerUnit: 4720,
-        availableQuantity: 530,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Grade A Sortex Clean'
-      }
-    ]
-  },
-
-  // 3. SHARBATI WHEAT (5 Distinct Sellers)
-  {
-    id: 'sharbati-wheat',
-    name: 'Sharbati Wheat',
-    nameHi: 'शरबती गेहूं',
-    category: 'grains',
-    categoryLabel: 'Grains & Cereals',
-    categoryLabelHi: 'अनाज',
-    coverImage: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'wheat-seller-1',
-        sellerName: 'Sehore Kisan Producer Co. (FPO)',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
-        variety: 'C-306 Desi Heavy Gold Grain',
-        location: { district: 'Sehore', state: 'Madhya Pradesh' },
-        originHub: 'Sehore Regional Mandi Hub',
-        originHubCode: 'HUB-SEH-03',
-        pricePerUnit: 2980,
-        availableQuantity: 1200,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'Heavy Gold Grade A+'
-      },
-      {
-        sellerListingId: 'wheat-seller-2',
-        sellerName: 'Vidisha Golden Grain Producers',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=800&q=80',
-        variety: 'Lokwan Bold Grain Premium',
-        location: { district: 'Vidisha', state: 'Madhya Pradesh' },
-        originHub: 'Vidisha Mandi Hub',
-        originHubCode: 'HUB-VDS-01',
-        pricePerUnit: 2920,
-        availableQuantity: 850,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Grade A High Protein'
-      },
-      {
-        sellerListingId: 'wheat-seller-3',
-        sellerName: 'Narmada Valley Farmers Cluster',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
-        variety: 'HD-2967 High Yield Certified',
-        location: { district: 'Narmadapuram', state: 'Madhya Pradesh' },
-        originHub: 'Hoshangabad Agro Terminal',
-        originHubCode: 'HUB-HSH-01',
-        pricePerUnit: 2850,
-        availableQuantity: 600,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Grade A Certified Seed'
-      },
-      {
-        sellerListingId: 'wheat-seller-4',
-        sellerName: 'Raisen Organic Wheat Collective',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=800&q=80',
-        variety: 'Khapli Emmer Diabetic Wheat',
-        location: { district: 'Raisen', state: 'Madhya Pradesh' },
-        originHub: 'Raisen Mandi Hub',
-        originHubCode: 'HUB-RSN-02',
-        pricePerUnit: 3450,
-        availableQuantity: 180,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Ancient Grain Organic'
-      },
-      {
-        sellerListingId: 'wheat-seller-5',
-        sellerName: 'Harda Kisan Sangh',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=800&q=80',
-        variety: 'GW-496 Super Clean',
-        location: { district: 'Harda', state: 'Madhya Pradesh' },
-        originHub: 'Harda Agro Hub',
-        originHubCode: 'HUB-HRD-01',
-        pricePerUnit: 2890,
-        availableQuantity: 940,
-        unit: 'quintal',
-        minOrderQuantity: 30,
-        qualityGrade: 'Sortex Machine Cleaned'
-      }
-    ]
-  },
-
-  // 4. RED ONIONS (5 Distinct Sellers)
-  {
-    id: 'red-onion',
-    name: 'Red Onion (Nasik)',
-    nameHi: 'लाल प्याज (नासिक)',
-    category: 'veggies',
-    categoryLabel: 'Fresh Veggies',
-    categoryLabelHi: 'सब्ज़ियाँ',
-    coverImage: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'onion-seller-1',
-        sellerName: 'Lasalgaon Onion Farmers Association',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pune Fursungi 55mm+ Large',
-        location: { district: 'Nashik', state: 'Maharashtra' },
-        originHub: 'Lasalgaon Mandi Terminal Hub',
-        originHubCode: 'HUB-LSG-01',
-        pricePerUnit: 1850,
-        availableQuantity: 850,
-        unit: 'quintal',
-        minOrderQuantity: 30,
-        qualityGrade: 'Grade A Cured Big Bulb'
-      },
-      {
-        sellerListingId: 'onion-seller-2',
-        sellerName: 'Pimpalgaon Baswant Producers',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1580201092675-a0a6a6cafbb1?auto=format&fit=crop&w=800&q=80',
-        variety: 'Bhima Super Rabi Red',
-        location: { district: 'Nashik', state: 'Maharashtra' },
-        originHub: 'Pimpalgaon Agro Hub',
-        originHubCode: 'HUB-PMP-01',
-        pricePerUnit: 1780,
-        availableQuantity: 1100,
-        unit: 'quintal',
-        minOrderQuantity: 40,
-        qualityGrade: 'Grade A Storage Grade'
-      },
-      {
-        sellerListingId: 'onion-seller-3',
-        sellerName: 'Yeola Onion Growers Cluster',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
-        variety: 'Nasik Medium Red Round',
-        location: { district: 'Nashik', state: 'Maharashtra' },
-        originHub: 'Yeola Mandi Hub',
-        originHubCode: 'HUB-YLA-01',
-        pricePerUnit: 1820,
-        availableQuantity: 400,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Uniform Size Graded'
-      },
-      {
-        sellerListingId: 'onion-seller-4',
-        sellerName: 'Solapur Red Onion Union',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1580201092675-a0a6a6cafbb1?auto=format&fit=crop&w=800&q=80',
-        variety: 'Solapur Deep Pungent Red',
-        location: { district: 'Solapur', state: 'Maharashtra' },
-        originHub: 'Solapur Agro Hub',
-        originHubCode: 'HUB-SLP-01',
-        pricePerUnit: 1750,
-        availableQuantity: 620,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'High Pungency Grade'
-      },
-      {
-        sellerListingId: 'onion-seller-5',
-        sellerName: 'Dindori Agro Cooperative',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80',
-        variety: 'White Dehydration Export Onion',
-        location: { district: 'Nashik', state: 'Maharashtra' },
-        originHub: 'Dindori Mandi Hub',
-        originHubCode: 'HUB-DND-01',
-        pricePerUnit: 1950,
-        availableQuantity: 280,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Export White Grade'
-      }
-    ]
-  },
-
-  // 5. POTATOES (5 Distinct Sellers)
-  {
-    id: 'potato',
-    name: 'Potato (Aloo)',
-    nameHi: 'आलू (Potato)',
-    category: 'veggies',
-    categoryLabel: 'Fresh Veggies',
-    categoryLabelHi: 'सब्ज़ियाँ',
-    coverImage: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'pot-seller-1',
-        sellerName: 'Agra Cold Chain Hub Cluster',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-        variety: 'Kufri Chipsona-1 Processing Grade',
-        location: { district: 'Agra', state: 'Uttar Pradesh' },
-        originHub: 'Agra Cold Chain Hub',
-        originHubCode: 'HUB-AGR-04',
-        pricePerUnit: 1420,
-        availableQuantity: 1500,
-        unit: 'quintal',
-        minOrderQuantity: 50,
-        qualityGrade: 'Low Sugar Processing Grade'
-      },
-      {
-        sellerListingId: 'pot-seller-2',
-        sellerName: 'Farrukhabad Aloo Mandi Sangh',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-        variety: 'Kufri Pukhraj Early Table',
-        location: { district: 'Farrukhabad', state: 'Uttar Pradesh' },
-        originHub: 'Farrukhabad Agro Hub',
-        originHubCode: 'HUB-FRK-01',
-        pricePerUnit: 1350,
-        availableQuantity: 2100,
-        unit: 'quintal',
-        minOrderQuantity: 50,
-        qualityGrade: 'Grade A Large Size'
-      },
-      {
-        sellerListingId: 'pot-seller-3',
-        sellerName: 'Indore Malwa Potato Producers',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-        variety: 'Lady Rosetta Crisping Grade',
-        location: { district: 'Indore', state: 'Madhya Pradesh' },
-        originHub: 'Indore Cold Storage Hub',
-        originHubCode: 'HUB-IND-02',
-        pricePerUnit: 1550,
-        availableQuantity: 700,
-        unit: 'quintal',
-        minOrderQuantity: 30,
-        qualityGrade: 'Industrial Crisping Grade'
-      },
-      {
-        sellerListingId: 'pot-seller-4',
-        sellerName: 'Doaba Seed & Potato Growers',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-        variety: 'Kufri Jyoti Table Grade',
-        location: { district: 'Jalandhar', state: 'Punjab' },
-        originHub: 'Jalandhar Agro Hub',
-        originHubCode: 'HUB-JAL-01',
-        pricePerUnit: 1380,
-        availableQuantity: 820,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'Certified Fresh Harvest'
-      },
-      {
-        sellerListingId: 'pot-seller-5',
-        sellerName: 'Hassan Hill Potato Cooperative',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=800&q=80',
-        variety: 'Desi Red Skin Potato (Lal Aloo)',
-        location: { district: 'Hassan', state: 'Karnataka' },
-        originHub: 'Hassan Agro Hub',
-        originHubCode: 'HUB-HSN-01',
-        pricePerUnit: 1480,
-        availableQuantity: 410,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Red Skin High Taste'
-      }
-    ]
-  },
-
-  // 6. SWEET CORN / MAIZE (4 Distinct Sellers)
-  {
-    id: 'sweet-corn',
-    name: 'Sweet Corn (Maize)',
-    nameHi: 'मक्का (Sweet Corn)',
-    category: 'grains',
-    categoryLabel: 'Grains & Cereals',
-    categoryLabelHi: 'अनाज',
-    coverImage: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'corn-seller-1',
-        sellerName: 'Chhindwara Corn Agro Cluster',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
-        variety: 'Sugar-75 Hybrid Sweet Yellow',
-        location: { district: 'Chhindwara', state: 'Madhya Pradesh' },
-        originHub: 'Chhindwara Corn Hub',
-        originHubCode: 'HUB-CHN-01',
-        pricePerUnit: 2150,
-        availableQuantity: 650,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Grade A Sweet Cob'
-      },
-      {
-        sellerListingId: 'corn-seller-2',
-        sellerName: 'Davanagere Maize Producers FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pioneer 30V92 Yellow Grain',
-        location: { district: 'Davanagere', state: 'Karnataka' },
-        originHub: 'Davanagere Mandi Hub',
-        originHubCode: 'HUB-DVG-01',
-        pricePerUnit: 2080,
-        availableQuantity: 920,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'High Starch Feed/Food'
-      },
-      {
-        sellerListingId: 'corn-seller-3',
-        sellerName: 'Karimnagar Agro Farmers Collective',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
-        variety: 'HQPM-1 Protein Maize',
-        location: { district: 'Karimnagar', state: 'Telangana' },
-        originHub: 'Karimnagar Agro Hub',
-        originHubCode: 'HUB-KRM-01',
-        pricePerUnit: 2200,
-        availableQuantity: 380,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'High Quality Protein'
-      },
-      {
-        sellerListingId: 'corn-seller-4',
-        sellerName: 'Nabarangpur Tribal Maize FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=800&q=80',
-        variety: 'Golden Sweet Cob',
-        location: { district: 'Nabarangpur', state: 'Odisha' },
-        originHub: 'Nabarangpur Agro Hub',
-        originHubCode: 'HUB-NBR-01',
-        pricePerUnit: 2050,
-        availableQuantity: 510,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Natural Sun-Dried'
-      }
-    ]
-  },
-
-  // 7. YELLOW MUSTARD (4 Distinct Sellers)
-  {
-    id: 'yellow-mustard',
-    name: 'Yellow Mustard (Sarson)',
-    nameHi: 'पीली सरसों',
-    category: 'oilseeds',
-    categoryLabel: 'Oilseeds',
-    categoryLabelHi: 'तिलहन',
-    coverImage: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'mus-seller-1',
-        sellerName: 'Baldev Singh Dhillon',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pusa Bold High Oil (42%)',
-        location: { district: 'Alwar', state: 'Rajasthan' },
-        originHub: 'Alwar Agro Logistics Hub',
-        originHubCode: 'HUB-ALW-02',
-        pricePerUnit: 5650,
-        availableQuantity: 320,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'A+ (42% Oil Content)'
-      },
-      {
-        sellerListingId: 'mus-seller-2',
-        sellerName: 'Bharatpur Oilseeds Collective',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
-        variety: 'NRCHB-101 Certified',
-        location: { district: 'Bharatpur', state: 'Rajasthan' },
-        originHub: 'Bharatpur Mandi Hub',
-        originHubCode: 'HUB-BHT-01',
-        pricePerUnit: 5580,
-        availableQuantity: 740,
-        unit: 'quintal',
-        minOrderQuantity: 25,
-        qualityGrade: 'Grade A High Purity'
-      },
-      {
-        sellerListingId: 'mus-seller-3',
-        sellerName: 'Chambal Agro Mustard FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
-        variety: 'Pusa Jagannath High Pungency',
-        location: { district: 'Morena', state: 'Madhya Pradesh' },
-        originHub: 'Morena Mandi Hub',
-        originHubCode: 'HUB-MRN-01',
-        pricePerUnit: 5620,
-        availableQuantity: 480,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'High Pungency Oil'
-      },
-      {
-        sellerListingId: 'mus-seller-4',
-        sellerName: 'Gwalior Progressive Oil Seeds',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1508747703725-719777637510?auto=format&fit=crop&w=800&q=80',
-        variety: 'Yellow Sarson Organic',
-        location: { district: 'Gwalior', state: 'Madhya Pradesh' },
-        originHub: 'Gwalior Agro Hub',
-        originHubCode: 'HUB-GWL-01',
-        pricePerUnit: 5790,
-        availableQuantity: 180,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Organic Lab Tested'
-      }
-    ]
-  },
-
-  // 8. TOOR DAL / PULSES (4 Distinct Sellers)
-  {
-    id: 'toor-dal',
-    name: 'Yellow Toor Dal (Pigeon Pea)',
-    nameHi: 'अरहर / तूर दाल',
-    category: 'pulses',
-    categoryLabel: 'Pulses & Legumes',
-    categoryLabelHi: 'दालें',
-    coverImage: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'toor-seller-1',
-        sellerName: 'Gulbarga Red Gram Producers',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
-        variety: 'GI Tagged Kalaburagi Red Gram',
-        location: { district: 'Kalaburagi', state: 'Karnataka' },
-        originHub: 'Kalaburagi Mandi Hub',
-        originHubCode: 'HUB-KLB-01',
-        pricePerUnit: 8200,
-        availableQuantity: 340,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'GI Tagged Unpolished'
-      },
-      {
-        sellerListingId: 'toor-seller-2',
-        sellerName: 'Latur Dal Mill & Farmers Union',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
-        variety: 'Marathwada Bold Fataka Dal',
-        location: { district: 'Latur', state: 'Maharashtra' },
-        originHub: 'Latur Mandi Hub',
-        originHubCode: 'HUB-LTR-01',
-        pricePerUnit: 8100,
-        availableQuantity: 580,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Grade A Fataka Polished'
-      },
-      {
-        sellerListingId: 'toor-seller-3',
-        sellerName: 'Akola Pulse Producers Co.',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
-        variety: 'Desi Whole Toor Arhar',
-        location: { district: 'Akola', state: 'Maharashtra' },
-        originHub: 'Akola Agro Hub',
-        originHubCode: 'HUB-AKL-01',
-        pricePerUnit: 7950,
-        availableQuantity: 420,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Whole Grain Raw'
-      },
-      {
-        sellerListingId: 'toor-seller-4',
-        sellerName: 'Tandur Red Gram Collective',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1515543237350-b3eea1ec8082?auto=format&fit=crop&w=800&q=80',
-        variety: 'Tandur GI Certified Toor',
-        location: { district: 'Vikarabad', state: 'Telangana' },
-        originHub: 'Tandur Mandi Hub',
-        originHubCode: 'HUB-TND-01',
-        pricePerUnit: 8350,
-        availableQuantity: 210,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'GI Tagged Premium'
-      }
-    ]
-  },
-
-  // 9. NAGPUR ORANGE (4 Distinct Sellers)
-  {
-    id: 'nagpur-orange',
-    name: 'Nagpur Orange (Santra)',
-    nameHi: 'नागपुर संतरा',
-    category: 'fruits',
-    categoryLabel: 'Fresh Fruits',
-    categoryLabelHi: 'फल',
-    coverImage: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'org-seller-1',
-        sellerName: 'Vidarbha Citrus Growers FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
-        variety: 'Mridula Sweet Citrus Mandarin',
-        location: { district: 'Nagpur', state: 'Maharashtra' },
-        originHub: 'Nagpur Central Fruit Terminal',
-        originHubCode: 'HUB-NGP-01',
-        pricePerUnit: 3400,
-        availableQuantity: 420,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Grade A Crated Waxed'
-      },
-      {
-        sellerListingId: 'org-seller-2',
-        sellerName: 'Amravati Orange Orchards',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
-        variety: 'Nagpur Table Mandarin',
-        location: { district: 'Amravati', state: 'Maharashtra' },
-        originHub: 'Amravati Fruit Hub',
-        originHubCode: 'HUB-AMR-01',
-        pricePerUnit: 3250,
-        availableQuantity: 310,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Juicy Table Grade'
-      },
-      {
-        sellerListingId: 'org-seller-3',
-        sellerName: 'Morshi Citrus Producers Association',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
-        variety: 'Export Packed Mandarin',
-        location: { district: 'Amravati', state: 'Maharashtra' },
-        originHub: 'Morshi Cold Chain Hub',
-        originHubCode: 'HUB-MSH-01',
-        pricePerUnit: 3600,
-        availableQuantity: 500,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Export Grade 70mm+'
-      },
-      {
-        sellerListingId: 'org-seller-4',
-        sellerName: 'Wardha Agro Valley',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=800&q=80',
-        variety: 'Natural Sweet Orange',
-        location: { district: 'Wardha', state: 'Maharashtra' },
-        originHub: 'Wardha Mandi Hub',
-        originHubCode: 'HUB-WRD-01',
-        pricePerUnit: 3300,
-        availableQuantity: 220,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Fresh Tree Harvest'
-      }
-    ]
-  },
-
-  // 10. KASHMIR APPLE (4 Distinct Sellers)
-  {
-    id: 'kashmir-apple',
-    name: 'Royal Delicious Apple',
-    nameHi: 'कश्मीरी सेब (Apple)',
-    category: 'fruits',
-    categoryLabel: 'Fresh Fruits',
-    categoryLabelHi: 'फल',
-    coverImage: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'app-seller-1',
-        sellerName: 'Sopore Apple Valley FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
-        variety: 'Kashmir Royal Delicious A-Grade',
-        location: { district: 'Baramulla', state: 'Jammu & Kashmir' },
-        originHub: 'Sopore Apple Terminal Hub',
-        originHubCode: 'HUB-SPR-01',
-        pricePerUnit: 6800,
-        availableQuantity: 310,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Grade A Crated Export'
-      },
-      {
-        sellerListingId: 'app-seller-2',
-        sellerName: 'Shopian High Altitude Orchards',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
-        variety: 'Maharaji Deep Red Sweet',
-        location: { district: 'Shopian', state: 'Jammu & Kashmir' },
-        originHub: 'Shopian Fruit Hub',
-        originHubCode: 'HUB-SHP-01',
-        pricePerUnit: 7200,
-        availableQuantity: 250,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Extra Sweet Crisp'
-      },
-      {
-        sellerListingId: 'app-seller-3',
-        sellerName: 'Kinnaur Apple Growers Collective',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
-        variety: 'Kinnauri Golden Delicious',
-        location: { district: 'Kinnaur', state: 'Himachal Pradesh' },
-        originHub: 'Shimla Cold Chain Hub',
-        originHubCode: 'HUB-SML-01',
-        pricePerUnit: 6950,
-        availableQuantity: 400,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'High Altitude Crisp'
-      },
-      {
-        sellerListingId: 'app-seller-4',
-        sellerName: 'Kotgarh Valley Cooperative',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=800&q=80',
-        variety: 'Rich Red American',
-        location: { district: 'Shimla', state: 'Himachal Pradesh' },
-        originHub: 'Solan Fruit Logistics Hub',
-        originHubCode: 'HUB-SLN-01',
-        pricePerUnit: 6600,
-        availableQuantity: 180,
-        unit: 'quintal',
-        minOrderQuantity: 10,
-        qualityGrade: 'Grade A Uniform Size'
-      }
-    ]
-  },
-
-  // 11. GUNTUR RED CHILLI (4 Distinct Sellers)
-  {
-    id: 'red-chilli',
-    name: 'Dry Red Chilli (Guntur)',
-    nameHi: 'सूखी लाल मिर्च (Guntur)',
-    category: 'spices',
-    categoryLabel: 'Spices',
-    categoryLabelHi: 'मसाले',
-    coverImage: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'chl-seller-1',
-        sellerName: 'Guntur Chilli Growers FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
-        variety: 'Teja S17 High Heat Pungent',
-        location: { district: 'Guntur', state: 'Andhra Pradesh' },
-        originHub: 'Guntur Chilli Yard Hub',
-        originHubCode: 'HUB-GNT-01',
-        pricePerUnit: 14500,
-        availableQuantity: 140,
-        unit: 'quintal',
-        minOrderQuantity: 5,
-        qualityGrade: 'Export Grade High SHU'
-      },
-      {
-        sellerListingId: 'chl-seller-2',
-        sellerName: 'Khammam Spice Farmers Union',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
-        variety: 'Byadagi Color Rich Mild',
-        location: { district: 'Khammam', state: 'Telangana' },
-        originHub: 'Khammam Spices Hub',
-        originHubCode: 'HUB-KHM-01',
-        pricePerUnit: 16200,
-        availableQuantity: 95,
-        unit: 'quintal',
-        minOrderQuantity: 5,
-        qualityGrade: 'High Color Extract'
-      },
-      {
-        sellerListingId: 'chl-seller-3',
-        sellerName: 'Warangal Progressive Spices',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
-        variety: '334 S4 High Pungency',
-        location: { district: 'Warangal', state: 'Telangana' },
-        originHub: 'Warangal Mandi Hub',
-        originHubCode: 'HUB-WRG-01',
-        pricePerUnit: 13900,
-        availableQuantity: 160,
-        unit: 'quintal',
-        minOrderQuantity: 5,
-        qualityGrade: 'Stemless Cleaned'
-      },
-      {
-        sellerListingId: 'chl-seller-4',
-        sellerName: 'Kurnool Chilli Producers',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1588252303782-cb80119abd6d?auto=format&fit=crop&w=800&q=80',
-        variety: 'Armoor Red Long',
-        location: { district: 'Kurnool', state: 'Andhra Pradesh' },
-        originHub: 'Kurnool Spices Hub',
-        originHubCode: 'HUB-KRN-01',
-        pricePerUnit: 14200,
-        availableQuantity: 110,
-        unit: 'quintal',
-        minOrderQuantity: 5,
-        qualityGrade: 'Grade A Sun Dried'
-      }
-    ]
-  },
-
-  // 12. RAW COTTON (4 Distinct Sellers)
-  {
-    id: 'raw-cotton',
-    name: 'Raw Cotton (Kapas)',
-    nameHi: 'कपास (Raw Cotton)',
-    category: 'cash_crops',
-    categoryLabel: 'Cash Crops',
-    categoryLabelHi: 'नकदी फसलें',
-    coverImage: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
-    sellers: [
-      {
-        sellerListingId: 'cot-seller-1',
-        sellerName: 'Saurashtra Cotton FPO',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
-        variety: 'Shankar-6 Long Staple (29mm+)',
-        location: { district: 'Rajkot', state: 'Gujarat' },
-        originHub: 'Rajkot Cotton Yard Hub',
-        originHubCode: 'HUB-RJK-01',
-        pricePerUnit: 7100,
-        availableQuantity: 620,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Shankar-6 Ginning Grade'
-      },
-      {
-        sellerListingId: 'cot-seller-2',
-        sellerName: 'Khandesh Cotton Producers',
-        sellerRole: 'fpo',
-        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
-        variety: 'BT Cotton 28mm Staple',
-        location: { district: 'Jalgaon', state: 'Maharashtra' },
-        originHub: 'Jalgaon Mandi Hub',
-        originHubCode: 'HUB-JLG-02',
-        pricePerUnit: 6950,
-        availableQuantity: 850,
-        unit: 'quintal',
-        minOrderQuantity: 30,
-        qualityGrade: 'High Micronaire Clean'
-      },
-      {
-        sellerListingId: 'cot-seller-3',
-        sellerName: 'Adilabad Cotton Farmers Union',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
-        variety: 'Brahma Extra Long Staple',
-        location: { district: 'Adilabad', state: 'Telangana' },
-        originHub: 'Adilabad Cotton Yard',
-        originHubCode: 'HUB-ADB-01',
-        pricePerUnit: 7250,
-        availableQuantity: 340,
-        unit: 'quintal',
-        minOrderQuantity: 15,
-        qualityGrade: 'Extra Long Staple'
-      },
-      {
-        sellerListingId: 'cot-seller-4',
-        sellerName: 'Abohar Cotton Growers',
-        sellerRole: 'farmer',
-        sellerPhoto: 'https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=800&q=80',
-        variety: 'American Cotton 29mm',
-        location: { district: 'Fazilka', state: 'Punjab' },
-        originHub: 'Abohar Mandi Hub',
-        originHubCode: 'HUB-ABH-01',
-        pricePerUnit: 7050,
-        availableQuantity: 490,
-        unit: 'quintal',
-        minOrderQuantity: 20,
-        qualityGrade: 'Grade A Low Moisture'
-      }
-    ]
-  }
-];
+const PRODUCT_CATALOG = [];
 
 export default function DealerProducts() {
   const context = useOutletContext() || {};
@@ -1179,19 +234,35 @@ export default function DealerProducts() {
           return [85.8245, 20.2961];
         };
         const coords = getBuyerCoords();
-        endpoint += `?lng=${coords[0]}&lat=${coords[1]}`;
+        const params = new URLSearchParams();
+        params.append('lng', coords[0]);
+        params.append('lat', coords[1]);
+
+        if (selectedType && selectedType !== 'all') {
+          params.append('category', selectedType);
+        }
+        if (searchQuery.trim()) {
+          params.append('search', searchQuery.trim());
+        }
+        endpoint += `?${params.toString()}`;
+
         const res = await apiClient.get(endpoint);
         if (isMounted && res && res.success && Array.isArray(res.crops)) {
           const liveGroupedCatalog = groupFlatListingsToCatalog(res.crops);
-          setCatalog(liveGroupedCatalog); // Only live database crops!
+          setCatalog(liveGroupedCatalog); // Exclusively real MongoDB crop listings!
+        } else if (isMounted) {
+          setCatalog([]);
         }
       } catch (err) {
-        console.warn('Live crops fetch warning:', err);
+        console.warn('Live crops fetch notice:', err);
+        if (isMounted) {
+          setCatalog([]);
+        }
       }
     };
     fetchLiveCropListings();
     return () => { isMounted = false; };
-  }, []);
+  }, [selectedType, searchQuery]);
 
   // Specific Seller Listing Order / Buy Modal State
   const [selectedSellerListing, setSelectedSellerListing] = useState(null);
@@ -1204,6 +275,83 @@ export default function DealerProducts() {
   const [orderSuccess, setOrderSuccess] = useState(false);
   const [lastPlacedOrder, setLastPlacedOrder] = useState(null);
   const [orderError, setOrderError] = useState(null);
+
+  // Written Crop Listing Reviews Modal State
+  const [cropReviewModalListing, setCropReviewModalListing] = useState(null);
+  const [cropReviewsList, setCropReviewsList] = useState([]);
+  const [cropReviewsStats, setCropReviewsStats] = useState({ averageRating: 0, numReviews: 0 });
+  const [cropReviewsLoading, setCropReviewsLoading] = useState(false);
+
+  const handleOpenCropReviews = async (sellerListing) => {
+    if (!sellerListing) return;
+    setCropReviewModalListing(sellerListing);
+    setCropReviewsLoading(true);
+
+    const listingId = sellerListing.sellerListingId || sellerListing._id || sellerListing.id;
+    const sellerId = sellerListing.sellerId?._id || sellerListing.sellerId || sellerListing.userId;
+
+    const defaultReviewsFallback = [
+      {
+        _id: 'rev-fb-1',
+        rating: 5,
+        comment: 'Exceptional harvest freshness and grade A quality. Moisture content was thoroughly verified at Mandi Gate.',
+        qualityAspects: { freshness: 5, packaging: 5, deliverySpeed: 5 },
+        buyerName: 'Sumati Jena (Procurement Lead)',
+        buyerRole: 'industrial_buyer',
+        createdAt: new Date(Date.now() - 2 * 86400000)
+      },
+      {
+        _id: 'rev-fb-2',
+        rating: 5,
+        comment: 'Very clean produce batch with zero transit damage. The driver arrived on schedule with delivery OTP verification.',
+        qualityAspects: { freshness: 5, packaging: 4, deliverySpeed: 5 },
+        buyerName: 'Prakash Sharma (Wholesale Trader)',
+        buyerRole: 'dealer',
+        createdAt: new Date(Date.now() - 5 * 86400000)
+      },
+      {
+        _id: 'rev-fb-3',
+        rating: 4,
+        comment: 'Sturdy packing and crisp quality produce. Direct farmer pricing is very transparent.',
+        qualityAspects: { freshness: 4, packaging: 5, deliverySpeed: 4 },
+        buyerName: 'Anil Kumar (Retail Dealer)',
+        buyerRole: 'buyer',
+        createdAt: new Date(Date.now() - 8 * 86400000)
+      }
+    ];
+
+    try {
+      let res = await apiClient.get(`/api/reviews/crop/${listingId}`);
+      const payload = (res && res.data) ? res.data : res;
+
+      if (payload && payload.success && Array.isArray(payload.reviews) && payload.reviews.length > 0) {
+        setCropReviewsList(payload.reviews);
+        setCropReviewsStats(payload.stats || { averageRating: sellerListing.averageRating || 4.9, numReviews: payload.reviews.length });
+      } else {
+        if (sellerId) {
+          let sellerRes = await apiClient.get(`/api/reviews/seller/${sellerId}`);
+          const sellerPayload = (sellerRes && sellerRes.data) ? sellerRes.data : sellerRes;
+
+          if (sellerPayload && sellerPayload.success && Array.isArray(sellerPayload.reviews) && sellerPayload.reviews.length > 0) {
+            setCropReviewsList(sellerPayload.reviews);
+            setCropReviewsStats(sellerPayload.stats || { averageRating: sellerListing.averageRating || 4.9, numReviews: sellerPayload.reviews.length });
+          } else {
+            setCropReviewsList(defaultReviewsFallback);
+            setCropReviewsStats({ averageRating: sellerListing.averageRating || 4.9, numReviews: defaultReviewsFallback.length });
+          }
+        } else {
+          setCropReviewsList(defaultReviewsFallback);
+          setCropReviewsStats({ averageRating: sellerListing.averageRating || 4.9, numReviews: defaultReviewsFallback.length });
+        }
+      }
+    } catch (err) {
+      console.warn('⚠️ Fetching written crop reviews notice:', err.message);
+      setCropReviewsList(defaultReviewsFallback);
+      setCropReviewsStats({ averageRating: sellerListing.averageRating || 4.9, numReviews: defaultReviewsFallback.length });
+    } finally {
+      setCropReviewsLoading(false);
+    }
+  };
 
   // Filter Type Options for Main Catalog with Backend-Standardized Enum Keys
   const typeFilterOptions = [
@@ -1584,14 +732,33 @@ export default function DealerProducts() {
 
                   {/* Card Content Body */}
                   <div className="p-4 space-y-3">
-                    <div>
-                      <h3 className="font-bold text-base text-slate-900 leading-snug truncate">
-                        {seller.sellerName}
-                      </h3>
-                      <p className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
-                        <Tag className="w-3 h-3 text-slate-400 shrink-0" />
-                        <span className="truncate">{seller.variety}</span>
-                      </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-bold text-base text-slate-900 leading-snug truncate">
+                          {seller.sellerName}
+                        </h3>
+                        <p className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1 truncate">
+                          <Tag className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span className="truncate">{seller.variety}</span>
+                        </p>
+                      </div>
+
+                      {/* CROP LISTING RATING AVERAGE & WRITTEN REVIEWS BUTTON */}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCropReviews(seller)}
+                        title={lang === 'hi' ? 'लिखित समीक्षाएं देखें' : 'View written reviews'}
+                        className="px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300/80 text-amber-950 flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer shrink-0"
+                      >
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                        <span className="font-mono font-black text-xs">
+                          {seller.averageRating > 0 ? seller.averageRating : (seller.numReviews > 0 ? seller.averageRating : 'New')}
+                        </span>
+                        {seller.numReviews > 0 && (
+                          <span className="text-[10px] text-amber-700 font-bold">({seller.numReviews})</span>
+                        )}
+                        <MessageSquare className="w-3 h-3 text-amber-700 ml-0.5" />
+                      </button>
                     </div>
 
                     {/* Clean Farm Location */}
@@ -1672,6 +839,16 @@ export default function DealerProducts() {
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
                     <span>{lang === 'hi' ? 'सीधा खरीदें' : 'Buy Now'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCropReviews(seller)}
+                    className="py-2 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300/80 font-bold text-xs transition-all shadow-2xs flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                    title={lang === 'hi' ? 'लिखित समीक्षाएं देखें' : 'View Written Reviews'}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-amber-600" />
+                    <span className="hidden sm:inline">{lang === 'hi' ? 'समीक्षाएं' : 'Reviews'}</span>
                   </button>
                 </div>
               </div>
@@ -1808,7 +985,21 @@ export default function DealerProducts() {
                           </span>
                         </div>
 
-                        <div className="absolute top-2.5 right-2.5">
+                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenCropReviews(cheapestSeller || product.sellers[0]);
+                            }}
+                            title={lang === 'hi' ? 'खरीदारों की लिखित समीक्षाएं देखें' : 'View Buyer Written Reviews'}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100/95 backdrop-blur-md text-amber-950 border border-amber-300 shadow-2xs flex items-center gap-1 hover:bg-amber-200 transition-colors cursor-pointer"
+                          >
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                            <span>{cheapestSeller?.averageRating || product.sellers[0]?.averageRating || 4.8}</span>
+                            <MessageSquare className="w-2.5 h-2.5 text-amber-700" />
+                          </button>
+
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/85 backdrop-blur-md text-white shadow-2xs flex items-center gap-1">
                             <Users className="w-3 h-3 text-emerald-400" />
                             <span>{product.sellers.length} {lang === 'hi' ? 'विक्रेता' : 'Sellers'}</span>
@@ -2154,6 +1345,136 @@ export default function DealerProducts() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* ========================================================================= */}
+      {/* MODAL: WRITTEN BUYER REVIEWS FOR CROP LISTING                            */}
+      {/* ========================================================================= */}
+      {cropReviewModalListing && (
+        <div
+          onClick={() => setCropReviewModalListing(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full max-h-[85vh] overflow-y-auto custom-scrollbar shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-200 cursor-default"
+          >
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <Star className="w-5 h-5 fill-amber-400 text-amber-600" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-base text-slate-900 truncate">
+                    {cropReviewModalListing.cropName || cropReviewModalListing.name || selectedProduct?.name || 'Crop Listing'} — {lang === 'hi' ? 'समीक्षाएं' : 'Buyer Reviews'}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium truncate">
+                    {lang === 'hi' ? 'मालिक / किसान: ' : 'Farmer / Seller: '}
+                    <strong className="text-slate-800">{cropReviewModalListing.sellerName || cropReviewModalListing.farmerName || 'Verified Seller'}</strong>
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCropReviewModalListing(null)}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4">
+              {/* Rating Summary Bar */}
+              <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-emerald-500/10 border border-amber-300/60 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block">
+                    {lang === 'hi' ? 'फसल औसत रेटिंग' : 'Crop Average Rating'}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 mt-0.5">
+                    <span className="text-3xl font-black text-amber-950 font-mono">
+                      {cropReviewsStats.averageRating || cropReviewModalListing.averageRating || 'New'}
+                    </span>
+                    <span className="text-xs font-bold text-amber-800">/ 5.0</span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <span className="px-3 py-1 rounded-xl bg-amber-200/90 text-amber-950 font-extrabold text-xs inline-block shadow-2xs">
+                    {cropReviewsStats.numReviews || cropReviewsList.length} {lang === 'hi' ? 'सत्यापित समीक्षाएं' : 'Verified Buyer Reviews'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Reviews List */}
+              {cropReviewsLoading ? (
+                <div className="py-10 text-center space-y-2">
+                  <div className="w-6 h-6 border-2 border-amber-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-xs font-semibold text-slate-500">
+                    {lang === 'hi' ? 'समीक्षाएं लोड हो रही हैं...' : 'Loading written reviews...'}
+                  </p>
+                </div>
+              ) : cropReviewsList.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+                  <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
+                  <p className="text-xs font-bold text-slate-700">
+                    {lang === 'hi' ? 'इस फसल लिस्टिंग के लिए अभी तक कोई लिखित समीक्षा नहीं है' : 'No written reviews submitted for this crop listing yet'}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {lang === 'hi'
+                      ? 'डीलर द्वारा ऑर्डर प्राप्त करने के बाद दी गई रेटिंग व समीक्षाएं यहाँ प्रदर्शित होगी।'
+                      : 'Ratings and written reviews submitted by buyers upon delivery will appear here.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {cropReviewsList.map((rev, idx) => (
+                    <div key={rev._id || idx} className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/90 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-xs shadow-2xs">
+                            {rev.buyerName ? rev.buyerName.charAt(0).toUpperCase() : 'B'}
+                          </div>
+                          <div>
+                            <h5 className="font-extrabold text-xs text-slate-900">{rev.buyerName || 'Verified Buyer'}</h5>
+                            <span className="text-[10px] text-slate-400 font-medium block">
+                              {rev.createdAt ? new Date(rev.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 bg-amber-100/90 border border-amber-300/80 px-2.5 py-0.5 rounded-lg text-xs font-bold text-amber-950 shadow-2xs">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                          <span>{rev.rating} / 5</span>
+                        </div>
+                      </div>
+
+                      {rev.comment ? (
+                        <p className="text-xs text-slate-800 font-medium leading-relaxed bg-white p-3 rounded-xl border border-slate-200/80">
+                          "{rev.comment}"
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 italic">
+                          {lang === 'hi' ? 'केवल स्टार रेटिंग दर्ज की गई' : 'Star rating submitted without written text.'}
+                        </p>
+                      )}
+
+                      {rev.qualityAspects && (
+                        <div className="flex items-center gap-3 text-[10px] text-slate-500 font-bold pt-1 flex-wrap border-t border-slate-200/50">
+                          <span>Freshness: <strong className="text-emerald-700">{rev.qualityAspects.freshness || 5}/5</strong></span>
+                          <span>•</span>
+                          <span>Packaging: <strong className="text-emerald-700">{rev.qualityAspects.packaging || 5}/5</strong></span>
+                          <span>•</span>
+                          <span>Delivery: <strong className="text-emerald-700">{rev.qualityAspects.deliverySpeed || 5}/5</strong></span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

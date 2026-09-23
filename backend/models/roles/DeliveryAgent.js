@@ -79,6 +79,25 @@ const deliveryAgentSchema = new mongoose.Schema(
       },
       rejectionReason: { type: String, trim: true },
     },
+    // Transporter / Driver Rating
+    averageRating: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 5,
+    },
+    rating: {
+      type: Number,
+      default: 0,
+    },
+    totalRatings: {
+      type: Number,
+      default: 0,
+    },
+    numReviews: {
+      type: Number,
+      default: 0,
+    },
   },
   {
     timestamps: true,

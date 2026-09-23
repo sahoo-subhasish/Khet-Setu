@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { 
+  List,
   Navigation, 
   Play, 
   Pause, 
@@ -126,6 +127,20 @@ const PINCODE_GEO_MAP = {
   '768001': { lat: 21.4669, lng: 83.9812 }, // Sambalpur, Odisha
 };
 
+const generateRandomOtp = (id, type) => {
+  if (!id) return type === 'farm' || type === 'pickup' ? '4182' : '620194';
+  const cleanId = String(id).replace(/^(TRIP-HIST-FM-|TRIP-HIST-LM-|TRIP-LM-|TRIP-HIST-|TRIP-|MNF-LM-|MNF-)/, '').split('_')[0].trim();
+  const str = cleanId + String(type);
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) & 0xFFFFFFFF;
+  }
+  const positiveHash = Math.abs(hash);
+  return type === 'farm' || type === 'pickup'
+    ? (1000 + (positiveHash % 9000)).toString()
+    : (100000 + (positiveHash % 900000)).toString();
+};
+
 const resolveGeoCoordinates = (targetObj, fallbackLng = 85.8246, fallbackLat = 20.2961) => {
   if (!targetObj) return { lat: fallbackLat, lng: fallbackLng };
 
@@ -203,6 +218,7 @@ export default function TransporterNavMap({
   // Simulation & Map state
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [isNavigating, setIsNavigating] = useState(false);
+  const [isRoutePlanOpen, setIsRoutePlanOpen] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1); // 1x, 2x, 5x
   const [shouldRecenter, setShouldRecenter] = useState(false);
   const [liveSpeed, setLiveSpeed] = useState(44); // km/h
@@ -214,24 +230,30 @@ export default function TransporterNavMap({
   const rawOptStops = optRoute?.stops || [];
 
   // Filter out farmer pickup locations whose OTP PIN has already been verified
-  const optStops = rawOptStops.filter(st => (!completedFarmerIds.includes(st.id) && !completedFarmerIds.includes(st.itemId)));
+  const optStops = rawOptStops.filter(st => (!completedFarmerIds.includes(st.id) && !completedFarmerIds.includes(st.itemId) && !completedFarmerIds.includes(st.farmerId)));
   const farmerOptStops = optStops.filter(st => st.type !== 'depot' && st.type !== 'hub' && st.id !== 'TRANSPORTER_START');
 
   const pendingFarmerPickupsList = (activeTrip?.farmerPickups || [])
-    .filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId));
+    .filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId) && !completedFarmerIds.includes(f.farmerId));
+
+  // Consolidated active uncollected farmer stops (ML / TSP prioritized order)
+  const activeFarmerStops = (farmerOptStops && farmerOptStops.length > 0)
+    ? farmerOptStops
+    : pendingFarmerPickupsList;
 
   // Build interactive farmer map pins with authentic coordinates
-  const farmerMapPins = (farmerOptStops.length > 0 ? farmerOptStops : pendingFarmerPickupsList).map((f, i) => {
+  const farmerMapPins = activeFarmerStops.map((f, i) => {
     const coords = resolveGeoCoordinates(f, originLng + 0.008 * (i + 1), originLat + 0.008 * (i + 1));
     return {
       id: f.itemId || f.id || `farmer_${i + 1}`,
       itemId: f.itemId || f.id,
+      farmerId: f.id || f.farmerId,
       farmerName: f.farmerName || f.name?.replace(/\([^)]*\)/, '').trim() || `Farmer #${i + 1}`,
       farmerPhone: f.farmerPhone || '9876543210',
       address: f.address || f.farmerAddress || f.name || `Farm Site #${i + 1}`,
       cropName: f.cropName || 'Fresh Produce',
       quantityKg: f.quantityKg || f.demand || 100,
-      pickupOtp: f.pickupOtp || activeTrip?.farmPickupOtp || '4182',
+      pickupOtp: f.pickupOtp || activeTrip?.farmPickupOtp || generateRandomOtp(activeTrip?.orderCustomId || activeTrip?.orderId || activeTrip?.id, 'farm'),
       lat: Number(f.lat) || coords.lat,
       lng: Number(f.lon) || Number(f.lng) || coords.lng,
       rawObj: f,
@@ -242,7 +264,7 @@ export default function TransporterNavMap({
 
   const isHubPickupPendingForLastMile = isDeliveryJobMode && (activeTrip?.legStatus === 'assigned' || !['picked_up', 'in_transit', 'arrived_at_destination', 'out_for_delivery'].includes(activeTrip?.legStatus));
 
-  // Generate realistic fallback waypoints (originating from Transporter Base Address)
+  // Generate realistic fallback waypoints (originating from Transporter Base Address -> Farmer 1 -> Farmer 2 -> Destination Hub)
   const waypoints = isDeliveryJobMode
     ? (isHubPickupPendingForLastMile ? [
         { 
@@ -284,24 +306,20 @@ export default function TransporterNavMap({
             instruction: 'Depart Transporter Location towards First Farmer Pickup Stop',
             street: activeTrip?.transporterLocation?.title || 'Transporter Base Operations Garage'
           },
-          ...((farmerOptStops && farmerOptStops.length > 0)
-            ? farmerOptStops.map((st, i) => ({
-                lat: Number(st.lat) || (originLat + (destLat - originLat) * ((i + 1) / (farmerOptStops.length || 1))),
-                lng: Number(st.lon) || (originLng + (destLng - originLng) * ((i + 1) / (farmerOptStops.length || 1))),
-                maneuver: st.type === 'hub' ? 'Mandi Hub' : `Stop #${i + 1}: Pickup`,
-                instruction: st.type === 'hub' ? `Arrive at Destination ${st.name}` : `Collect ${st.demand || 100} kg from ${st.farmerName || st.name}`,
-                street: st.address || st.name
-              }))
-            : (activeTrip?.farmerPickups || []).filter(f => !completedFarmerIds.includes(f.id) && !completedFarmerIds.includes(f.itemId)).map((f, i) => {
-                const coords = resolveGeoCoordinates(f, originLng + 0.005 * (i + 1), originLat + 0.005 * (i + 1));
-                return {
-                  lat: coords.lat,
-                  lng: coords.lng,
-                  maneuver: `Stop #${i + 1}: Pickup`,
-                  instruction: `Collect ${f.quantityKg || 100} kg from ${f.farmerName}`,
-                  street: f.address || f.farmerName
-                };
-              }))
+          ...farmerMapPins.map((fp, i) => ({
+            lat: fp.lat,
+            lng: fp.lng,
+            maneuver: `Stop #${i + 1}: Farm Pickup`,
+            instruction: `Collect ${fp.quantityKg || 100} kg produce from ${fp.farmerName}`,
+            street: fp.address || fp.farmerName
+          })),
+          {
+            lat: destLat,
+            lng: destLng,
+            maneuver: 'Arrive at Mandi Hub Gate',
+            instruction: 'All Farm Cargo Collected — Proceed to Mandi Hub Unloading Gate',
+            street: activeTrip?.destination?.title || activeTrip?.origin?.title || 'Destination Mandi Hub Unloading Gate'
+          }
         ]
       : (!hasPendingFarmerPickups && !isDeliveryJobMode ? [
           { 
@@ -352,9 +370,9 @@ export default function TransporterNavMap({
             // Stage 2: Mandi Hub Gate / Transporter Address -> Buyer Doorstep Address
             stopCoords = [`${originLng},${originLat}`, `${destLng},${destLat}`];
           }
-        } else if (hasPendingFarmerPickups && farmerOptStops && farmerOptStops.length >= 1) {
-          // First-Mile: Transporter Address -> Farmer Stop 1 -> Farmer Stop 2 -> Hub
-          const farmerCoords = farmerOptStops.filter(st => st.type !== 'hub').map(st => `${Number(st.lon || originLng)},${Number(st.lat || originLat)}`);
+        } else if (hasPendingFarmerPickups && farmerMapPins && farmerMapPins.length >= 1) {
+          // First-Mile: Driver -> Farmer Stop 1 -> Farmer Stop 2 ... -> Destination Mandi Hub
+          const farmerCoords = farmerMapPins.map(fp => `${fp.lng},${fp.lat}`);
           stopCoords = [`${startLng},${startLat}`, ...farmerCoords, `${destLng},${destLat}`];
         } else {
           // Transporter Address -> Mandi Hub Gate
@@ -406,7 +424,7 @@ export default function TransporterNavMap({
 
     fetchRealDriveableRoute();
     return () => { isMounted = false; };
-  }, [hasPendingFarmerPickups, optStops.length, originLat, originLng, destLat, destLng]);
+  }, [hasPendingFarmerPickups, farmerMapPins.length, completedFarmerIds.join(','), originLat, originLng, destLat, destLng]);
 
   const activeWaypointsList = (osrmDriveableWaypoints && osrmDriveableWaypoints.length >= 2) ? osrmDriveableWaypoints : waypoints;
 
@@ -494,7 +512,7 @@ export default function TransporterNavMap({
                   <span>{lang === 'hi' ? 'अगला मोड़' : 'Next Turn'}</span>
                 </span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono font-bold border border-slate-200">
-                  {currentStepIdx + 1}/{waypoints.length}
+                  {currentStepIdx + 1}/{activeWaypointsList.length}
                 </span>
               </div>
 
@@ -583,9 +601,21 @@ export default function TransporterNavMap({
                   <div>
                     <h5 className="font-extrabold text-sm text-slate-900">{fp.farmerName}</h5>
                     <p className="text-xs text-slate-600 font-medium leading-snug mt-0.5">{fp.address}</p>
-                    <p className="text-[10px] font-semibold text-slate-400 mt-0.5">Crop: {fp.cropName}</p>
+                    <p className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                      Crop: {fp.cropName} {fp.rawObj?.variety && `(${fp.rawObj.variety})`}
+                    </p>
                   </div>
                   <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${fp.lat},${fp.lng}&travelmode=driving`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1 border border-blue-100"
+                      title="Navigate to Farm"
+                    >
+                      <Navigation className="w-3 h-3 text-blue-600" />
+                      <span>Nav</span>
+                    </a>
                     {fp.farmerPhone && (
                       <a
                         href={`tel:${fp.farmerPhone}`}
@@ -608,6 +638,8 @@ export default function TransporterNavMap({
             </Marker>
           ))}
 
+
+
           {/* Destination Delivery Hub or Buyer Pin */}
           <Marker
             position={[destLat, destLng]}
@@ -629,8 +661,89 @@ export default function TransporterNavMap({
         </MapContainer>
       </div>
 
+      {/* ROUTE PLAN SIDEBAR (FIRST-MILE ONLY) */}
+      {!isDeliveryJobMode && hasPendingFarmerPickups && isRoutePlanOpen && (
+        <div className="absolute right-3 top-16 z-[500] w-72 sm:w-80 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-slate-200/90 pointer-events-auto overflow-hidden flex flex-col">
+          <div className="p-3 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+            <h3 className="font-bold text-slate-800 text-sm flex items-center gap-1.5">
+              <List className="w-4 h-4 text-emerald-600" />
+              Optimized Route Plan
+            </h3>
+            <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/50">
+              {farmerMapPins.length} Stops
+            </span>
+          </div>
+          <div className="p-3 max-h-[360px] overflow-y-auto space-y-3">
+            {farmerMapPins.map((fp, idx) => (
+              <div key={fp.itemId || fp.id || idx} className="flex gap-2">
+                <div className="flex flex-col items-center mt-1">
+                  <div className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px] font-black border border-emerald-200 z-10 shrink-0">
+                    {idx + 1}
+                  </div>
+                  <div className="w-px h-full bg-slate-200 mt-1 min-h-[16px]"></div>
+                </div>
+                <div className="flex-1 bg-slate-50 rounded-xl p-2.5 border border-slate-100 relative">
+                  <div className="flex justify-between items-start">
+                    <h4 className="text-xs font-bold text-slate-800">{fp.farmerName}</h4>
+                    <span className="text-[9px] font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/50">Pending</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-0.5 truncate pr-6">{fp.address}</p>
+                  <p className="text-[10px] font-medium text-slate-700 mt-1">
+                    Collect: <span className="font-bold">{fp.quantityKg || 100} kg</span> {fp.cropName}
+                  </p>
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${fp.lat},${fp.lng}&travelmode=driving`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="absolute right-2 bottom-2 w-6 h-6 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center hover:bg-slate-50 active:scale-95 transition-all"
+                    title="Navigate to Stop"
+                  >
+                    <Navigation className="w-3 h-3 text-blue-600" />
+                  </a>
+                </div>
+              </div>
+            ))}
+            
+            {/* Final Destination */}
+            <div className="flex gap-2">
+              <div className="flex flex-col items-center mt-1">
+                <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px] font-black border border-blue-200 z-10 shrink-0">
+                  <CheckCircle2 className="w-3 h-3" />
+                </div>
+              </div>
+              <div className="flex-1 bg-blue-50/50 rounded-xl p-2.5 border border-blue-100 relative">
+                <div className="flex justify-between items-start">
+                  <h4 className="text-xs font-bold text-slate-800">{activeTrip?.destination?.title || 'Mandi Hub'}</h4>
+                  <span className="text-[9px] font-bold text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded border border-blue-200/50">Dropoff</span>
+                </div>
+                <p className="text-[10px] text-slate-500 mt-0.5">Final Destination Hub</p>
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${destLat},${destLng}&travelmode=driving`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="absolute right-2 bottom-2 w-6 h-6 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center hover:bg-slate-50 active:scale-95 transition-all"
+                  title="Navigate to Hub"
+                >
+                  <Navigation className="w-3 h-3 text-blue-600" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* FLOATING TOP-RIGHT ACTIONS (GOOGLE MAPS REDIRECT + MAP TOOLS) */}
       <div className="absolute right-3 top-3 sm:right-4 sm:top-4 z-[500] flex flex-col gap-2 pointer-events-auto">
+        {/* Route Plan Toggle */}
+        <button
+          type="button"
+          onClick={() => setIsRoutePlanOpen(!isRoutePlanOpen)}
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/95 hover:bg-white text-slate-700 hover:text-emerald-700 border border-slate-200/90 flex items-center justify-center shadow-md transition-all active:scale-95 cursor-pointer"
+          title="Toggle Route Plan"
+        >
+          <List className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600" />
+        </button>
+
         {/* Google Maps Redirect Icon Button (No Text - Like Google Maps) */}
         <a
           href={googleMapsUrl}

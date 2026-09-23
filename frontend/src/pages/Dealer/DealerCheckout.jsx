@@ -45,6 +45,7 @@ export default function DealerCheckout() {
 
   // Address & Receiver Info State
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [addressData, setAddressData] = useState(null);
   const [receiverName, setReceiverName] = useState('');
   const [receiverPhone, setReceiverPhone] = useState('');
   const [userEmail, setUserEmail] = useState('');
@@ -101,6 +102,7 @@ export default function DealerCheckout() {
           setEmailInput(email);
 
           if (pData.address && (pData.address.addressLine || pData.address.district)) {
+            setAddressData(pData.address);
             const addr = pData.address.addressLine
               ? `${pData.address.addressLine}, ${pData.address.village || ''}, ${pData.address.district || ''}, ${pData.address.state || ''} ${pData.address.pincode || ''}`
               : `${pData.address.district}, ${pData.address.state || 'Odisha'}`;
@@ -116,6 +118,7 @@ export default function DealerCheckout() {
           setUserEmail(pData.email || '');
           setEmailInput(pData.email || '');
           if (pData.address?.addressLine) {
+            setAddressData(pData.address);
             setDeliveryAddress(`${pData.address.addressLine}, ${pData.address.district || ''}, ${pData.address.state || ''}`);
           } else {
             setDeliveryAddress('Central Logistics Warehouse Hub, Khordha, Odisha - 751001');
@@ -253,7 +256,19 @@ export default function DealerCheckout() {
       if (!deliveryAddress || typeof deliveryAddress !== 'string' || deliveryAddress.trim().length === 0) return;
       setIsLoadingHub(true);
       try {
-        const res = await apiFetch(`/api/orders/nearest-hub?address=${encodeURIComponent(deliveryAddress.trim())}`);
+        let queryParams = `address=${encodeURIComponent(deliveryAddress.trim())}`;
+        if (addressData) {
+          if (addressData.pincode) queryParams += `&pincode=${encodeURIComponent(addressData.pincode)}`;
+          if (addressData.district) queryParams += `&district=${encodeURIComponent(addressData.district)}`;
+          if (addressData.state) queryParams += `&state=${encodeURIComponent(addressData.state)}`;
+          if (addressData.coordinates && addressData.coordinates.length >= 2) {
+            queryParams += `&lng=${encodeURIComponent(addressData.coordinates[0])}&lat=${encodeURIComponent(addressData.coordinates[1])}`;
+          } else if (addressData.location?.coordinates && addressData.location.coordinates.length >= 2) {
+            queryParams += `&lng=${encodeURIComponent(addressData.location.coordinates[0])}&lat=${encodeURIComponent(addressData.location.coordinates[1])}`;
+          }
+        }
+
+        const res = await apiFetch(`/api/orders/nearest-hub?${queryParams}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.hub && !isCancelled) {
@@ -270,7 +285,7 @@ export default function DealerCheckout() {
     return () => {
       isCancelled = true;
     };
-  }, [deliveryAddress]);
+  }, [deliveryAddress, addressData]);
 
   // Global Stock Status Check
   const stockErrors = checkoutItems.filter((i) => i.isInsufficient || i.isSoldOut);
@@ -313,19 +328,27 @@ export default function DealerCheckout() {
     0
   );
 
-  const hubHandlingFee = Math.round(
+  const hubManagementFee = (cropSubtotal > 0 && cropSubtotal < 500) ? 30 : 0;
+
+  const baseHubFee = Math.round(
     checkoutItems.reduce(
       (sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.35 : 35),
       0
     )
   );
 
-  const logisticsFee = Math.round(
+  const hubHandlingFee = baseHubFee + hubManagementFee;
+
+  const rawLogisticsFee = Math.round(
     checkoutItems.reduce(
       (sum, item) => sum + item.quantity * ((item.unit || '').toLowerCase().trim() === 'kg' ? 0.95 : 95),
       0
     )
   );
+
+  const distKm = Number(assignedHub?.distanceKm) || 12.5;
+  const distanceBasedDeliveryFee = Math.max(150, Math.round(distKm * 15));
+  const logisticsFee = Math.max(distanceBasedDeliveryFee, rawLogisticsFee, 150);
 
   const platformFee = checkoutItems.length > 0 ? 9 : 0;
   const tax = Math.round(cropSubtotal * 0.025);
@@ -399,8 +422,15 @@ export default function DealerCheckout() {
         cropListingId: firstItem.cropListingId || firstItem.id,
         quantity: firstItem.quantity,
         unit: firstItem.unit,
-        deliveryAddress: { addressLine: deliveryAddress },
-        destinationHubId: assignedHub?.id || undefined,
+        deliveryAddress: addressData ? {
+          addressLine: deliveryAddress,
+          village: addressData.village || '',
+          district: addressData.district || '',
+          state: addressData.state || '',
+          pincode: addressData.pincode || '',
+          location: addressData.location || (addressData.coordinates ? { type: 'Point', coordinates: addressData.coordinates } : null)
+        } : { addressLine: deliveryAddress },
+        destinationHubId: assignedHub?.id || assignedHub?._id || undefined,
         paymentMethod: paymentMethod,
       });
     } catch (apiErr) {
@@ -432,6 +462,8 @@ export default function DealerCheckout() {
     const newOrder = {
       orderId: finalOrderId,
       _id: backendId,
+      destinationHubId: backendOrder.destinationHubId || assignedHub?.id || assignedHub?._id,
+      destinationHub: backendOrder.destinationHubId || assignedHub,
       createdAt: backendOrder?.createdAt || new Date().toISOString(),
       status: 'placed',
       statusLabel: 'Order Placed (Pending Farmer Confirmation)',
@@ -931,20 +963,27 @@ export default function DealerCheckout() {
             {/* Price Table Items */}
             <div className="space-y-3 text-xs sm:text-sm">
               <div className="flex justify-between text-slate-600">
-                <span>{lang === 'hi' ? 'किसान/FPO उपज मूल्य' : 'Farmers Crop Subtotal'}</span>
+                <span>{lang === 'hi' ? 'किसान/FPO उपज मूल्य (100% किसान)' : 'Farmers Crop Subtotal (100% Crop Fee)'}</span>
                 <span className="font-bold text-slate-900">₹{cropSubtotal.toLocaleString('en-IN')}</span>
               </div>
 
               <div className="flex justify-between text-slate-600">
                 <span className="flex items-center gap-1">
-                  <span>{lang === 'hi' ? 'मंडी हब एवं गुणवत्ता परीक्षण' : 'Hub Handling Fees'}</span>
+                  <span>{lang === 'hi' ? 'गुणवत्ता जांच एवं हब शुल्क' : 'Quality Inspection & Hub Fee'}</span>
                 </span>
-                <span className="font-semibold text-slate-900">₹{hubHandlingFee.toLocaleString('en-IN')}</span>
+                <span className="font-semibold text-slate-900">₹{baseHubFee.toLocaleString('en-IN')}</span>
               </div>
+
+              {hubManagementFee > 0 && (
+                <div className="flex justify-between text-amber-800 font-medium bg-amber-50 px-2 py-1 rounded-lg border border-amber-200 text-xs">
+                  <span>{lang === 'hi' ? 'हब प्रबंधन शुल्क (< ₹500 ऑर्डर)' : 'Hub Management Fee (< ₹500 Order)'}</span>
+                  <span className="font-bold text-amber-900">+ ₹{hubManagementFee}</span>
+                </div>
+              )}
 
               <div className="flex justify-between text-slate-600">
                 <span className="flex items-center gap-1">
-                  <span>{lang === 'hi' ? 'परिवहन व लॉजिस्टिक्स शुल्क' : 'Logistics & Freight'}</span>
+                  <span>{lang === 'hi' ? `दूरी आधारित डिलीवरी भाड़ा (${distKm} किमी)` : `Distance Delivery Fee (${distKm} km)`}</span>
                 </span>
                 <span className="font-semibold text-slate-900">₹{logisticsFee.toLocaleString('en-IN')}</span>
               </div>

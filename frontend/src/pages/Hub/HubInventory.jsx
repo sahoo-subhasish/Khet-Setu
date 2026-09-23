@@ -100,6 +100,7 @@ export default function HubInventory() {
               receivedAt: inv.receivedAt ? new Date(inv.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Recently',
               orderInfo: inv.orderId ? {
                 orderId: inv.orderId.orderId || inv.orderId._id,
+                orderStatus: inv.orderId.orderStatus,
                 buyerName: buyerObj ? (buyerObj.companyName || buyerObj.fullName || buyerObj.name) : 'Registered Buyer',
                 buyerRole: buyerObj?.role || 'industrial_buyer',
                 buyerPhone: buyerObj?.phone || '+91 98765 43210',
@@ -123,6 +124,27 @@ export default function HubInventory() {
     fetchBackendInventory();
   }, []);
 
+  // Dispatched statuses list
+  const dispatchedStatuses = [
+    'inter_hub_transit',
+    'out_for_delivery',
+    'in_transit',
+    'delivered_to_buyer',
+    'delivered',
+    'completed',
+    'dispatched',
+    'dispatched_by_farmer',
+    'dispatched_from_origin_hub',
+    'ready_for_last_mile'
+  ];
+
+  // Helper function to check if item/order is dispatched
+  const isItemDispatched = (item) => {
+    if (item.batchStatus === 'fully_dispatched' || item.quantityKg === 0) return true;
+    if (item.orderInfo?.orderStatus && dispatchedStatuses.includes(item.orderInfo.orderStatus)) return true;
+    return false;
+  };
+
   // Form State for New Product Modal
   const [newProduct, setNewProduct] = useState({
     cropName: '',
@@ -140,21 +162,21 @@ export default function HubInventory() {
 
   // Category Boxes
   const categoryBoxes = [
-    { id: 'all', label: invT.allCategories || 'All Categories', icon: Layers, count: items.length },
-    { id: 'grains', label: invT.categories?.grains || 'Grains', icon: Wheat, count: items.filter(i => i.category === 'grains').length },
-    { id: 'seeds', label: invT.categories?.seeds || 'Seeds', icon: Tag, count: items.filter(i => i.category === 'seeds').length },
-    { id: 'pulses', label: invT.categories?.pulses || 'Pulses', icon: Package, count: items.filter(i => i.category === 'pulses').length },
-    { id: 'spices', label: invT.categories?.spices || 'Spices', icon: Sparkles, count: items.filter(i => i.category === 'spices').length },
-    { id: 'vegetables', label: invT.categories?.vegetables || 'Vegetables', icon: ThermometerSnowflake, count: items.filter(i => i.category === 'vegetables').length },
-    { id: 'fruits', label: invT.categories?.fruits || 'Fruits', icon: Layers, count: items.filter(i => i.category === 'fruits').length }
+    { id: 'all', label: invT.allCategories || 'All Categories', icon: Layers, count: items.filter(i => activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i)).length },
+    { id: 'grains', label: invT.categories?.grains || 'Grains', icon: Wheat, count: items.filter(i => i.category === 'grains' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length },
+    { id: 'seeds', label: invT.categories?.seeds || 'Seeds', icon: Tag, count: items.filter(i => i.category === 'seeds' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length },
+    { id: 'pulses', label: invT.categories?.pulses || 'Pulses', icon: Package, count: items.filter(i => i.category === 'pulses' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length },
+    { id: 'spices', label: invT.categories?.spices || 'Spices', icon: Sparkles, count: items.filter(i => i.category === 'spices' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length },
+    { id: 'vegetables', label: invT.categories?.vegetables || 'Vegetables', icon: ThermometerSnowflake, count: items.filter(i => i.category === 'vegetables' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length },
+    { id: 'fruits', label: invT.categories?.fruits || 'Fruits', icon: Layers, count: items.filter(i => i.category === 'fruits' && (activeTab === 'active' ? !isItemDispatched(i) : isItemDispatched(i))).length }
   ];
 
   // Filter items based on Active/Dispatched Tab, category, and search query
   const filteredItems = items.filter((item) => {
     // Tab filter
-    const isDispatched = item.batchStatus === 'fully_dispatched' || item.quantityKg === 0;
-    if (activeTab === 'active' && isDispatched) return false;
-    if (activeTab === 'dispatched' && !isDispatched) return false;
+    const dispatched = isItemDispatched(item);
+    if (activeTab === 'active' && dispatched) return false;
+    if (activeTab === 'dispatched' && !dispatched) return false;
 
     // Category filter
     const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
@@ -199,7 +221,7 @@ export default function HubInventory() {
   const groupedCropList = Object.values(groupedCrops);
 
   // Overall Stats
-  const activeItems = items.filter(i => i.batchStatus !== 'fully_dispatched' && i.quantityKg > 0);
+  const activeItems = items.filter(i => !isItemDispatched(i));
   const totalActiveVolumeKg = activeItems.reduce((sum, i) => sum + Number(i.quantityKg || 0), 0);
   const totalActiveVolumeQtl = (totalActiveVolumeKg / 100).toFixed(1);
   const lowStockCount = activeItems.filter((i) => Number(i.quantityKg) < 200).length;
@@ -392,7 +414,7 @@ export default function HubInventory() {
             <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
               activeTab === 'active' ? 'bg-emerald-800 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
-              {items.filter(i => i.batchStatus !== 'fully_dispatched' && i.quantityKg > 0).length}
+              {items.filter(i => !isItemDispatched(i)).length}
             </span>
           </button>
 
@@ -409,7 +431,7 @@ export default function HubInventory() {
             <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
               activeTab === 'dispatched' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
             }`}>
-              {items.filter(i => i.batchStatus === 'fully_dispatched' || i.quantityKg === 0).length}
+              {items.filter(i => isItemDispatched(i)).length}
             </span>
           </button>
         </div>
